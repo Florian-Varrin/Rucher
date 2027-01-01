@@ -46,7 +46,7 @@ exports[`status line snapshot > empty 1`] = `""`;
 
 exports[`status line snapshot > other 1`] = `"⏳1"`;
 
-exports[`status line snapshot > waiting 1`] = `"⏸ waiting on you · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
+exports[`status line snapshot > waiting 1`] = `"❓ waiting on you · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
 
 exports[`status line snapshot > working 1`] = `"⚙️ working · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
 
@@ -88,7 +88,7 @@ No job
   👀 [rv] old-check  triage · 2 deferred, 1 blocking → tested
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 2`] = `
@@ -104,7 +104,7 @@ No job
   ⏳ [rs] docs
 
 [rs] research
-⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 3`] = `
@@ -116,7 +116,7 @@ Main
 Waiting on the user
   nothing
 
-⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status sections snapshot, per kind > all kinds 1`] = `

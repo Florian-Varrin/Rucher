@@ -201,7 +201,11 @@ test('stopping all names only the agents it stopped', async () => {
   await hold(client, id, 'web');
   await client.request('chat.interrupt', { session: id, target: { to: 'all' } });
   await expect.poll(() => lines().at(-1)?.text).toBe('You stopped');
-  expect(lines().at(-1)!.agents).toEqual([{ name: 'web', known: true }]);
+  // The one at rest is paused too.
+  expect(lines().at(-1)!.agents).toEqual([
+    { name: 'api', known: true },
+    { name: 'web', known: true },
+  ]);
 });
 
 test('a message that puts a stopped agent back to work is a resume', async () => {
@@ -232,7 +236,7 @@ async function launched({ host, client }: Booted, session: string, name: string)
   return find()!;
 }
 
-test('a stop of all that fails for one agent still stops the others, each on its line', async () => {
+test('a stop of all pauses an agent whose harness refuses the interrupt', async () => {
   const booted = await boot();
   const { client, id, lines } = booted;
   const api = await launched(booted, id, 'api');
@@ -255,14 +259,13 @@ test('a stop of all that fails for one agent still stops the others, each on its
       .toBe(count);
   }
   api.interrupt = () => Promise.reject(new Error('no answer'));
-  await expect(
-    client.request('chat.interrupt', { session: id, target: { to: 'all' } }),
-  ).rejects.toThrow('no answer');
+  await client.request('chat.interrupt', { session: id, target: { to: 'all' } });
   await expect.poll(() => lines().at(-1)?.text).toBe('You stopped');
-  expect(lines().slice(-2)).toMatchObject([
-    { text: 'You could not stop', reason: 'no answer', agents: [{ name: 'api' }] },
-    { text: 'You stopped', agents: [{ name: 'web' }] },
-  ]);
+  expect(
+    lines()
+      .at(-1)!
+      .agents.map(({ name }) => name),
+  ).toEqual(['api', 'web', 'idle']);
 });
 
 test('a workspace dropped under an open agent does not refuse a start in another session', async () => {

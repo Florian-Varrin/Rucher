@@ -31,7 +31,7 @@ Work of several steps goes through a plan agent, even when you already know the 
 
 ## Status
 
-Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
+Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ❓ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
 
 ## Launching an agent
 

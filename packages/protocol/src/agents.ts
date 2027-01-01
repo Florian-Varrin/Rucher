@@ -399,6 +399,10 @@ export const AgentCloseResultSchema = z.object({
   sandboxRemoved: z.boolean(),
 });
 
+// Pauses the named agents together: none of them starts on the points the others give back.
+export const AgentPauseParamsSchema = z.object({ session, agents: z.array(agent).min(1) });
+export const AgentPauseResultSchema = z.object({ paused: z.array(z.string()) });
+
 // Continues agents that nothing runs: the named ones of a session, or else all those down that can
 // come back and were not stopped on purpose, of one session or of every one.
 export const AgentResumeParamsSchema = z

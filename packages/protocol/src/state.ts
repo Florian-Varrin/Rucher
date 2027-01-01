@@ -73,6 +73,9 @@ export const AgentViewSchema = z.object({
   waitingForRoom: z.object({ since: z.string() }).optional(),
   // Set while it may be started without room: what to confirm first.
   forceStart: z.object({ question: z.string() }).optional(),
+  // Set while a client may pause it, or start it again.
+  pause: z.literal(true).optional(),
+  resume: z.literal(true).optional(),
   gesture: z.string(),
   action: z.string(),
   detail: z.object({

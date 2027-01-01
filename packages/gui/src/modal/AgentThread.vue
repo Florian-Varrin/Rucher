@@ -231,7 +231,7 @@ defineExpose({
           data-testid="agent-stop"
           @click="chat.interrupt(target)"
         >
-          Stop · Alt+X
+          Pause · Alt+X
         </button>
         <template v-if="canCompact">
           <button type="button" data-testid="compact" @click="compact">Compact</button>

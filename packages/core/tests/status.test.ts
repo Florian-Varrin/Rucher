@@ -93,7 +93,7 @@ test('renderStatus matches the spec format', () => {
       '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
       '[pl] plan',
-      '⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+      '⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
     ].join('\n'),
   );
 });
@@ -118,9 +118,9 @@ test('the Main line follows the turn: working, waiting, then the table status', 
   carnet.turn.start(SESSION);
   expect(mainLine(carnet)).toBe('  ⚙️ main working');
   carnet.turn.wait(SESSION);
-  expect(mainLine(carnet)).toBe('  ⏸ waiting on the user');
+  expect(mainLine(carnet)).toBe('  ❓ waiting on the user');
   carnet.table.set(SESSION, { text: 'cart applied, test next', status: 'test' });
-  expect(mainLine(carnet)).toBe('  ⏸ cart applied, test next (waiting on the user)');
+  expect(mainLine(carnet)).toBe('  ❓ cart applied, test next (waiting on the user)');
   carnet.turn.start(SESSION);
   expect(mainLine(carnet)).toBe('  ⚙️ cart applied, test next (main working)');
   carnet.turn.end(SESSION);

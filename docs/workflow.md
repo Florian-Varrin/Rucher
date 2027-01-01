@@ -68,7 +68,7 @@ Work of several steps goes through a plan agent, even when you already know the 
 
 ## Status
 
-Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
+Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ❓ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
 
 ## Launching an agent
 
@@ -137,7 +137,7 @@ auth stays in a cookie session: partner SSO requires cookies
 | blocked    | 🚧    | human    | its environment stopped it: fix and resume                   |
 | closed     | —     | —        | finished, hidden, kept in the journal                        |
 
-The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
+The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `❓` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (❓), or after its turn ended on an error (⚠, until the next turn).
 
 "Waiting on you" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes or a Later puts it off.
 

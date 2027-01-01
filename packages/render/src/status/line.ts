@@ -6,7 +6,7 @@ export const STATUS_LINE_LABEL = 'rucher';
 
 const TURN_LABELS = {
   working: '⚙️ working',
-  waiting: '⏸ waiting on you',
+  waiting: '❓ waiting on you',
   failed: '⚠ turn failed',
 } as const;
 
@@ -39,7 +39,8 @@ export function renderStatusLine(
   if (next) parts.push(counts(waiting));
   const { running, down, paused } = atWorkCounts(view.running);
   if (running > 0) parts.push(`${EMOJI.running}${running}`);
-  if (down + paused > 0) parts.push(`${STOPPED_EMOJI}${down + paused}`);
+  if (down > 0) parts.push(`${STOPPED_EMOJI}${down}`);
+  if (paused > 0) parts.push(`⏸${paused}`);
   if (view.blocked.length > 0) parts.push(`⛓${view.blocked.length}`);
   return parts.join(' · ');
 }

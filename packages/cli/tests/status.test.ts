@@ -40,7 +40,7 @@ test('renders the default session as plain text without color', () => {
     '  ❓ [pl] dto cc     validate · questions',
     '',
     '[pl] plan',
-    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+    '⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
   ]);
 });
 

@@ -87,6 +87,7 @@ import {
   questionSkippedText,
   registerRucherQuestions,
   commandEndedText,
+  pausedOnRequest,
 } from '@rucher/core';
 import {
   type Effort,
@@ -819,6 +820,8 @@ export class Runners {
     restart: (agent, message) => this.agents.restart(agent, message),
     close: (agent) => this.agents.close(agent),
     interrupt: (agent, options) => this.agents.interrupt(agent, options),
+    interruptEach: (agents, stop) => this.agents.interruptEach(agents, stop),
+    unpause: (agent) => this.agents.unpause(agent),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
     noted: (session, note) => this.noted(session, note),
@@ -2214,6 +2217,7 @@ export class Runners {
         this.agents.refuseDuringThread(agent);
         if (agent.role === 'orchestrator') this.agents.awaitAnswer(agent.id);
         await this.agents.send(agent.id, input);
+        await this.agents.unpause(agent.id);
         return state();
       }
       case 'all': {
@@ -2232,6 +2236,7 @@ export class Runners {
         const { carnet, session } = this.resolve(reference);
         const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
         await this.agents.sendThread(carnet, agent, discussion, input);
+        await this.agents.unpause(agent.id);
         return state();
       }
     }
@@ -2741,6 +2746,35 @@ export class Runners {
     return this.agents.working(session).flatMap((id) => carnet.agents.byId(id)?.name ?? []);
   }
 
+  /** Pauses the named agents; one that fails leaves the others to pause. */
+  async pauseAgents(
+    reference: string,
+    names: readonly string[],
+    stopped: (agent: string) => void = () => {},
+    failed: (agent: string, error: Error) => void = () => {},
+  ): Promise<string[]> {
+    const { carnet, session } = this.resolve(reference);
+    const agents = names.map((name) => carnet.agents.require(session.id, name));
+    const paused: string[] = [];
+    const failures: unknown[] = [];
+    await this.agents.interruptEach(
+      agents.map(({ id }) => id),
+      async (id) => {
+        const { name } = agents.find((agent) => agent.id === id)!;
+        try {
+          if (!(await this.agents.interrupt(id))) return;
+          paused.push(name);
+          stopped(name);
+        } catch (error) {
+          failures.push(error);
+          failed(name, error as Error);
+        }
+      },
+    );
+    if (failures.length) throw failures[0];
+    return paused;
+  }
+
   async interrupt(
     reference: string,
     target: ChatTarget = { to: 'main' },
@@ -2776,16 +2810,30 @@ export class Runners {
         for (const lead of sessionLeaders(carnet, session.id)) {
           interrupted = (await stop(lead.id)) || interrupted;
         }
+        const atTask = (): number[] =>
+          carnet.agents
+            .list(session.id)
+            .filter((agent) => agent.status === 'running' && agent.role !== 'orchestrator')
+            .map((agent) => agent.id);
+        const stopEach = (ids: number[]): Promise<void> =>
+          this.agents.interruptEach([...new Set(ids)], async (id) => {
+            const cut = await stop(id);
+            interrupted ||= cut;
+          });
+        // The end of the main's turn starts the forks that wait for it.
+        await stopEach(atTask().filter((id) => !this.agents.isLive(id)));
         interrupted =
           (this.live.has(session.id) && (await this.interruptMain(session))) || interrupted;
-        for (const id of this.agents.working(session.id)) {
-          interrupted = (await stop(id)) || interrupted;
-        }
+        // One that handed in may be in a turn still.
+        await stopEach([...atTask(), ...this.agents.working(session.id)]);
         this.agents.leavePaused(session.id);
         return done(interrupted);
       }
       case 'thread':
-        return done(await stop(carnet.discussions.requireThread(session.id, target.id).agent.id));
+        // A thread's Stop ends its answer, not the agent's task.
+        return done(
+          await this.agents.cut(carnet.discussions.requireThread(session.id, target.id).agent.id),
+        );
       case 'main':
         return this.interruptMain(session);
     }
@@ -3338,21 +3386,37 @@ export class Runners {
     const interrupted: string[] = [];
     const goesOn: string[] = [];
     const failures: Error[] = [];
-    for (const agent of own) {
-      const queued = this.agents.inTurn(agent.id) && this.agents.goesOn(agent.id);
+    const stop = async (id: number): Promise<void> => {
+      const { name } = own.find((agent) => agent.id === id)!;
+      const queued = this.agents.inTurn(id) && this.agents.goesOn(id);
       try {
-        if (!(await this.agents.interrupt(agent.id))) continue;
+        if (!(await this.agents.interrupt(id))) return;
       } catch (error) {
         failures.push(error as Error);
-        failed(agent.name, error as Error);
-        continue;
+        failed(name, error as Error);
+        return;
       }
-      interrupted.push(agent.name);
-      if (queued) goesOn.push(agent.name);
+      interrupted.push(name);
+      // A paused one keeps its messages for its resume.
+      if (queued && !pausedOnRequest(carnet.agents.byId(id)!)) goesOn.push(name);
+    };
+    const leads = own.filter((agent) => agent.role === 'orchestrator');
+    for (const lead of leads) await stop(lead.id);
+    await this.agents.interruptEach(
+      own.filter((agent) => !leads.includes(agent)).map((agent) => agent.id),
+      stop,
+    );
+    // Listed as the job lists them, whatever order they were stopped in.
+    const order = own.map((agent) => agent.name);
+    for (const names of [interrupted, goesOn]) {
+      names.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     }
     stopped(interrupted);
     if (failures.length) throw failures[0];
-    return { interrupted, waiting: waiting.map((agent) => agent.name), goesOn };
+    const toStart = waiting
+      .map((agent) => agent.name)
+      .filter((name) => !interrupted.includes(name));
+    return { interrupted, waiting: toStart, goesOn };
   }
 
   // A live session must be idle: its runner is closed first. One that is not live archives as is.
