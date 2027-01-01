@@ -2270,8 +2270,8 @@ export class ApplyEngine {
   }
 
   private mark(carnet: Carnet, { repo, data }: Part, phase: Phase): void {
-    const { before, after, refs } = data as Record<string, string>;
-    carnet.applies.markWriting(repo, { before, after, refs, phase });
+    const { before, after, refs, folder } = data as Record<string, string>;
+    carnet.applies.markWriting(repo, { before, after, refs, folder, phase });
   }
 
   // Writes every part, or takes back what was written.

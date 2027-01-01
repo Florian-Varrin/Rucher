@@ -478,8 +478,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   }
 
   async function lost(repo: string, raw: ProviderData): Promise<boolean> {
-    const { ref, folder } = dataSchema.parse(raw);
-    if (!ref) return false;
+    const { folder } = dataSchema.parse(raw);
+    if (!folder) return false;
     return !exists(repo) || !(await stampedAs(repo, folder));
   }
 
@@ -876,6 +876,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     async prepareRevert(repo, steps, tag) {
       const git = open(repo);
       const applied = steps.map((raw) => dataSchema.parse(raw));
+      const refs = `refs/rucher/apply/${tag}`;
+      const folder = applied[0]?.folder;
       await git.unmerged();
       await git.unfinished();
       const changes = [];
@@ -887,11 +889,11 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         const merged = await git.merge(data.after, after, data.before);
         after = await git.commit(merged.tree, after);
         if (merged.conflict) {
-          const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+          const reverted: Data = { before: now, after, refs, folder };
           return prepared(git, reverted, merged.conflict);
         }
       }
-      const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+      const reverted: Data = { before: now, after, refs, folder };
       return prepared(git, reverted, undefined);
     },
 

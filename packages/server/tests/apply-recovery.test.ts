@@ -266,3 +266,40 @@ test('a folder removed after a cut commit loses no work', async () => {
   expect(git(f.repo, 'show', 'feature/cart:mod.txt')).toContain('line 3 A');
   expect(main()).toEqual(mainBefore);
 });
+
+const LOST = {
+  deleted: (_: string, folder: string) => rmSync(folder, { recursive: true, force: true }),
+  'made again': (repo: string, folder: string) => {
+    rmSync(folder, { recursive: true, force: true });
+    git(repo, 'worktree', 'add', '-q', '--force', folder, 'feature/cart');
+  },
+};
+
+test.each(
+  Object.entries(LOST).flatMap(([how, lose]) =>
+    ['write', 'unapply'].map((during) => [how, during, lose] as const),
+  ),
+)(
+  'a folder %s after a cut %s is not written to, and the work applies again',
+  async (how, during, lose) => {
+    const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+    if (during === 'unapply') await f.engine.run(entry);
+    runKilled(f, PART, ...(during === 'unapply' ? ['unapply', SESSION, 'one'] : [String(entry)]));
+    lose(f.repo, folder);
+
+    await serverStart(f);
+
+    expect(carnet.applies.locks()).toEqual([]);
+    if (how === 'made again') expect(status(folder)).toBe('');
+    if (during === 'unapply') {
+      expect(await f.engine.unapply(SESSION, 'one')).toMatchObject({ done: true });
+      await f.apply('one');
+    } else {
+      await f.engine.resolve(SESSION, { agent: 'one', choice: 'retry' });
+      await f.engine.advance();
+    }
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: true, kept: [] });
+    expect(git(f.repo, 'show', 'feature/cart:mod.txt')).toContain('line 3 A');
+    expect(main()).toEqual(mainBefore);
+  },
+);
