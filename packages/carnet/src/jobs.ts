@@ -5,6 +5,7 @@ import {
   type JobLead,
   RucherError,
 } from '@rucher/protocol';
+import { fromJsonColumn, type ProviderData, providerData, toJsonColumn } from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
 
 export type JobState = 'open' | 'closed';
@@ -23,6 +24,7 @@ export interface Job {
   state: JobState;
   summary: string | null;
   deliver: Deliver | null;
+  destination: ProviderData | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +38,7 @@ interface JobRow {
   state: JobState;
   summary: string | null;
   deliver: string | null;
+  destination: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -50,18 +53,22 @@ function toJob(row: JobRow): Job {
     state: row.state,
     summary: row.summary,
     deliver: row.deliver === null ? null : (JSON.parse(row.deliver) as Deliver),
+    destination: fromJsonColumn(providerData, row.destination),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export function openJob(ctx: Ctx, session: string, title: string): Job {
+export function openJob(ctx: Ctx, session: string, title: string, destination?: ProviderData): Job {
   const trimmed = title.trim();
   if (!trimmed) throw new RucherError('INVALID_INPUT', 'A job needs its title');
   const at = nowIso(ctx);
   const result = ctx.db
-    .prepare('INSERT INTO jobs (session, title, created_at, updated_at) VALUES (?, ?, ?, ?)')
-    .run(session, trimmed, at, at);
+    .prepare(
+      `INSERT INTO jobs (session, title, destination, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(session, trimmed, toJsonColumn(providerData, destination, 'destination'), at, at);
   return requireJob(ctx, session, Number(result.lastInsertRowid));
 }
 
@@ -97,17 +104,24 @@ export function updateJob(
   ctx: Ctx,
   session: string,
   id: number,
-  update: { summary?: string | undefined; deliver?: Deliver | undefined },
+  update: {
+    summary?: string | undefined;
+    deliver?: Deliver | undefined;
+    // null clears it.
+    destination?: ProviderData | null | undefined;
+  },
 ): Job {
   requireJob(ctx, session, id);
   ctx.db
     .prepare(
       `UPDATE jobs SET summary = COALESCE(?, summary), deliver = COALESCE(?, deliver),
-         updated_at = ? WHERE id = ?`,
+         destination = CASE WHEN ? THEN ? ELSE destination END, updated_at = ? WHERE id = ?`,
     )
     .run(
       update.summary ?? null,
       update.deliver ? JSON.stringify(update.deliver) : null,
+      update.destination === undefined ? 0 : 1,
+      toJsonColumn(providerData, update.destination, 'destination'),
       nowIso(ctx),
       id,
     );

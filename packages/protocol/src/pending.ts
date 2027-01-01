@@ -1,5 +1,5 @@
 import * as z from 'zod/v4';
-import { ResolvedDeliverSchema } from './kinds.ts';
+import { DestinationViewSchema, ResolvedDeliverSchema } from './kinds.ts';
 import { JobLeadSchema, PassedUpSchema, PermissionViewSchema } from './orchestrator.ts';
 import { JobStepViewSchema } from './step.ts';
 
@@ -63,6 +63,7 @@ export const PendingItemSchema = z.object({
   author: z.enum(['agent', 'session', 'server']),
   agent: z.string().nullable(),
   job: z.object({ id: jobId, title: z.string() }).nullable(),
+  destination: DestinationViewSchema.optional(),
   title: z.string(),
   // What kind of thing it is, in a word or three.
   what: z.string().optional(),
@@ -177,6 +178,7 @@ export const JobViewSchema = z.object({
   summary: z.string().optional(),
   // How far its changes go, and where they land.
   deliver: z.object(ResolvedDeliverSchema.shape).optional(),
+  destination: DestinationViewSchema.optional(),
   // In the order written; absent for a job without steps.
   steps: z.array(JobStepViewSchema).optional(),
   // How far a job of several steps is; `plan` is the agent whose approved plan shows them, `graph`

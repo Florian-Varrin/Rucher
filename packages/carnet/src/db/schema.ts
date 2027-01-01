@@ -1643,6 +1643,7 @@ DELETE FROM spec_folders
 WHERE session IN (SELECT id FROM sessions WHERE archived_at IS NOT NULL);
 ${changeTriggers([V73_DETACHED_SPECS_CHANGE_SOURCE])}
 `,
+  'ALTER TABLE jobs ADD COLUMN destination TEXT;',
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

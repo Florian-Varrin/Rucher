@@ -99,6 +99,22 @@ export const DeliverSchema = DeliverInputSchema.transform((value): Deliver =>
 );
 export type DeliverInput = z.input<typeof DeliverInputSchema>;
 
+/** Where a job is asked to deliver, instead of the default. */
+export const DestinationInputSchema = z.object({
+  name: z.string().min(1),
+  from: z.string().min(1).optional(),
+  repos: z.array(z.string().min(1)).min(1).optional(),
+});
+export type DestinationInput = z.infer<typeof DestinationInputSchema>;
+
+/** A destination as a client shows it. */
+export const DestinationViewSchema = z.object({
+  label: z.string(),
+  place: z.string().optional(),
+  note: z.string().optional(),
+});
+export type DestinationView = z.infer<typeof DestinationViewSchema>;
+
 export const DEFAULT_DELIVER: Deliver = { level: 'apply', target: 'main' };
 
 /** Why a level and a target do not go together; undefined when they do. */

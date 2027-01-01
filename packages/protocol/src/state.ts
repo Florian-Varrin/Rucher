@@ -3,7 +3,12 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { launchBriefShape } from './step.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
-import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
+import {
+  AgentModeSchema,
+  ChainStepSchema,
+  DeliverInputSchema,
+  DestinationInputSchema,
+} from './kinds.ts';
 import {
   PendingEntrySchema,
   JobViewSchema,
@@ -152,6 +157,7 @@ export const LaunchProposalFieldsSchema = z.object({
   mission: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
   deliver: DeliverInputSchema.optional(),
+  destination: DestinationInputSchema.optional(),
   ...launchBriefShape,
 });
 export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;

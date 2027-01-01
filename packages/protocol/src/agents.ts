@@ -6,6 +6,7 @@ import {
   ChainStepSchema,
   DeliverableSchema,
   DeliverInputSchema,
+  DestinationInputSchema,
   ThenSchema,
   STEP_VIAS,
 } from './kinds.ts';
@@ -308,6 +309,7 @@ export const AgentCreateParamsSchema = z.object({
   then: z.array(ChainStepSchema).optional(),
   // A job's number, an open one's name, or the name of a new one.
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
+  destination: DestinationInputSchema.optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
   // The proposal's `version` as read; the launch is refused when it has changed since.

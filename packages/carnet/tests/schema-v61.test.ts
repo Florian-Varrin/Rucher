@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { addJobSteps, confirmedSteps, migrate, openJob, schemaVersion } from '../src/index.ts';
+import { addJobSteps, confirmedSteps, migrate, schemaVersion } from '../src/index.ts';
 import { addSession, databaseAt, testContext } from './jobs-helpers.ts';
 
 const step = (id: string) => ({
@@ -13,7 +13,12 @@ test('v61 keeps a v60 database, and takes the steps of its approved plans as con
   const db = databaseAt(60);
   addSession(db, 's1');
   const ctx = testContext(db);
-  const { id: job } = openJob(ctx, 's1', 'Cache');
+  const at = '2026-12-01T00:00:00.000Z';
+  const job = Number(
+    db
+      .prepare("INSERT INTO jobs (session, title, created_at, updated_at) VALUES ('s1', ?, ?, ?)")
+      .run('Cache', at, at).lastInsertRowid,
+  );
   addJobSteps(ctx, 's1', job, [step('s1'), step('s2'), step('s3')]);
   // As approved steps are; the third was added without a plan.
   db.exec("UPDATE job_steps SET preset_def = '{}', kind_def = '{}' WHERE id <> 's3'");
