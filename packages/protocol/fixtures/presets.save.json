@@ -1,0 +1,25 @@
+{
+  "method": "presets.save",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 86,
+    "method": "presets.save",
+    "params": {
+      "workspace": "shop",
+      "layer": "workspace",
+      "name": "review-light",
+      "fields": { "kind": "review", "mode": "cold" },
+      "body": "Look for bugs only."
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 86,
+    "result": {
+      "name": "review-light",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/presets/review-light.md",
+      "created": true
+    }
+  }
+}

@@ -208,6 +208,7 @@ export * from './agents.ts';
 export * from './apply.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
+export * from './settings.ts';
 export {
   type LaunchSources,
   LaunchSourcesSchema,

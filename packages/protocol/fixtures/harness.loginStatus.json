@@ -1,0 +1,28 @@
+{
+  "method": "harness.loginStatus",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "method": "harness.loginStatus",
+    "params": {
+      "harness": "grok-build"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "result": {
+      "harness": "grok-build",
+      "state": "in",
+      "variable": null,
+      "installed": true,
+      "version": "1.4.0",
+      "error": null,
+      "status": "Signed in",
+      "action": {
+        "id": "login",
+        "label": "Sign in again"
+      }
+    }
+  }
+}

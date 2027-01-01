@@ -42,6 +42,7 @@ import {
   workspaceInterfaces,
   serializeWorkspaceFile,
 } from './workspace.ts';
+import { dropWorkspaceOriginals } from '../definition-files.ts';
 import { harnessDialects } from '@rucher/render';
 import { harnessNotesFile } from '../context-files.ts';
 
@@ -432,6 +433,9 @@ export function mergeWorkspaces(
   attempt('definition of the merged workspace not moved to the backup', () => {
     moveAway(from.definition, join(backup, 'definition'));
     moveAway(from.runDirectory, join(backup, 'run-directory'));
+  });
+  attempt('stored originals of the merged workspace not removed', () => {
+    dropWorkspaceOriginals(env, fromName);
   });
   let trustDropped = false;
   for (const harness of harnesses) {

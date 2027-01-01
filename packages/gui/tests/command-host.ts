@@ -61,6 +61,7 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     canTakeOver: false,
     takeOver: record('take-over'),
     togglePalette: record('palette'),
+    toggleSettings: record('settings'),
     cycleWorkspace: record('cycle'),
     launch: record('launch'),
     focusComposer: record('composer'),

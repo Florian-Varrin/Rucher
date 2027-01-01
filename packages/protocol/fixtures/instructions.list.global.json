@@ -1,0 +1,35 @@
+{
+  "method": "instructions.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 89,
+    "method": "instructions.list",
+    "params": {}
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 89,
+    "result": {
+      "files": [
+        {
+          "id": "rules/plan.md",
+          "path": "/home/dev/.config/rucher/rules/plan.md",
+          "label": "plan",
+          "editable": true,
+          "group": "Rules for every agent",
+          "note": "Global",
+          "exists": true
+        },
+        {
+          "id": "rules/review.md",
+          "path": "/home/dev/.config/rucher/rules/review.md",
+          "label": "review",
+          "editable": true,
+          "group": "Rules for every agent",
+          "note": "Nothing yet",
+          "exists": false
+        }
+      ]
+    }
+  }
+}

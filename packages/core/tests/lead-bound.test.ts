@@ -160,7 +160,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
 
 // Text, choices and numbers: they name nothing the job bounds.
 const FREE = new Set(
-  `task kind from then base_commit cold fork model harness effort level mission why done budget
+  `task kind from then base_commit cold fork model harness person effort level mission why done budget
   deliver repo preset mode text content base status note pass_up reason step commit link next words
   session section full echo answers all override ref folder index type limit path title focus pick
   summary commit part choice feedback unapply`.split(/\s+/),

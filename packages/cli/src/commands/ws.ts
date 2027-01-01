@@ -63,7 +63,7 @@ function withChanges(line: string, changes: string[]): string {
   return `${line}${changes.length ? ` (${changes.join(', ')})` : ''}\n`;
 }
 
-const LOADING_LABELS = { native: 'loaded by Claude Code', listed: 'imported', skipped: 'skipped' };
+const LOADING_LABELS = { native: 'loaded by the harness', listed: 'listed' };
 
 function instructionLines(workspace: Workspace, colors: ReturnType<typeof paint>): string[] {
   const context = workspaceContext(workspace, {
@@ -167,7 +167,8 @@ function openEditorFor(io: Io): (file: string) => number {
 
 function invalidWorkspaceFile(name: string, io: Io): string | null {
   try {
-    loadWorkspace(name, io.env);
+    const loaded = loadWorkspace(name, io.env);
+    if (loaded.configHeld) return loaded.configProblem ?? `${WORKSPACE_FILE} is broken`;
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

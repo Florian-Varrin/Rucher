@@ -52,7 +52,8 @@ export function worktreeCommand(input: WorktreeNameInput): string {
 }
 
 export function branchPrefix(env: NodeJS.ProcessEnv, workspace: Workspace | null): string {
-  const prefix = lenientSetting(rucherPaths(env).config, workspace, 'branches.prefix');
+  const paths = rucherPaths(env);
+  const prefix = lenientSetting(paths.config, workspace, 'branches.prefix', paths.state);
   return typeof prefix === 'string' ? prefix : DEFAULT_BRANCH_PREFIX;
 }
 

@@ -52,7 +52,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { underRunDirectory } from './documents.ts';
 import { specIgnore } from './spec-ignore.ts';
 import { textParts } from './spec-parts.ts';
-import { writeWorkspaceSpecs } from './workspace/workspace.ts';
+import { loadWorkspace, writeWorkspaceSpecs } from './workspace/workspace.ts';
 
 export type SpecLevel = 'workspace' | 'session' | 'agent';
 
@@ -429,6 +429,14 @@ function sameWorkspaceFolder(owner: SpecOwner, input: SpecFolderInput) {
     folder.path === path && (input.index === undefined || folder.indexFile === input.index);
 }
 
+function refuseHeldWorkspace(owner: SpecOwner): void {
+  if (!owner.workspace) return;
+  const loaded = loadWorkspace(owner.workspace.name, owner.env);
+  if (loaded.configHeld) {
+    throw new RucherError('CONFIG_INVALID', loaded.configProblem ?? 'workspace.json is broken');
+  }
+}
+
 function writtenSpecs(owner: SpecOwner) {
   const { workspace } = owner;
   if (!workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
@@ -444,6 +452,7 @@ export function attachWorkspaceSpecFolder(
   owner: SpecOwner,
   input: SpecFolderInput,
 ): AttachedSpecFolder {
+  refuseHeldWorkspace(owner);
   const { name, definition, folders, written } = writtenSpecs(owner);
   const absolute = resolve(expandHome(input.path, owner.env));
   const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
@@ -463,6 +472,7 @@ export function attachWorkspaceSpecFolder(
 }
 
 export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
+  refuseHeldWorkspace(owner);
   const { name, definition, folders, written } = writtenSpecs(owner);
   const same = sameWorkspaceFolder(owner, input);
   const kept = written.filter((_, at) => !same(folders[at]!));

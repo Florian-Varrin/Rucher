@@ -642,23 +642,19 @@ test('a sandboxed review is told its contract write limits do not apply there', 
   );
 });
 
-test('a harness with no file for them is told the notes and the repo files it does not load', () => {
+test('a Claude agent and a Grok agent of a two-repo workspace get the same repo list', () => {
   const { carnet, session, repos } = serverSession(2);
   registerHarness({
-    id: 'noted',
-    displayName: 'Noted',
+    id: 'grok-build',
+    displayName: 'Grok Build',
     toolCall: () => ({ action: 'other' }),
-    temporaryRoots: () => [tempDirectory('noted-')],
-    nativeInstructionFiles: ['AGENTS.md'],
+    temporaryRoots: () => [tempDirectory('grok-')],
+    nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md'],
     appendsRepoContext: true,
     hookContextLimit: 1,
   });
-  writeFileSync(join(repos[0]!, 'AGENTS.md'), 'loaded by the harness\n');
-  mkdirSync(join(repos[1]!, '.claude'));
-  writeFileSync(join(repos[1]!, '.claude', 'CLAUDE.md'), 'not loaded\n');
-  const notes = join(carnet.workspace!.definition, 'harnesses');
-  mkdirSync(notes, { recursive: true });
-  writeFileSync(join(notes, 'noted.md'), 'A note for Noted.\n');
+  writeFileSync(join(repos[0]!, 'AGENTS.md'), 'api rules stay in the repo\n');
+  writeFileSync(join(repos[1]!, 'CLAUDE.md'), 'web rules stay in the repo\n');
   const { agent } = carnet.agents.create(session, {
     name: 'look',
     task: 't',
@@ -667,10 +663,16 @@ test('a harness with no file for them is told the notes and the repo files it do
     mission: MISSION,
   });
   const main = carnet.sessions.require(session);
-
-  const { systemAppend } = prepareAgentStart(carnet, { ...agent, harness: 'noted' }, main);
-  expect(systemAppend).toContain('A note for Noted.');
-  expect(systemAppend).toContain(join(repos[1]!, '.claude', 'CLAUDE.md'));
-  expect(systemAppend).not.toContain(join(repos[0]!, 'AGENTS.md'));
-  expect(prepareAgentStart(carnet, agent, main).systemAppend).not.toContain('A note for Noted.');
+  const listed = [
+    `- ${carnet.workspace!.repos[0]!.name}: ${join(repos[0]!, 'AGENTS.md')}`,
+    `- ${carnet.workspace!.repos[1]!.name}: ${join(repos[1]!, 'CLAUDE.md')}`,
+  ];
+  const claude = prepareAgentStart(carnet, { ...agent, harness: 'claude-code' }, main).systemAppend;
+  const grok = prepareAgentStart(carnet, { ...agent, harness: 'grok-build' }, main).systemAppend;
+  for (const line of listed) {
+    expect(claude).toContain(line);
+    expect(grok).toContain(line);
+  }
+  expect(claude).not.toContain('api rules stay in the repo');
+  expect(grok).not.toContain('web rules stay in the repo');
 });

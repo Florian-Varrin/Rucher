@@ -3,7 +3,11 @@ import {
   type KindFields,
   type KindsListResultSchema,
   type KindsShowResultSchema,
+  type PresetFields,
+  type PresetRowSchema,
   type PresetsListResultSchema,
+  type PresetsShowResultSchema,
+  RucherError,
 } from '@rucher/protocol';
 import {
   type KindRegistry,
@@ -63,8 +67,28 @@ function rawOf(path: string | null | undefined): string | null {
   }
 }
 
-export function presetsListData(registry: PresetRegistry): z.infer<typeof PresetsListResultSchema> {
+export function presetRow(
+  registry: PresetRegistry,
+  name: string,
+  merged?: Resolved<PresetFields>,
+): z.infer<typeof PresetRowSchema> {
   const refused = new Set(registry.problems.map((problem) => problem.name));
+  const resolved = merged ?? registry.resolved.get(name);
+  const definition = registry.top.get(name);
+  return {
+    name,
+    layer: resolved?.layer ?? definition?.layer ?? 'user',
+    path: (resolved ? resolved.path : definition?.path) ?? null,
+    valid: !!registry.resolved.get(name) && !refused.has(name),
+    kind: resolved?.value.kind ?? null,
+    mode: resolved?.value.mode ?? null,
+    run: typeof resolved?.value.run === 'object' ? resolved.value.run : null,
+    level: resolved?.value.level ?? null,
+    text: resolved ? presetText(resolved) : '',
+  };
+}
+
+export function presetsListData(registry: PresetRegistry): z.infer<typeof PresetsListResultSchema> {
   const problem = (found: PresetRegistry['problems'][number]) => ({
     ...(found.name ? { name: found.name } : {}),
     layer: found.layer,
@@ -72,20 +96,7 @@ export function presetsListData(registry: PresetRegistry): z.infer<typeof Preset
     message: found.message,
   });
   return {
-    presets: [...registry.top.keys()].sort().map((name) => {
-      const resolved = registry.resolved.get(name);
-      const definition = registry.top.get(name)!;
-      return {
-        name,
-        layer: resolved?.layer ?? definition.layer,
-        path: (resolved ? resolved.path : definition.path) ?? null,
-        valid: !!resolved && !refused.has(name),
-        kind: resolved?.value.kind ?? null,
-        mode: resolved?.value.mode ?? null,
-        run: typeof resolved?.value.run === 'object' ? resolved.value.run : null,
-        text: resolved ? presetText(resolved) : '',
-      };
-    }),
+    presets: [...registry.top.keys()].sort().map((name) => presetRow(registry, name)),
     problems: registry.problems.map(problem),
     warnings: registry.warnings.map(problem),
   };
@@ -147,9 +158,9 @@ export function kindsShowData(
   kinds: KindRegistry,
   name: string,
 ): z.infer<typeof KindsShowResultSchema> {
+  const top = kinds.top.get(name);
   const resolved = kinds.resolved.get(name);
-  if (!resolved) {
-    const top = kinds.top.get(name);
+  if (!resolved || (top && (resolved.path ?? null) !== (top.path ?? null))) {
     if (!top) requireKind(kinds, name);
     return {
       kind: null,
@@ -167,6 +178,68 @@ export function kindsShowData(
     path: resolved.path ?? null,
     chain: chainOf(resolved),
     sources: kindSources(resolved),
+    file: fileOf(resolved.chain[0]!),
+    raw: rawOf(resolved.path),
+    valid: true,
+  };
+}
+
+const PRESET_SOURCE_KEYS = ['kind', 'run', 'mode', 'level', 'text'] as const;
+
+function emptyPresetSources(): Record<(typeof PRESET_SOURCE_KEYS)[number], string | null> {
+  return Object.fromEntries(PRESET_SOURCE_KEYS.map((key) => [key, null])) as Record<
+    (typeof PRESET_SOURCE_KEYS)[number],
+    string | null
+  >;
+}
+
+export function presetSources(
+  resolved: Resolved<PresetFields>,
+): Record<(typeof PRESET_SOURCE_KEYS)[number], string | null> {
+  const setBy = (key: 'kind' | 'mode' | 'level' | 'run') =>
+    resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
+  return {
+    kind: setBy('kind'),
+    run: setBy('run'),
+    mode: setBy('mode'),
+    level: setBy('level'),
+    text: resolved.chain.find((definition) => definition.body)?.name ?? null,
+  };
+}
+
+export function presetsShowData(
+  registry: PresetRegistry,
+  name: string,
+): Omit<z.infer<typeof PresetsShowResultSchema>, 'choices' | 'warnings'> & {
+  warnings?: string[];
+} {
+  const top = registry.top.get(name);
+  const resolved = registry.resolved.get(name);
+  if (!resolved || (top && (resolved.path ?? null) !== (top.path ?? null))) {
+    if (!top) {
+      throw new RucherError('INVALID_PRESET', `No preset named ${name}: see rucher presets list`);
+    }
+    return {
+      preset: {
+        ...presetRow(registry, name),
+        layer: top.layer,
+        path: top.path ?? null,
+        valid: false,
+        text: top.body,
+      },
+      path: top.path ?? null,
+      chain: [{ name: top.name, layer: top.layer, path: top.path ?? null }],
+      sources: emptyPresetSources(),
+      file: fileOf(top),
+      raw: rawOf(top.path),
+      valid: false,
+    };
+  }
+  return {
+    preset: presetRow(registry, name),
+    path: resolved.path ?? null,
+    chain: chainOf(resolved),
+    sources: presetSources(resolved),
     file: fileOf(resolved.chain[0]!),
     raw: rawOf(resolved.path),
     valid: true,

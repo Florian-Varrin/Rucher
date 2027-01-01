@@ -6,5 +6,6 @@ export {
   type GrokBuildHarness,
   grokBuildHarness,
   type GrokBuildHarnessOptions,
+  type LoginInfo,
   registerGrokBuild,
 } from './grok-build.ts';

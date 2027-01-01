@@ -28,6 +28,8 @@ export type ToolAction =
 export interface ToolCall {
   action: ToolAction;
   filePath?: string | undefined;
+  // A search that returns file content, such as Grep.
+  search?: boolean | undefined;
   command?: string | undefined;
   cwd?: string | undefined;
   // What a spawn-agent call starts.
@@ -129,6 +131,8 @@ export interface StartOpts {
   compactAt?: number;
   // Ask for `suggestion` events; only set when the harness has `capabilities.promptSuggestions`.
   suggest?: boolean;
+  // True: leave the harness's own memory on. Absent or false: off when the harness has that setting.
+  harnessMemory?: boolean;
 }
 
 // The conversation's context against its compaction threshold; compactAt is absent when

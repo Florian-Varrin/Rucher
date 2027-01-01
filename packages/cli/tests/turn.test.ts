@@ -1,7 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { lastValidWorkspacePath } from '@rucher/config';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/core';
+import { rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
@@ -234,6 +236,7 @@ test("a session's own workspace file, unreadable or of the wrong shape, never op
 test('an unrecorded session whose RUCHER_WS file is unreadable keeps the fork guard closed', () => {
   const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
   const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
+  unlinkSync(lastValidWorkspacePath(rucherPaths(home).state, 'shop'));
   writeFileSync(join(workspace.definition, 'workspace.json'), '{ "repos": [');
   const cwd = tempDirectory('elsewhere-');
   const send = (extra: Record<string, unknown>) => {
@@ -290,6 +293,42 @@ test('an unrecorded session whose RUCHER_WS file is unreadable keeps the fork gu
       tool_input: { subagent_type: 'Plan', description: 'design', prompt: 'p' },
     }),
   ).toContain('plan agent is a Rucher fork');
+});
+
+test('an unrecorded session whose RUCHER_WS file is unreadable uses the last valid version', () => {
+  const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
+  const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
+  writeFileSync(join(workspace.definition, 'workspace.json'), '{ "repos": [');
+  const cwd = tempDirectory('elsewhere-');
+  const send = (extra: Record<string, unknown>) => {
+    const io = makeIo({ env: { ...home, RUCHER_WS: 'shop' } });
+    expect(preToolUse(JSON.stringify({ session_id: SESSION, cwd, ...extra }), io)).toBe(0);
+    expect(io.errors).toEqual([]);
+    return io.output.join('');
+  };
+  expect(
+    send({
+      tool_name: 'Write',
+      agent_id: 'f1',
+      agent_type: 'fork',
+      tool_input: { file_path: '/repo/src/a.ts' },
+    }),
+  ).toBe('');
+  expect(
+    send({
+      tool_name: 'Bash',
+      agent_id: 'f1',
+      agent_type: 'fork',
+      tool_input: { command: 'git commit -m x' },
+    }),
+  ).toBe('');
+  expect(send({ tool_name: 'EnterPlanMode', tool_input: {} })).toBe('');
+  expect(
+    send({
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'Plan', description: 'design', prompt: 'p' },
+    }),
+  ).toBe('');
 });
 
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {

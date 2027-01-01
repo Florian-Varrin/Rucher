@@ -2,6 +2,16 @@
 
 Traps met while building Rucher. Each one says what goes wrong and what to do.
 
+## Configuration
+
+- **`run.allowed` is not a kind.** `run` uses a catchall of run pairs, and flatten maps every other `run.<name>` to `run.kinds.<name>`. `allowed` is listed with `default`, `effort` and `kinds` so it stays `run.allowed`.
+- **`harnesses` in `workspace.json` is not the on/off switch.** That key already holds per-harness workspace settings. The switch is `harness.<id>.enabled` in the global config.
+- **`harness` is a partial map.** A config that names only one harness is valid: `z.record` with an enum key would require every id.
+- **A provider token in the config is `env:NAME`.** The secret itself goes in `keys.json` beside `config.json`. An environment key is shown by the variable's name and is never copied into that file. Mode 600 does not keep an agent out: agents run as the same user, so the guard refuses a file-tool read of `keys.json`. A JSON error must not quote the source, or a key pasted into `config.json` without quotes would appear on the settings page.
+- **A `workspace.json` that cannot be read and has never loaded hides its workspace from the list.** Once it has loaded, the last valid copy in the state folder keeps it there.
+- **On Linux, Node's recursive `fs.watch` goes silent for a file replaced by a rename.** Settings saves that way (`writeFileAtomic`). The server watches the config folder, `workspaces`, each workspace folder, the `profiles`, `kinds`, `presets` and `rules` folders, each workspace `repos` folder and each repo folder, without recursive, and adds a folder that appears later. A folder deleted and made again can reuse its inode number: the watcher is closed and opened again when the inode or birth time changes, and a workspace no longer listed loses its watchers.
+- **`lenientSetting` without the state folder falls back to the default in silence** when `config.json` is broken. Pass `rucherPaths(env).state`, so that it reads the last valid copy.
+
 ## SQLite and migrations
 
 - **CHECK constraints need a rebuild.** `agents.status`, `agents.context` and `review_findings.severity` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value there needs a table-rebuild migration. Kinds, finding decisions and event types are checked in code only.
@@ -45,7 +55,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## Claude Code behaviour
 
 - **A usage limit is read from two messages** (types of SDK 0.3.345, never seen live): `rate_limit_event` carries the `rejected` status, and the failed turn says it was for that (`error: 'rate_limit'`, `api_error_status` 429 or `terminal_reason: 'blocking_limit'`); only both together are a block. Unverified until a real limit: the unit of `resetsAt` (seconds and milliseconds are read, a time out of range is unknown) and that the event always comes before the failed result. `autoContinueAtUsageLimit` is off in Rucher's sessions, so Claude Code does not resume by itself.
-- **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (it is ignored and recorded), and one unreadable `workspace.json` is skipped, never fatal to the list. A workspace named by `RUCHER_WS` or `--ws` that cannot be opened still denies a fork with no row; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
+- **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (the last valid copy is used when one exists, otherwise the key is ignored and recorded), and one unreadable `workspace.json` is skipped only when it has never loaded, never fatal to the list. A workspace named by `RUCHER_WS` or `--ws` that cannot be opened still denies a fork with no row; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too. When a last valid copy exists, the broken file still opens and a fork with no row is treated as with a healthy file.
 - **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
@@ -211,6 +221,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 - **The default variant of a model can be Fast with the long context** (`grok-4.7`, `composer-2.5`): always send the parameters. The effort parameter is `effort`, `reasoning_effort` or `reasoning` by model.
 - **An environment key wins over the stored login**, while `Cursor.auth.status()` only speaks of the login: with a wrong `CURSOR_API_KEY` it says logged in and every call fails with a 401. An expired login reads `logged-out`.
+- **`Cursor.auth.login()` returns the minted key**: the worker must discard that result. Status, events and logs carry the state and, for an environment key, the variable's name.
 - **A call refused by `autoReview` gets no end**: close it when the model moves on.
 - **Steering moves a running command to the background**: the model gets an empty result and is told not to wait for it, and may read that its workspace folders changed to none. The steered text says the command is still the agent's to wait for (`src/proof.ts`).
 - **The end of a background command is told to nobody** (seen on a real turn, 2026-12-31): the turn ends and nothing opens another. The server tells the agent, whose answer had the right return code.

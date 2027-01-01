@@ -1,5 +1,4 @@
-import { harnessDialects } from '@rucher/render';
-import { exists, readFile } from '@rucher/system';
+import { exists, readdirEntries, readFile, rucherPaths, stat } from '@rucher/system';
 import { join } from 'node:path';
 import {
   definitionInstructions,
@@ -12,8 +11,7 @@ export function harnessNotesFile(harness: string): string {
 }
 
 export function repoInstructionNames(): string[] {
-  const native = harnessDialects().flatMap((dialect) => dialect.nativeInstructionFiles);
-  return [...new Set(['AGENTS.md', ...native])];
+  return ['AGENTS.md', 'CLAUDE.md'];
 }
 
 export interface ContextText {
@@ -24,8 +22,8 @@ export interface ContextText {
 export interface RepoOwnFile {
   file: string;
   path: string;
-  // skipped: a file the harness loads already covers the repo.
-  loading: 'native' | 'listed' | 'skipped';
+  // native: the harness also loads the file itself. listed: the agent is given the path.
+  loading: 'native' | 'listed';
 }
 
 export interface RepoContext {
@@ -72,14 +70,22 @@ function inlineImports(text: string, definition: string): string {
     .join('\n');
 }
 
+export function repoInstructionFile(repoPath: string): string | undefined {
+  if (exists(join(repoPath, 'AGENTS.md'))) return 'AGENTS.md';
+  if (exists(join(repoPath, 'CLAUDE.md'))) return 'CLAUDE.md';
+  return undefined;
+}
+
 function repoOwnFiles(repoPath: string, nativeFiles: readonly string[]): RepoOwnFile[] {
-  const present = repoInstructionNames().filter((file) => exists(join(repoPath, file)));
-  const covered = present.some((file) => nativeFiles.includes(file));
-  return present.map((file) => ({
-    file,
-    path: join(repoPath, file),
-    loading: nativeFiles.includes(file) ? 'native' : covered ? 'skipped' : 'listed',
-  }));
+  const file = repoInstructionFile(repoPath);
+  if (!file) return [];
+  return [
+    {
+      file,
+      path: join(repoPath, file),
+      loading: nativeFiles.includes(file) ? 'native' : 'listed',
+    },
+  ];
 }
 
 export function workspaceContext(workspace: Workspace, options: ContextOptions): WorkspaceContext {
@@ -114,6 +120,23 @@ export function workspaceContext(workspace: Workspace, options: ContextOptions):
   };
 }
 
+// Links followed: a linked rule is a file, a folder named x.md is not.
+export function globalRuleNames(directory: string): string[] {
+  if (!exists(directory)) return [];
+  return readdirEntries(directory)
+    .filter((item) => item.name.endsWith('.md') && stat(join(directory, item.name))?.isFile())
+    .map((item) => item.name)
+    .sort();
+}
+
+export function globalRulesText(env: NodeJS.ProcessEnv): string {
+  const directory = join(rucherPaths(env).config, 'rules');
+  const texts = globalRuleNames(directory)
+    .map((name) => readText(join(directory, name)))
+    .filter((text): text is string => Boolean(text));
+  return texts.length ? `Rules for every agent:\n\n${texts.join('\n\n')}` : '';
+}
+
 // Most general first: a later section refines an earlier one.
 export function contextAppend(context: WorkspaceContext, options: ContextAppendOptions): string {
   const sections: string[] = [];
@@ -131,11 +154,11 @@ export function contextAppend(context: WorkspaceContext, options: ContextAppendO
     );
   }
   const listed = context.repos.flatMap((repo) =>
-    repo.own.filter((own) => own.loading === 'listed').map((own) => `- ${repo.name}: ${own.path}`),
+    repo.own.map((own) => `- ${repo.name}: ${own.path}`),
   );
   if (options.repoFiles && listed.length) {
     sections.push(
-      `Instruction files of the repos, not loaded for you: read a repo's before working in it.\n${listed.join('\n')}`,
+      `Instruction files of the repos: read a repo's before working in it.\n${listed.join('\n')}`,
     );
   }
   return sections.join('\n\n');

@@ -85,8 +85,8 @@ At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Ruc
 - creates it and its `reports/` and `notes/` folders;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
 - renames a `CLAUDE.md` left in the definition to `AGENTS.md`, and says so;
-- generates a `CLAUDE.md` importing `@AGENTS.md`, `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`. Another harness's file, such as `harnesses/grok-build.md`, is not copied: it is added to the system prompt of what runs on that harness;
-- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, a `permissions.allow` `Edit(/notes/**)` rule (the guard narrows it to each agent's own notes), then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
+- generates a `CLAUDE.md` importing `@AGENTS.md` and `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only). Another harness's file, such as `harnesses/grok-build.md`, is not copied: it is added to the system prompt of what runs on that harness;
+- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, a `permissions.allow` `Edit(/notes/**)` rule (the guard narrows it to each agent's own notes), `autoMemoryEnabled` from `context.harnessMemory` (off by default), then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
 - touches nothing else: reports, notes, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 
 A definition with both `AGENTS.md` and `CLAUDE.md` fails to render with `WORKSPACE_INSTRUCTIONS_CONFLICT`, naming the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.
@@ -95,13 +95,13 @@ A definition with both `AGENTS.md` and `CLAUDE.md` fails to render with `WORKSPA
 
 A session gets, from the most general to the most specific, the more specific winning:
 
-1. the Rucher rules, and the workspace's `prompt.md`;
+1. the Rucher rules, the global rules of `~/.config/rucher/rules/*.md`, and the workspace's `prompt.md`;
 2. the workspace's `AGENTS.md`, through the run directory's generated `CLAUDE.md`;
 3. your own instructions for a repo, `repos/<repo>.md` of the definition, in the system prompt under the repo's name. They add to the repo's own file without replacing it, and stay per workspace: one repo can get different ones in two workspaces;
-4. the repo's own `CLAUDE.md`, which Claude Code loads since `rucher` sets `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, or its `AGENTS.md` when it has no `CLAUDE.md`, imported by the generated `CLAUDE.md`;
+4. the repo's own instruction file: `AGENTS.md` if it has one, else `CLAUDE.md`. Every harness gets the same list of paths, with the instruction to read a repo's file before working there. The content is not copied. What a harness loads by itself stays: Claude Code still loads a repo's `CLAUDE.md` (`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`), Grok Build still loads `AGENTS.md` and `CLAUDE.md`;
 5. the session files attached to the task.
 
-None of them overrides the contract of an agent's kind. Rucher only reads the repos: nothing is written in them. A change to `repos/<repo>.md` applies to the next session, or after the next compaction, like a change of the rules. `rucher ws show` lists every file and how it is loaded; a `repos/<repo>.md` whose repo left the workspace stays, marked `(no such repo)`.
+None of them overrides the contract of an agent's kind. Rucher only reads the repos: nothing is written in them. A change to `repos/<repo>.md` or to a global rule applies to the next session, or after the next compaction, like a change of the rules. `rucher ws show` lists every file and how it is loaded; a `repos/<repo>.md` whose repo left the workspace stays, marked `(no such repo)`.
 
 ## Trust
 

@@ -124,6 +124,63 @@ test('a broken config file never stops a worktree fork: the kind deliver holds',
   expect(deliverOf('other')).toEqual({ level: 'apply', target: 'main' });
 });
 
+test('a broken config file with no last valid copy refuses a cold agent', async () => {
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '{"atonomy": "auto"}');
+  const cold = await call('agent_start', {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Check it',
+  });
+  expect(cold.isError).toBe(true);
+  expect(cold.text).toContain('CONFIG_INVALID');
+  expect(carnet.agents.get(SESSION, 'look')).toBeUndefined();
+});
+
+test('a broken config file never stops a promotion', async () => {
+  await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
+  await call('agent_done', { name: 'cache', report_path: report('cache', '## Plan\n\n1. a') });
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '{"atonomy": "auto"}');
+  const promoted = await call('agent_promote', {
+    name: 'cache',
+    kind: 'implement',
+    isolated: '/wt/cache',
+  });
+  expect(promoted.isError).toBe(false);
+  expect(carnet.agents.get(SESSION, 'cache')?.kind).toBe('implement');
+});
+
+test('a promotion that starts a new agent keeps its run when the config cannot be read', async () => {
+  await call('agent_start', {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Check it',
+    model: 'haiku',
+  });
+  await call('agent_done', { name: 'look', report_path: report('look', 'found') });
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '{"atonomy": "auto"}');
+  const promoted = await call('agent_promote', {
+    name: 'look',
+    kind: 'plan',
+    new_name: 'notes',
+    mission: 'Plan it',
+  });
+  expect(promoted.isError).toBe(false);
+  expect(carnet.agents.get(SESSION, 'notes')).toMatchObject({
+    harness: 'claude-code',
+    model: 'haiku',
+  });
+});
+
 test('target task is refused without the server, bot profile included', async () => {
   for (const [key, value] of parseConfig({ autonomy: 'bot' }, 'test')) {
     carnet.workspace!.config!.set(key, value);

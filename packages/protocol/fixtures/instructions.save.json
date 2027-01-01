@@ -1,0 +1,28 @@
+{
+  "method": "instructions.save",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "method": "instructions.save",
+    "params": {
+      "workspace": "shop",
+      "id": "AGENTS.md",
+      "text": "# shop\n\nTwo repos: shop-api and shop-web.\n",
+      "revision": "1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "result": {
+      "id": "AGENTS.md",
+      "path": "/home/dev/.config/rucher/workspaces/shop/AGENTS.md",
+      "label": "AGENTS.md",
+      "editable": true,
+      "group": "This workspace",
+      "note": "All repos",
+      "exists": true,
+      "revision": "2"
+    }
+  }
+}

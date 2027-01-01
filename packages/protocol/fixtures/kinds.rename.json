@@ -1,0 +1,24 @@
+{
+  "method": "kinds.rename",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 99,
+    "method": "kinds.rename",
+    "params": {
+      "workspace": "shop",
+      "name": "security-review",
+      "to": "sec-review",
+      "layer": "workspace"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 99,
+    "result": {
+      "name": "sec-review",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/kinds/sec-review.md",
+      "created": false
+    }
+  }
+}

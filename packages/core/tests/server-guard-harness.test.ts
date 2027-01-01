@@ -1,3 +1,5 @@
+import { keysPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
@@ -42,6 +44,31 @@ test.each(GUARDED_HARNESSES)('the server guard reads a call of $dialect.id', (ha
   expect(guard(harness.write(join(root, 'api', 'a.ts')))?.decision).toBe('deny');
   expect(guard(harness.shell('git commit -m x'))?.decision).toBe('deny');
   expect(guard(harness.read(join(root, 'api', 'a.ts')))).toBeUndefined();
+});
+
+test('the server main cannot read keys.json', () => {
+  const { carnet, root, session } = serverSession('claude-code');
+  const keys = keysPath(rucherPaths(carnet.env).config);
+  expect(
+    guardServerCall(carnet, {
+      session,
+      tool: 'Read',
+      input: { file_path: keys },
+      cwd: root,
+      access: 'main',
+      fenced: false,
+    }),
+  ).toMatchObject({ decision: 'deny' });
+  expect(
+    guardServerCall(carnet, {
+      session,
+      tool: 'Bash',
+      input: { command: `cat ${keys}` },
+      cwd: root,
+      access: 'main',
+      fenced: false,
+    }),
+  ).toBeUndefined();
 });
 
 test('the server guard refuses every call of a harness it cannot read', () => {

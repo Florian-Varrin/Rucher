@@ -14,8 +14,10 @@ export interface Workspace {
   config: Map<string, unknown>;
   /** `specs` of workspace.json as written, checked by whoever reads the specs. */
   specs?: unknown;
-  /** Why the config keys of workspace.json were ignored; they are then empty. */
+  /** Why the live file cannot be used as written. */
   configProblem?: string | undefined;
+  /** The last valid file is in use while the live one is broken. */
+  configHeld?: boolean | undefined;
 }
 
 export function isInside(directory: string, path: string): boolean {

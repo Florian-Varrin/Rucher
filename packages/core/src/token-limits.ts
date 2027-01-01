@@ -97,11 +97,9 @@ function equivalentOf(
   harness: string,
   models: readonly string[],
 ): string | undefined {
-  const set = (lenientSetting(
-    rucherPaths(carnet.env).config,
-    carnet.workspace,
-    'tokens.equivalents',
-  ) ?? {}) as Record<string, string>;
+  const paths = rucherPaths(carnet.env);
+  const set = (lenientSetting(paths.config, carnet.workspace, 'tokens.equivalents', paths.state) ??
+    {}) as Record<string, string>;
   const words = models.flatMap((model) => [model, ...model.toLowerCase().split(/[^a-z0-9]+/)]);
   const key = [...words.map((word) => `${harness}/${word}`), harness].find((one) => set[one]);
   return key === undefined ? undefined : set[key];

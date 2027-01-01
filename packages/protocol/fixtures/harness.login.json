@@ -1,0 +1,28 @@
+{
+  "method": "harness.login",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "method": "harness.login",
+    "params": {
+      "harness": "grok-build"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "result": {
+      "harness": "grok-build",
+      "state": "wait",
+      "variable": null,
+      "installed": true,
+      "version": "1.4.0",
+      "error": null,
+      "status": "Waiting for the browser",
+      "action": {
+        "id": "cancel",
+        "label": "Cancel"
+      }
+    }
+  }
+}

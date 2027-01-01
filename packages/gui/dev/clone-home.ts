@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { runningServer } from '../../system/src/server-lock.ts';
@@ -111,7 +111,13 @@ function copyTree(
       return;
     }
   }
-  if (stat.isFile()) return copyFileSync(real, target);
+  if (stat.isFile()) {
+    if (basename(real) === 'keys.json') {
+      console.error(`Left out, a keys file: ${source}`);
+      return;
+    }
+    return copyFileSync(real, target);
+  }
   if (!stat.isDirectory()) return;
   mkdirSync(target, { recursive: true });
   const within = linked || trees.size === 0 ? new Map([...trees, [real, target]]) : trees;

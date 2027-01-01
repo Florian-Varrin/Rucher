@@ -18,11 +18,12 @@ export function openWindows(
   palette: Ref<boolean>,
   launcher: Pick<Launcher, 'state'>,
   references: () => boolean,
+  settings: () => boolean = () => false,
   takesDrops: (at?: DropPoint) => boolean = () => false,
 ): OpenWindows {
   return {
     modal: () => modal.state.view !== null,
     takesDrops,
-    other: () => palette.value || launcher.state.session !== null || references(),
+    other: () => palette.value || launcher.state.session !== null || references() || settings(),
   };
 }

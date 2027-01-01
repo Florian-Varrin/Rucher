@@ -5,10 +5,13 @@ Which harness, model and effort each agent runs on, and the autonomy settings th
 ## Where it lives
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
+- **API keys:** `keys.json` beside `config.json`, readable by you alone (mode 600). The settings screen masks a key and shows it on request. A key that comes from an environment variable shows the variable's name and is not copied. A provider token in the config stays `env:NAME`. File tools of agents and of the main session cannot read `keys.json`. A sandboxed Claude shell cannot open it either. The main session's shell and a Grok shell can still read the file. Showing a key on the settings screen uses `keys.reveal` on the server socket, with no extra guard.
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
 - **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or the `run` of a step [fixed at launch](agents.md#steps-fixed-at-launch).
 
-Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
+Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. A JSON error names the line and the kind of error, without quoting the text around the mistake. While a file is broken, Rucher keeps the last valid version in its state folder (`config/config.json` and `config/workspaces/<name>/workspace.json` under the state directory) and every reader uses that copy, including after a restart. The copy is written by Rucher and is not edited by hand. The settings screen shows the error, refuses every write, and reloads a file changed by hand without a restart. A refused write shows the reason, drops the previous save's message and Undo, and reloads so a file that broke meanwhile shows its banner. A later reload clears that reason. Once the file is valid again, it is the source. A `workspace.json` that has never loaded stays out of the workspace list. With no last valid copy, a cold launch is refused with `CONFIG_INVALID`; a fork or a promotion still starts, since whether a harness is off cannot be known. A fork keeps the session's run, a promotion that continues keeps the agent's, and a promotion that starts a new agent keeps the former agent's harness and model.
+
+A write from the settings screen changes only its key and keeps the rest of the file. Reset removes the key. Undo puts the previous value back unless the file changed since.
 
 ## The three visible settings
 
@@ -25,11 +28,12 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.
   - `run.effort` sets the effort of every agent whose entry names none.
-  - Harnesses: `claude-code` and `grok-build`.
+  - `run.allowed` lists the models a job owner may pick when nothing else names a run. Empty by default: the kind's default is used. The Settings page offers one chip per catalogue model, labelled `harness/model`. A harness that is off is marked `(off)` and cannot be added; an entry already in the list stays removable, including one the catalogue no longer knows.
+  - Harnesses: `claude-code` and `grok-build`. A harness turned off in the global config is offered nowhere. A run row cannot be switched to a harness that is off; a row already on that harness can still change its model or effort. When `ANTHROPIC_API_KEY` is set, the Harnesses page names that variable: it replaces the Claude subscription.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "permissions", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
 - **`deliver`:** how far an isolated agent's code goes, as a level (`isolated`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.
-- **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`.
+- **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`. The settings screen shows it with version 0.11. It does not act yet.
 
 ## Detailed keys
 
@@ -42,6 +46,10 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `context.coldAbove`                                                      | context size over which a cold agent is suggested (`180k` by default)                                                                                                                                                                                                                                                                                                                                                               |
 | `context.compactAbove`                                                   | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/session:compact` between two steps and a server agent is [told to update its notes](agents.md#notes); a terminal agent is told the same past that percent of an estimated threshold (`80` by default)                                                                                                                          |
 | `context.compactAt`                                                      | the compaction threshold the server asks its harness for at each runner start, at least `100k`; unset by default, the harness's own config deciding. The harness's config may still override it: the gauge shows the effective threshold                                                                                                                                                                                            |
+| `context.harnessMemory`                                                  | `true` lets the harness keep its own memory when Rucher launches the agent; `false` by default. Acts on Claude Code (`autoMemoryEnabled`) in a terminal launch and in the server. Grok Build has no such setting: the screen says the switch is for Claude Code                                                                                                                                                                     |
+| `harness.<id>.enabled`                                                   | `false` turns a harness off. Global config only. Unset means on. An off harness is offered nowhere; a default, a type, a preset or a step that still names it says so and does not start. Rucher never replaces it. Running agents go on. OpenCode is shown as coming later and cannot be turned on                                                                                                                                 |
+| `systemOne.light`                                                        | the model for small actions, `none` (default), `harness-small`, or `provider/model`. Does not act yet. The settings screen shows it with version 0.11                                                                                                                                                                                                                                                                               |
+| `systemOne.dictation`                                                    | the model for dictation, `none` (default), `whisper.cpp`, or `provider/model`. Does not act yet. The settings screen shows it with version 0.14                                                                                                                                                                                                                                                                                     |
 | `tokens.nearHours`                                                       | a [token limit](server/limits.md#out-of-tokens) that ends within this many hours is said to be back soon (`5` by default)                                                                                                                                                                                                                                                                                                           |
 | `tokens.equivalents`                                                     | what [Substitute](server/limits.md#out-of-tokens) puts in place of an agent whose model is out of tokens, as `"harness/model": "harness/model"`, like `{"claude-code/opus": "claude-code/sonnet"}`; none by default. A key names a model or a word of its id (`opus`), or a harness alone for any of its models; a value naming a harness alone takes that harness's default model. A workspace's map replaces the global one whole |
 | `server.idleMinutes`                                                     | minutes the [Rucher server](server/sessions.md#start-and-stop) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                                                                                                                                                                                                                                           |
@@ -51,7 +59,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `branches.prefix`                                                        | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                                                                                                                                                                                                                                                                               |
 | `apply.check`                                                            | a light check set per project, for example a type check, never the full test suite. It runs after an apply, by the main in the claude-code interface and by the [server](server.md) for its own applies, which also run it [before a commit](server/applying.md#applying)                                                                                                                                                           |
 | `heavy`                                                                  | the [heavy commands](server/limits.md#heavy-commands) that agents and sessions may run only through `rucher run`: `[{ "command": "playwright test*", "points": 8 }]`. `command` is exact, `*` stands for anything; variables set before it, `cd … &&` and redirections do not hide it. `points`, what it reserves, is 4 by default                                                                                                  |
-| `providers.<name>`                                                       | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                                                                                                                                                                                                                                                                     |
+| `providers.<name>`                                                       | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`. A secret typed on the System One page goes to `keys.json`, never here                                                                                                                                                                                                                                                                              |
 
 **Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove`, `branches.prefix` and `autonomy.budget.timeout` act in the claude-code interface:**
 
@@ -66,7 +74,7 @@ Every other key is checked, resolved and shown by `rucher config show`, and wait
 
 ## The machine
 
-`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room that agents and heavy commands share, and when the machine is too loaded.
+`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room that agents and heavy commands share, and when the machine is too loaded. The Settings Machine page lists these keys, the sensors found with their current reading, and the defaults of this computer. Saving a sensor writes only what was edited, under the key already in force, or under its id when its name is shared. A name stays shared once two sensors have borne it since the server started. A twin the server has not seen since then cannot be told apart: a write under the name covers it too. `heavy` is listed in General, under `apply.check`.
 
 ```json
 {
@@ -103,7 +111,7 @@ Every temperature sensor the computer offers, thermal zone or chip, is read. By 
 - `brake` must be above `close`, both given or one of them from the declared limit. Both given in the wrong order is a config error. When only the declared limit shows the wrong order, the error is logged and shown, and each limit is the lower of the given and the declared one.
 - A name no sensor has is said once in the server's log, as for `ignoredSensors`.
 
-While the global config cannot be loaded, whatever is wrong in it, the server keeps the `machine` settings that last loaded and shows the error until it is fixed. A server that starts on a broken config has none: it runs on the defaults, applies no [learned limit](server/limits.md#sensors-that-read-high) and shows the error.
+While the global config cannot be loaded, whatever is wrong in it, the server keeps the last valid `machine` settings, including after a restart, and shows the error until it is fixed. A server that starts on a broken config with no last valid copy runs on the defaults, applies no [learned limit](server/limits.md#sensors-that-read-high) and shows the error.
 
 ## Resolution
 
@@ -130,16 +138,18 @@ For each key, the last value written wins:
 
 Every way an agent is launched settles the three values the same way, each on its own. The first of these that sets one wins:
 
-1. what you say for this launch (a flag, `agent_create`, a launch proposal);
+1. what you say for this launch (a flag, the GUI, a launch proposal you confirm);
 2. the step (of a chain or a plan);
 3. the [preset](presets.md);
 4. the config, for a cold agent; for a fork the main's run, for a promotion the agent's.
+
+When none of those name a harness or a model, and `run.allowed` is not empty, the owner of the job (the session, or its orchestrator) picks one entry of that list. A pick outside the list, or no pick, is refused. An empty list changes nothing. What you say, the step or the preset still wins, even outside the list. On `agent_start`, `agent_create`, `launch_propose` and `launch_prepare`, `person: true` marks the harness or model as what you said; without it, they are the owner's pick. A proposal whose preset or step already names a run refuses that pick unless `person` is set. A fork and a promotion keep their harness and model.
 
 A level that names another harness keeps neither the model nor the effort written below it; `run.effort`, written for no harness, still applies. Naming the same harness keeps both.
 
 A new server session takes the same three values from what its creation says, else from `run.default`. So `run.default` also sets the model and effort of new server sessions, Claude Code ones included; sessions that already exist keep what they run on.
 
-Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
+Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, `the session`, `the orchestrator`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
 
 ### Effort
 

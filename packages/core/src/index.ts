@@ -105,7 +105,14 @@ export {
   reportSummaryData,
   runStepData,
 } from './agent-data.ts';
-export { kindsListData, presetsListData, kindsShowData } from './catalog-data.ts';
+export {
+  kindsListData,
+  presetsListData,
+  kindsShowData,
+  presetsShowData,
+  presetSources,
+} from './catalog-data.ts';
+export { editorRunChoices, type EditorCatalogue } from './editor-choices.ts';
 export {
   type LaunchHost,
   type LaunchSuggestInput,
@@ -159,6 +166,8 @@ export {
 export {
   harnessNotesFile,
   repoInstructionNames,
+  repoInstructionFile,
+  globalRulesText,
   contextAppend,
   type ContextAppendOptions,
   type ContextOptions,
@@ -168,6 +177,13 @@ export {
   type WorkspaceContext,
   workspaceContext,
 } from './context-files.ts';
+export {
+  deleteInstructionFile,
+  listInstructionFiles,
+  renameInstructionFile,
+  saveInstructionFile,
+  showInstructionFile,
+} from './instruction-files.ts';
 export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export {
   handleSessionStart,
@@ -202,6 +218,7 @@ export {
   type Access,
   type CallContext,
   checkToolCall,
+  keysCallVerdict,
   inside,
   type DenyRule,
   builtInAccess,
@@ -504,8 +521,20 @@ export {
   definitions,
   type Definitions,
   globalConfig,
+  launchConfig,
   resolvedConfig,
 } from './config.ts';
+export { globalConfigProblem } from './config-store.ts';
+export {
+  inspectSettingsFile,
+  settingsList,
+  settingsReset,
+  settingsSet,
+  settingsUndo,
+  type HarnessLive,
+  type MachineLive,
+} from './settings.ts';
+export { keysReveal, keysSet } from './keys.ts';
 export {
   effectiveRun,
   followedSensors,
@@ -516,6 +545,8 @@ export {
   SENSOR_CEILING,
   SUGGESTED_HEADROOM,
   suggestedLimits,
+  harnessIsOff,
+  harnessOffText,
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
@@ -536,14 +567,26 @@ export {
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
   checkDraft,
+  checkPresetDraft,
+  chooseOriginal,
+  choosePresetOriginal,
   customizeDefinition,
+  customizePreset,
   deleteDefinition,
+  deletePreset,
   type DefinitionDraft,
   type DefinitionProblem,
   type DeletedDefinition,
   type EditableLayer,
+  originalState,
+  presetWarnings,
+  renameDefinition,
+  renamePreset,
   saveDefinition,
+  savePreset,
   type SavedDefinition,
+  undoable,
+  undoDefinitionChange,
 } from './definition-files.ts';
 export {
   COPY_MARKER,

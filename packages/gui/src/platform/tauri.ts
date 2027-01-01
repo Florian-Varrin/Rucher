@@ -164,6 +164,7 @@ export function tauriPlatform(): Platform {
     pickFiles: ({ images = false }) => invoke<string[]>('pick_files', { images }),
     pickFolder: () => invoke<string | null>('pick_folder'),
     openPage: (path) => invoke<void>('open_spec_page', { path }),
+    openFile: (path) => invoke<void>('open_rucher_file', { path }),
     readImage: (path) => invoke<NativeImage>('read_image', { path }),
     clipboardImage: () => invoke<NativeImage | null>('clipboard_image'),
     clipboardText: () => invoke<string | null>('clipboard_text'),

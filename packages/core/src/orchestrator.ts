@@ -21,6 +21,7 @@ import { jobOwner, passUpRefusedCommits, passUpUndecided, sessionMayCommit } fro
 import { isListed, pendingItems } from './pending.ts';
 import type { AgentEffect } from './agent-runtime.ts';
 import { workspaceRules } from './prompt/prompt.ts';
+import { allowedPickLine } from './config.ts';
 
 export const LEAD_STOPPED = 'stopped by hand';
 export const LEAD_CRASHED = 'it failed again right after its restart';
@@ -323,6 +324,7 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     brief: agent.mission ?? undefined,
     rules: workspaceRules(carnet.workspace) || undefined,
     specs: specMap(carnet, session, agent.name),
+    allowed: allowedPickLine(carnet.env, carnet.workspace),
   });
 }
 

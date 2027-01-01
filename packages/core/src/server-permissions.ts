@@ -10,6 +10,7 @@ import {
   ALLOW,
   checkToolCall,
   deny,
+  keysCallVerdict,
   inside,
   realInside,
   realish,
@@ -115,8 +116,12 @@ function otherAgentZone(
 
 /** The commands that reserve their points in this workspace. */
 export function heavyList(carnet: Pick<Carnet, 'env' | 'workspace'>): readonly HeavyEntry[] {
-  const { config } = rucherPaths(carnet.env);
-  return (lenientSetting(config, carnet.workspace, 'heavy') as HeavyEntry[] | undefined) ?? [];
+  const paths = rucherPaths(carnet.env);
+  return (
+    (lenientSetting(paths.config, carnet.workspace, 'heavy', paths.state) as
+      | HeavyEntry[]
+      | undefined) ?? []
+  );
 }
 
 function judge(
@@ -131,12 +136,16 @@ function judge(
   }
   const crossed = otherAgentZone(carnet, call, toolCall);
   if (crossed) return deny('write-other-agent', crossed);
+  const keys = keysCallVerdict(toolCall, carnet.env);
+  if (!keys.allow) return keys;
   if (call.agent === undefined) return ALLOW;
   const fence = agentCallContext(carnet, call.agent);
   return checkToolCall(
     fence.access,
     toolCall,
-    call.fenced ? { ...fence.context, roots: undefined } : fence.context,
+    call.fenced
+      ? { ...fence.context, roots: undefined, env: carnet.env }
+      : { ...fence.context, env: carnet.env },
   );
 }
 

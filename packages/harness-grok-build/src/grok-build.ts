@@ -11,11 +11,12 @@ import {
   type Capabilities,
   type Harness,
   type HarnessBinary,
+  type LoginState,
   type ModelInfo,
   RucherError,
 } from '@rucher/protocol';
 import { exists, mkdir, readFile, rucherPaths } from '@rucher/system';
-import { startWorker } from './child.ts';
+import { startWorker, type Worker } from './child.ts';
 import { Conversations, type HistoryPage } from './conversation.ts';
 import { grokBuildDialect } from './dialect.ts';
 import { removeStartFolder, startFolder, startFolders } from './folder.ts';
@@ -30,9 +31,21 @@ export interface GrokBuildHarnessOptions extends Omit<RunnerHost, 'directory'> {
 
 export type Account = { usable: true } | { usable: false; reason: string };
 
+export interface LoginInfo {
+  state: LoginState;
+  variable: string | null;
+  error: string | null;
+}
+
 export interface GrokBuildHarness extends Harness {
   // Whether an account can be used, asked of Grok each time; it also reads the catalogue again.
   account(): Promise<Account>;
+  loginStatus(): Promise<LoginInfo>;
+  // Starts the browser login and answers once it is waiting, signed in, or refused.
+  login(): Promise<LoginInfo>;
+  loginCancel(): Promise<LoginInfo>;
+  // Resolves when a login under way leaves `wait`.
+  loginSettled(): Promise<LoginInfo>;
   history(id: string, cwd: string, query: HistoryQuery): Promise<HistoryPage>;
 }
 
@@ -114,6 +127,7 @@ function sdkBinary(worker: string): HarnessBinary | undefined {
 }
 
 type Probed = Extract<FromWorker, { type: 'probed' }>;
+type Logged = Extract<FromWorker, { type: 'login' }>;
 
 // A worker started to ask about the account: it costs a process and no tokens.
 function probe(host: RunnerHost): Promise<Probed> {
@@ -137,6 +151,30 @@ function probe(host: RunnerHost): Promise<Probed> {
   });
 }
 
+function loginOf(message: Logged): LoginInfo {
+  return { state: message.state, variable: message.variable, error: message.error };
+}
+
+function askLoginStatus(host: RunnerHost): Promise<LoginInfo> {
+  mkdir(host.directory, { recursive: true });
+  return new Promise((resolve) => {
+    const answer = (info: LoginInfo) => {
+      clearTimeout(timer);
+      resolve(info);
+      void worker.close();
+    };
+    const failed = (error: string) => answer({ state: 'out', variable: null, error });
+    const worker = startWorker(host, workerEnv(host), {
+      message: (message) => {
+        if (message.type === 'login') answer(loginOf(message));
+      },
+      exit: (reason) => failed(`Grok Build stopped (${reason})`),
+    });
+    const timer = setTimeout(() => failed('Grok Build did not answer in time'), PROBE_TIMEOUT_MS);
+    worker.send({ type: 'login-status' });
+  });
+}
+
 export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarness {
   const host: RunnerHost = {
     ...given,
@@ -150,6 +188,59 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
   const conversations = new Conversations(host.directory);
   let catalogue: { infos: ModelInfo[]; items: CatalogueItem[] } | undefined;
   let asked: { at: number; account: Promise<Account>; usable?: boolean } | undefined;
+  const forget = () => {
+    asked = undefined;
+    catalogue = undefined;
+  };
+  let signing:
+    | {
+        worker: Worker;
+        waiting: { resolve: (info: LoginInfo) => void; settled: boolean }[];
+        last: LoginInfo;
+      }
+    | undefined;
+  let lastLogin: LoginInfo | undefined;
+  let starting: Promise<LoginInfo> | undefined;
+  let cancelStarting = false;
+  const settleLogin = (info: LoginInfo, worker?: Worker) => {
+    if (!signing) return;
+    if (worker && signing.worker !== worker) return;
+    signing.last = info;
+    lastLogin = info;
+    const left: typeof signing.waiting = [];
+    for (const waiter of signing.waiting) {
+      if (waiter.settled && info.state === 'wait') left.push(waiter);
+      else waiter.resolve(info);
+    }
+    signing.waiting = left;
+    if (info.state !== 'wait') {
+      const current = signing.worker;
+      signing = undefined;
+      forget();
+      void current.close();
+    }
+  };
+  const startLoginWorker = (first: (info: LoginInfo) => void) => {
+    mkdir(host.directory, { recursive: true });
+    const worker = startWorker(host, workerEnv(host), {
+      message: (message) => {
+        if (message.type === 'login') settleLogin(loginOf(message), worker);
+      },
+      exit: (reason) =>
+        settleLogin(
+          { state: 'out', variable: null, error: `Grok Build stopped (${reason})` },
+          worker,
+        ),
+    });
+    signing = {
+      worker,
+      waiting: [{ resolve: first, settled: false }],
+      last: { state: 'wait', variable: null, error: null },
+    };
+    worker.send({ type: 'login' });
+  };
+  const waitUntilSettled = () =>
+    new Promise<LoginInfo>((resolve) => signing!.waiting.push({ resolve, settled: true }));
   const ask = async (): Promise<Account> => {
     const { models, failure } = await probe(host);
     if (!models) {
@@ -189,6 +280,52 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
       },
     },
     account: read,
+    loginStatus: async () => {
+      if (signing) return signing.last;
+      if (!binary) {
+        return { state: 'out', variable: null, error: 'Grok Build is not installed' };
+      }
+      return askLoginStatus(host);
+    },
+    login: (): Promise<LoginInfo> => {
+      if (signing) return Promise.resolve(signing.last);
+      if (starting) return starting;
+      const next: Promise<LoginInfo> = (async (): Promise<LoginInfo> => {
+        cancelStarting = false;
+        if (!binary) {
+          return { state: 'out', variable: null, error: 'Grok Build is not installed' };
+        }
+        const current = await askLoginStatus(host);
+        if (cancelStarting) return current;
+        if (current.state === 'env') return current;
+        return new Promise<LoginInfo>((resolve) => startLoginWorker(resolve));
+      })().finally(() => {
+        starting = undefined;
+      });
+      starting = next;
+      return next;
+    },
+    loginCancel: async () => {
+      if (starting && !signing) {
+        cancelStarting = true;
+        await starting;
+      }
+      if (!signing) {
+        if (!binary) {
+          return { state: 'out', variable: null, error: 'Grok Build is not installed' };
+        }
+        return askLoginStatus(host);
+      }
+      if (signing.last.state !== 'wait') return signing.last;
+      const done = waitUntilSettled();
+      signing.worker.send({ type: 'login-cancel' });
+      return done;
+    },
+    loginSettled: () => {
+      if (signing?.last.state === 'wait') return waitUntilSettled();
+      if (lastLogin && lastLogin.state !== 'wait') return Promise.resolve(lastLogin);
+      return askLoginStatus(host);
+    },
     unusable: async () => {
       const account = await read();
       return account.usable ? undefined : account.reason;

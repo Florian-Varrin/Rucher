@@ -6,6 +6,7 @@ import {
   effectiveRun,
   globalConfig,
   globalConfigPath,
+  globalConfigProblem,
   kindBases,
   loadWorkspace,
   findOldWorkflows,
@@ -72,9 +73,12 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
       workspace: options.workspace,
     }).workspace;
     const resolved = resolvedConfig(io.env, workspace, { strict: false });
-    const problems = workspace?.configProblem
-      ? [workspace.configProblem, ...resolved.problems]
-      : resolved.problems;
+    const globalProblem = globalConfigProblem(io.env);
+    const problems = [
+      ...(globalProblem ? [globalProblem.message] : []),
+      ...(workspace?.configProblem ? [workspace.configProblem] : []),
+      ...resolved.problems,
+    ];
     const registry = definitions(io.env, workspace).kinds();
     const kinds = options.kind ? [options.kind] : [...registry.resolved.keys()];
     const runs = kinds.map((kind) => ({
@@ -130,6 +134,9 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
       ),
     );
     io.stdout(`${lines.join('\n')}\n`);
+    if (globalProblem) {
+      io.stderr(`warning: global config ignored: ${globalProblem.message}\n`);
+    }
     if (workspace?.configProblem) {
       io.stderr(`warning: workspace config ignored: ${workspace.configProblem}\n`);
     }
@@ -179,6 +186,8 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
   const errors: string[] = [];
   const warnings: string[] = [];
   const globalPath = globalConfigPath(rucherPaths(io.env).config);
+  const globalProblem = globalConfigProblem(io.env);
+  if (globalProblem) errors.push(globalProblem.message);
   const global = attempt(errors, () => globalConfig(io.env));
   warnings.push(...unknownKinds(global, globalPath, kindNames(io.env)));
   const checked = [globalPath];

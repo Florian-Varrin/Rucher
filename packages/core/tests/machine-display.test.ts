@@ -13,8 +13,13 @@ import {
 import type { AgentRuntime } from '../src/index.ts';
 import { startLeader } from '../src/orchestrator.ts';
 import { SESSION, withSession } from './helpers.ts';
-import { machineSettings } from '@rucher/config';
+import { globalConfigPath, machineSettings } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { MachineMonitor, MachineReading } from '@rucher/system';
+import { settingsList, settingsSet } from '../src/index.ts';
+import { testHome } from './helpers.ts';
 
 function setup() {
   const { carnet } = withSession();
@@ -189,4 +194,253 @@ test('agent_list and session_resume_info tell the room, an orchestrator only the
   expect(led).toContain('pnpm test');
   expect(led).toContain('Room: 13 of 8');
   expect(led).not.toContain('pnpm e2e');
+});
+
+const GIB = 1024 ** 3;
+const LIVE = {
+  processors: 22,
+  memory: 62 * GIB,
+  cpu: 41,
+  available: 33,
+  sensors: [{ id: 'thermal_zone0', name: 'board', temperature: 62.4, critical: 90 }],
+};
+
+function machinePage() {
+  const env = testHome();
+  const global = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(global), { recursive: true });
+  writeFileSync(global, '{}\n');
+  return { env, global, page: () => settingsList(env, { machine: LIVE }) };
+}
+
+test('the Machine page lists the code keys and defaults, with live readings and no pause switch', () => {
+  const { page } = machinePage();
+  const rows = page().settings.filter((row) => row.category === 'machine');
+  expect(rows.map((row) => row.key)).toEqual([
+    'machine.points',
+    'machine.levels.1',
+    'machine.levels.2',
+    'machine.levels.3',
+    'machine.levels.4',
+    'machine.close.margin',
+    'machine.close.seconds',
+    'machine.close.availableMemory',
+    'machine.close.cpu',
+    'machine.brake.margin',
+    'machine.brake.seconds',
+    'machine.brake.availableMemory',
+    'machine.sensors',
+  ]);
+  expect(rows.find((row) => row.key === 'machine.pause')).toBeUndefined();
+  expect(rows.find((row) => row.key === 'machine.points')).toMatchObject({
+    value: 8,
+    default: 8,
+  });
+  expect(rows.find((row) => row.key === 'machine.close.margin')?.value).toBe(8);
+  expect(rows.find((row) => row.key === 'machine.brake.margin')?.value).toBe(4);
+  expect(rows.find((row) => row.key === 'machine.close.cpu')?.reading).toBe('41%');
+  expect(rows.find((row) => row.key === 'machine.close.availableMemory')?.reading).toBe(
+    '33% available',
+  );
+  expect(rows.find((row) => row.key === 'machine.levels.1')?.value).toMatch(/^Light:/);
+  expect(rows.find((row) => row.key === 'machine.sensors')?.value).toEqual([
+    {
+      sensor: 'board',
+      id: 'thermal_zone0',
+      reading: '62',
+      close: '82',
+      brake: '86',
+      ignored: false,
+    },
+  ]);
+});
+
+test('a machine write acts at once, and limits refused together keep the server reason', () => {
+  const { env, global, page } = machinePage();
+  settingsSet(env, { key: 'machine.points', value: '12', machine: LIVE });
+  expect(JSON.parse(readFileSync(global, 'utf8')).machine.points).toBe(12);
+  expect(page().settings.find((row) => row.key === 'machine.points')?.value).toBe(12);
+  settingsSet(env, {
+    key: 'machine.sensors',
+    machine: LIVE,
+    value: [{ sensor: 'board', reading: '62', close: '70', brake: '80', ignored: true }],
+  });
+  const written = JSON.parse(readFileSync(global, 'utf8')).machine;
+  expect(written.sensors).toEqual({ board: { close: 70, brake: 80 } });
+  expect(written.ignoredSensors).toEqual(['board']);
+  expect(page().settings.find((row) => row.key === 'machine.sensors')?.value).toEqual([
+    {
+      sensor: 'board',
+      id: 'thermal_zone0',
+      reading: '62',
+      close: '70',
+      brake: '80',
+      ignored: true,
+    },
+  ]);
+  expect(() =>
+    settingsSet(env, { key: 'machine.brake.margin', value: '12', machine: LIVE }),
+  ).toThrow('machine.brake.margin (12) must be under machine.close.margin (8)');
+});
+
+const sensor = (id: string, name = 'board') => ({ id, name, temperature: 50, critical: 90 });
+
+function sensorPage(
+  stored: Record<string, unknown>,
+  sensors: (ReturnType<typeof sensor> & { survived?: number })[] = [sensor('z0'), sensor('z1')],
+) {
+  const { env, global } = machinePage();
+  writeFileSync(global, JSON.stringify({ machine: stored }));
+  const live = { ...LIVE, sensors };
+  const rows = (reading = live) =>
+    settingsList(env, { machine: reading }).settings.find((row) => row.key === 'machine.sensors')!
+      .value as Record<string, unknown>[];
+  /** What a client sends: the read-only cells of every row, and the cells it edited. */
+  const save = (edits: Record<string, Record<string, unknown>>, reading = live, shown = rows()) =>
+    settingsSet(env, {
+      key: 'machine.sensors',
+      machine: reading,
+      value: shown.map((row) => ({
+        sensor: row.sensor,
+        id: row.id,
+        reading: row.reading,
+        ...edits[row.id as string],
+      })),
+    });
+  const written = () => JSON.parse(readFileSync(global, 'utf8')).machine;
+  return { env, global, live, rows, save, written };
+}
+
+test('of two sensors of the same name, only the edited one is ignored or limited', () => {
+  const ignore = sensorPage({});
+  expect(ignore.rows().map((row) => [row.sensor, row.id])).toEqual([
+    ['board', 'z0'],
+    ['board', 'z1'],
+  ]);
+  ignore.save({ z0: { ignored: true } });
+  expect(ignore.written()).toEqual({ ignoredSensors: ['z0'] });
+  expect(ignore.rows().map((row) => row.ignored)).toEqual([true, false]);
+
+  const limit = sensorPage({});
+  limit.save({ z0: { close: '60' } });
+  expect(limit.written()).toEqual({ sensors: { z0: { close: 60 } } });
+  expect(limit.rows().map((row) => row.close)).toEqual(['60', '82']);
+});
+
+test('unignoring one of the twins ignored by name keeps the other ignored', () => {
+  const page = sensorPage({ ignoredSensors: ['board'] });
+  page.save({ z0: { ignored: false } });
+  expect(page.written()).toEqual({ ignoredSensors: ['z1'] });
+});
+
+test('a limit of one twin, set under the shared name, is edited under its id', () => {
+  const page = sensorPage({ sensors: { board: { close: 70, brake: 80 } } });
+  page.save({ z0: { close: '60' } });
+  expect(page.written().sensors).toEqual({
+    board: { close: 70, brake: 80 },
+    z0: { close: 60, brake: 80 },
+  });
+  expect(() => page.save({ z1: { close: '', brake: '' } })).toThrow('covers several sensors');
+});
+
+test('saving one sensor keeps every other stored limit as it is', () => {
+  const stored = {
+    z0: { brake: 86 },
+    z1: { close: 70.4, brake: 75.6 },
+  };
+  const page = sensorPage({ sensors: stored, ignoredSensors: ['gone'] }, [
+    sensor('z0'),
+    sensor('z1'),
+    sensor('z2'),
+  ]);
+  page.save({ z2: { close: '60' } });
+  expect(page.written()).toEqual({
+    sensors: { ...stored, z2: { close: 60 } },
+    ignoredSensors: ['gone'],
+  });
+  expect(page.rows()[1]).toMatchObject({ close: '70.4', brake: '75.6' });
+});
+
+test('a limit stored under a sensor id is edited there', () => {
+  const page = sensorPage({ sensors: { z0: { close: 70, brake: 75 } } }, [sensor('z0')]);
+  page.save({ z0: { close: '60' } });
+  expect(page.written().sensors).toEqual({ z0: { close: 60, brake: 75 } });
+  page.save({ z0: { close: '', brake: '' } });
+  expect(page.written()).toBeUndefined();
+});
+
+test('a sensor missing from one reading is left alone, and editing it is refused', () => {
+  const page = sensorPage({ ignoredSensors: ['z1'] });
+  const alone = { ...page.live, sensors: [sensor('z0')] };
+  const shown = page.rows();
+  page.save({ z0: { close: '60' } }, alone, shown);
+  expect(page.written()).toEqual({ sensors: { z0: { close: 60 } }, ignoredSensors: ['z1'] });
+  page.save({ z0: { close: '65' } }, page.live, page.rows(alone));
+  expect(page.written().ignoredSensors).toEqual(['z1']);
+  expect(() => page.save({ z1: { close: '60' } }, alone, shown)).toThrow(
+    'board is no longer found',
+  );
+});
+
+test('a limit in the wrong order with the declared one is refused', () => {
+  const page = sensorPage({});
+  expect(() => page.save({ z0: { close: '88' } })).toThrow('brake (86 °C) must be above close');
+  expect(page.written()).toEqual({});
+});
+
+test('the brake shown is the learned one, and saving around it does not store it', () => {
+  const learned = [{ ...sensor('z0'), survived: 95 }, sensor('z1')];
+  const page = sensorPage({}, learned);
+  expect(page.rows().map((row) => row.brake)).toEqual(['95 (learned)', '86']);
+  page.save({ z0: { ignored: true } });
+  page.save({ z1: { close: '60' } });
+  expect(page.written()).toEqual({ sensors: { z1: { close: 60 } }, ignoredSensors: ['z0'] });
+});
+
+test('a brake learned after the page loaded is not overwritten by what the page showed', () => {
+  const page = sensorPage({});
+  const shown = page.rows();
+  const later = { ...page.live, sensors: [{ ...sensor('z0'), survived: 95 }, sensor('z1')] };
+  page.save({ z0: { ignored: true } }, later, shown);
+  expect(page.written()).toEqual({ ignoredSensors: ['z0'] });
+});
+
+test('with no reading, no point count is given and the sensors are said not read', () => {
+  const env = testHome();
+  const rows = settingsList(env, {}).settings;
+  expect(rows.find((row) => row.key === 'machine.points')).toMatchObject({
+    value: null,
+    default: null,
+    inherited: null,
+  });
+  expect(rows.find((row) => row.key === 'machine.sensors')).toMatchObject({
+    value: [],
+    explanation: 'The sensors are not read yet.',
+  });
+});
+
+test('a twin seen earlier, absent at load and save, is not covered by the write', () => {
+  const page = sensorPage({}, [{ ...sensor('z0'), shared: true } as ReturnType<typeof sensor>]);
+  page.save({ z0: { ignored: true } });
+  page.save({ z0: { close: '94', brake: '98' } });
+  expect(page.written()).toEqual({
+    sensors: { z0: { close: 94, brake: 98 } },
+    ignoredSensors: ['z0'],
+  });
+});
+
+test('a limit shared by a twin now absent is not cleared', () => {
+  const page = sensorPage({ sensors: { board: { close: 70, brake: 80 } } }, [
+    { ...sensor('z0'), shared: true } as ReturnType<typeof sensor>,
+  ]);
+  expect(() => page.save({ z0: { close: '', brake: '' } })).toThrow('covers several sensors');
+});
+
+test('editing one limit does not bring a stored one into force', () => {
+  const page = sensorPage({ sensors: { z0: { close: 88 } } }, [sensor('z0')]);
+  expect(page.rows()[0]).toMatchObject({ close: '82', brake: '86' });
+  expect(() => page.save({ z0: { brake: '95' } })).toThrow('close 88 °C is stored but 82 °C');
+  expect(page.written()).toEqual({ sensors: { z0: { close: 88 } } });
+  page.save({ z0: { close: '' } });
+  expect(page.written()).toBeUndefined();
 });

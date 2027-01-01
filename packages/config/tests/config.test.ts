@@ -1,6 +1,9 @@
 import {
   globalConfigPath,
+  keysPath,
   loadGlobalConfig,
+  parseKeys,
+  workspaceConfig,
   obsoleteKeys,
   parseConfig,
   resolveConfig,
@@ -381,6 +384,20 @@ test('the global file lives in the user config folder and may be missing', () =>
   });
   writeFileSync(globalConfigPath(env), '{');
   expect(() => loadGlobalConfig(env)).toThrow(`${globalConfigPath(env)}: invalid JSON`);
+  writeFileSync(globalConfigPath(env), '{\n  "run": { "default": "claude-code/opus" },\n}\n');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 3');
+  writeFileSync(globalConfigPath(env), '{ "a": x }\n');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
+  writeFileSync(globalConfigPath(env), '{ "token": secret-key-not-real }\n');
+  try {
+    loadGlobalConfig(env);
+    expect.unreachable();
+  } catch (error) {
+    expect(String(error)).toContain('invalid JSON at line 1');
+    expect(String(error)).not.toContain('secret-key-not-real');
+  }
+  writeFileSync(globalConfigPath(env), '');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
 });
 
 test('sessions.age thresholds must grow, whichever level overrides one of them', () => {
@@ -477,6 +494,44 @@ test('the effort said at launch wins over the step, and both over the config', (
       effort: 'low',
     });
   }
+});
+
+test('new settings keys flatten, and run.allowed is not a kind', () => {
+  const source = parse({
+    run: { allowed: ['claude-code/opus', { harness: 'grok-build', model: 'grok-4.7' }] },
+    harness: { 'grok-build': { enabled: false } },
+    context: { harnessMemory: true },
+    systemOne: { light: 'harness-small', dictation: 'whisper.cpp' },
+  });
+  expect(source.get('run.allowed')).toEqual([
+    { harness: 'claude-code', model: 'opus' },
+    { harness: 'grok-build', model: 'grok-4.7' },
+  ]);
+  expect(source.has('run.kinds.allowed')).toBe(false);
+  expect(source.get('harness.grok-build.enabled')).toBe(false);
+  expect(source.get('context.harnessMemory')).toBe(true);
+  expect(source.get('systemOne.light')).toBe('harness-small');
+  expect(source.get('systemOne.dictation')).toBe('whisper.cpp');
+  expect(source.has('harness.claude-code.enabled')).toBe(false);
+  expect(codeOf(() => parse({ run: { allowed: 'claude-code/opus' } }))).toBe('CONFIG_INVALID');
+  expect(() =>
+    workspaceConfig({ name: 'shop', harness: { 'claude-code': { enabled: false } } }, 'shop'),
+  ).toThrow('harness is a setting of the global config');
+});
+
+test('keys.json sits beside config.json and is not a config key', () => {
+  const folder = userFolder();
+  expect(keysPath(folder)).toBe(`${folder}/keys.json`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(globalConfigPath(folder), '{}\n');
+  writeFileSync(keysPath(folder), `${JSON.stringify({ typesafe: 'secret-value-not-real' })}\n`);
+  expect(loadGlobalConfig(folder).has('typesafe')).toBe(false);
+  expect(() => parse({ typesafe: 'secret-value-not-real' })).toThrow('unknown key typesafe');
+  expect(parseKeys({ typesafe: 'secret-value-not-real' }, 'keys.json').get('typesafe')).toBe(
+    'secret-value-not-real',
+  );
+  expect(() => parseKeys(['secret-value-not-real'], 'keys.json')).toThrow('an object of keys');
+  expect(() => parseKeys({ typesafe: '' }, 'keys.json')).toThrow('typesafe is not a key');
 });
 
 test('heavy lists the commands that reserve points, each with its own if set', () => {

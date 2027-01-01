@@ -1,0 +1,1389 @@
+{
+  "method": "settings.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 80,
+    "method": "settings.list",
+    "params": {}
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 80,
+    "result": {
+      "workspace": null,
+      "file": {
+        "path": "/home/dev/.config/rucher/config.json",
+        "broken": null
+      },
+      "global": null,
+      "writable": true,
+      "categories": [
+        {
+          "id": "interface",
+          "label": "Interface",
+          "global": true,
+          "workspace": false,
+          "applies": "Kept on this device. Applies right away.",
+          "device": true
+        },
+        {
+          "id": "general",
+          "label": "General",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies to the next agents.",
+          "device": false
+        },
+        {
+          "id": "agents",
+          "label": "Agents",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies to the next agents.",
+          "device": false
+        },
+        {
+          "id": "presets",
+          "label": "Presets",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies to the next launches.",
+          "device": false
+        },
+        {
+          "id": "harnesses",
+          "label": "Harnesses",
+          "global": true,
+          "workspace": false,
+          "applies": "Applies to the next agents.",
+          "device": false
+        },
+        {
+          "id": "systemOne",
+          "label": "System One",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies at the next call.",
+          "device": false
+        },
+        {
+          "id": "autonomy",
+          "label": "Autonomy",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies right away, running jobs included.",
+          "device": false
+        },
+        {
+          "id": "context",
+          "label": "Context",
+          "global": true,
+          "workspace": true,
+          "applies": "Applies to the next agents.",
+          "device": false
+        },
+        {
+          "id": "machine",
+          "label": "Machine",
+          "global": true,
+          "workspace": false,
+          "applies": "Applies right away.",
+          "device": false
+        },
+        {
+          "id": "instructions",
+          "label": "Instructions",
+          "global": true,
+          "workspace": true,
+          "applies": "Given to the next agents. Agents already running keep what they received.",
+          "device": false
+        }
+      ],
+      "settings": [
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": "none",
+          "input": "text",
+          "typed": "pnpm typecheck",
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "apply.check",
+          "label": "Check command",
+          "explanation": "Runs after every apply and before every commit. Keep it light, for example a type check.",
+          "category": "general",
+          "control": "text",
+          "value": "pnpm typecheck",
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": "",
+          "inherited": "",
+          "sourceText": "Set here, instead of the default.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": [
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "command",
+              "label": "Command",
+              "control": "text"
+            },
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "points",
+              "label": "Points",
+              "control": "text"
+            }
+          ],
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "heavy",
+          "label": "Heavy commands",
+          "explanation": "Commands that agents and sessions may run only through rucher run.",
+          "category": "general",
+          "control": "records",
+          "value": [
+            {
+              "command": "pnpm test",
+              "points": 4
+            }
+          ],
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": [],
+          "inherited": [],
+          "sourceText": "Set here.",
+          "fixed": false
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": {
+            "empty": {
+              "harness": "Harness default",
+              "model": "Default",
+              "effort": "Default effort",
+              "start": "Default"
+            },
+            "harnesses": [
+              {
+                "id": "claude-code",
+                "label": "Claude Code",
+                "off": false,
+                "models": [
+                  {
+                    "id": "opus",
+                    "label": "opus",
+                    "default": true,
+                    "efforts": ["low", "medium", "high", "xhigh", "max"]
+                  },
+                  {
+                    "id": "sonnet",
+                    "label": "sonnet",
+                    "efforts": ["low", "medium", "high"]
+                  }
+                ]
+              },
+              {
+                "id": "grok-build",
+                "label": "Grok Build",
+                "off": true,
+                "models": [
+                  {
+                    "id": "grok-4.7",
+                    "label": "grok-4.7",
+                    "default": true,
+                    "efforts": ["low", "medium", "high"]
+                  }
+                ]
+              }
+            ],
+            "starts": [
+              {
+                "value": "fork",
+                "label": "Fork"
+              },
+              {
+                "value": "cold",
+                "label": "Cold"
+              }
+            ]
+          },
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "item": "default",
+          "key": "run.default",
+          "label": "Default",
+          "explanation": "Used when neither you, the step nor the preset says anything.",
+          "category": "agents",
+          "control": "run",
+          "value": {
+            "harness": "claude-code",
+            "model": "opus"
+          },
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": {
+            "harness": "claude-code"
+          },
+          "inherited": {
+            "harness": "claude-code"
+          },
+          "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": [
+            {
+              "value": "low",
+              "label": "low"
+            },
+            {
+              "value": "medium",
+              "label": "medium"
+            },
+            {
+              "value": "high",
+              "label": "high"
+            }
+          ],
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "item": "default",
+          "key": "run.effort",
+          "label": "Effort",
+          "explanation": "Effort of every agent whose entry names none.",
+          "category": "agents",
+          "control": "list",
+          "value": "high",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "high",
+          "inherited": "high",
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": {
+            "empty": {
+              "harness": "Same as default",
+              "model": "Default",
+              "effort": "Default effort",
+              "start": null
+            },
+            "harnesses": [
+              {
+                "id": "claude-code",
+                "label": "Claude Code",
+                "off": false,
+                "models": [
+                  {
+                    "id": "opus",
+                    "label": "opus",
+                    "default": true,
+                    "efforts": ["low", "medium", "high", "xhigh", "max"]
+                  },
+                  {
+                    "id": "sonnet",
+                    "label": "sonnet",
+                    "efforts": ["low", "medium", "high"]
+                  }
+                ]
+              },
+              {
+                "id": "grok-build",
+                "label": "Grok Build",
+                "off": true,
+                "models": [
+                  {
+                    "id": "grok-4.7",
+                    "label": "grok-4.7",
+                    "default": true,
+                    "efforts": ["low", "medium", "high"]
+                  }
+                ]
+              }
+            ],
+            "starts": null
+          },
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "item": "review",
+          "key": "run.review",
+          "label": "Review",
+          "explanation": "Used for review agents when the launch names none.",
+          "category": "agents",
+          "control": "run",
+          "value": {},
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": {},
+          "inherited": {},
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "Automatic choice",
+          "values": [
+            {
+              "value": {
+                "harness": "claude-code",
+                "model": "opus"
+              },
+              "label": "claude-code/opus"
+            },
+            {
+              "value": {
+                "harness": "grok-build",
+                "model": "grok-4.7"
+              },
+              "label": "grok-build/grok-4.7 (off)"
+            }
+          ],
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "item": "default",
+          "key": "run.allowed",
+          "label": "Models an agent may choose from",
+          "explanation": "When nothing is said, the owner of the job picks in this list. Empty: always the default.",
+          "category": "agents",
+          "control": "chips",
+          "value": [
+            {
+              "harness": "claude-code",
+              "model": "opus"
+            }
+          ],
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": [],
+          "inherited": [],
+          "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": "Sessions",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "number",
+          "typed": null,
+          "parts": [
+            {
+              "id": "past",
+              "label": "Past"
+            },
+            {
+              "id": "dormant",
+              "label": "Hidden"
+            },
+            {
+              "id": "archived",
+              "label": "Archived"
+            }
+          ],
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "sessions.age.named",
+          "label": "Aging of named sessions",
+          "explanation": "Working days without activity before a session is past, hidden, then archived.",
+          "category": "general",
+          "control": "triple",
+          "value": {
+            "past": 3,
+            "dormant": 10,
+            "archived": 60
+          },
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": {
+            "past": 3,
+            "dormant": 10,
+            "archived": 60
+          },
+          "inherited": {
+            "past": 3,
+            "dormant": 10,
+            "archived": 60
+          },
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "context.harnessMemory",
+          "label": "Automatic memory of the harness",
+          "explanation": "Let Claude Code keep its own notes between sessions. Off when Rucher launches the agent.",
+          "category": "context",
+          "control": "switch",
+          "value": false,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": false,
+          "inherited": false,
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "tokens",
+          "placeholder": "180k",
+          "input": "number",
+          "typed": "180k",
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "context.coldAbove",
+          "label": "Cold above",
+          "explanation": "Context size over which a cold agent is suggested.",
+          "category": "context",
+          "control": "text",
+          "value": 180000,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 180000,
+          "inherited": 180000,
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "Which model does what",
+          "values": [
+            {
+              "value": "none",
+              "label": "none"
+            },
+            {
+              "value": "harness-small",
+              "label": "small model of the harness"
+            }
+          ],
+          "version": "0.11",
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "systemOne.light",
+          "label": "Small actions",
+          "explanation": "Short texts, such as a title or a one-line summary.",
+          "category": "systemOne",
+          "control": "list",
+          "value": "none",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "none",
+          "inherited": "none",
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "Which model does what",
+          "values": [
+            {
+              "value": "none",
+              "label": "none"
+            },
+            {
+              "value": "whisper.cpp",
+              "label": "whisper.cpp"
+            }
+          ],
+          "version": "0.14",
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "systemOne.dictation",
+          "label": "Dictation",
+          "explanation": "The model that turns speech into text.",
+          "category": "systemOne",
+          "control": "list",
+          "value": "none",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "none",
+          "inherited": "none",
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "Grok Build",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "harness.grok-build.enabled",
+          "label": "Grok Build",
+          "explanation": "Off: no new agent starts on this harness.",
+          "category": "harnesses",
+          "control": "switch",
+          "value": true,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": true,
+          "inherited": true,
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "OpenCode",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": "Coming later",
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "harness.opencode.enabled",
+          "label": "OpenCode",
+          "explanation": "Coming later.",
+          "category": "harnesses",
+          "control": "switch",
+          "value": false,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": false,
+          "inherited": false,
+          "sourceText": "Default.",
+          "fixed": null
+        },
+        {
+          "group": "Grok Build",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "harness.grok-build.login",
+          "label": "Grok Build account",
+          "explanation": "Sign in with your browser. Grok Build keeps the key itself, Rucher never stores it.",
+          "category": "harnesses",
+          "control": "login",
+          "value": {
+            "harness": "grok-build",
+            "state": "in",
+            "variable": null,
+            "installed": true,
+            "version": "1.4.0",
+            "error": null,
+            "status": "Signed in",
+            "action": {
+              "id": "login",
+              "label": "Sign in again"
+            }
+          },
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": {
+            "state": "out",
+            "variable": null
+          },
+          "inherited": {
+            "state": "out",
+            "variable": null
+          },
+          "sourceText": "From this computer.",
+          "fixed": null
+        },
+        {
+          "group": "Provider: Typesafe",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "providers.typesafe",
+          "label": "API key",
+          "explanation": "Kept in its own file, readable only by you, never in the config.",
+          "category": "systemOne",
+          "control": "key",
+          "value": {
+            "id": "typesafe",
+            "set": true,
+            "variable": null
+          },
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": {
+            "id": "typesafe",
+            "set": false,
+            "variable": null
+          },
+          "inherited": {
+            "id": "typesafe",
+            "set": false,
+            "variable": null
+          },
+          "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": "Provider: Cloudflare",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "providers.cloudflare.token",
+          "label": "API key",
+          "explanation": "Read from a variable of your environment. Rucher never copies it.",
+          "category": "systemOne",
+          "control": "env",
+          "value": {
+            "id": "cloudflare",
+            "variable": "CLOUDFLARE_API_TOKEN",
+            "found": true
+          },
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": {
+            "id": "cloudflare",
+            "variable": null,
+            "found": false
+          },
+          "inherited": {
+            "id": "cloudflare",
+            "variable": null,
+            "found": false
+          },
+          "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": "Out of tokens",
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": [
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "from",
+              "label": "From",
+              "control": "text"
+            },
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "to",
+              "label": "To",
+              "control": "text"
+            }
+          ],
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "tokens.equivalents",
+          "label": "Equivalents",
+          "explanation": "What goes on in place of an agent whose model is out of tokens.",
+          "category": "harnesses",
+          "control": "records",
+          "value": [
+            {
+              "from": "claude-code/opus",
+              "to": "claude-code/sonnet"
+            }
+          ],
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": [],
+          "inherited": [],
+          "sourceText": "Set here.",
+          "fixed": false
+        },
+        {
+          "key": "machine.points",
+          "label": "Point limit",
+          "explanation": "Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.",
+          "category": "machine",
+          "group": "Load",
+          "control": "text",
+          "values": null,
+          "value": 8,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 8,
+          "inherited": 8,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "points",
+          "placeholder": null,
+          "input": "number",
+          "typed": "8",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.1",
+          "label": "Level 1",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Light: reads and edits files.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Light: reads and edits files.",
+          "inherited": "Light: reads and edits files.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Light: reads and edits files.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.2",
+          "label": "Level 2",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Medium: runs a few tests or a small build.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Medium: runs a few tests or a small build.",
+          "inherited": "Medium: runs a few tests or a small build.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Medium: runs a few tests or a small build.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.3",
+          "label": "Level 3",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Heavy: keeps the application or a simulator open.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Heavy: keeps the application or a simulator open.",
+          "inherited": "Heavy: keeps the application or a simulator open.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Heavy: keeps the application or a simulator open.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.4",
+          "label": "Level 4",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "inherited": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.margin",
+          "label": "Close margin",
+          "explanation": "A sensor this many °C under its critical point is close: no agent starts, and agents pause.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 8,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 8,
+          "inherited": 8,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "°C",
+          "placeholder": null,
+          "input": "number",
+          "typed": "8",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.seconds",
+          "label": "Close duration",
+          "explanation": "How long a sensor or the processors must stay past the close limit.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 60,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 60,
+          "inherited": 60,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "s",
+          "placeholder": null,
+          "input": "number",
+          "typed": "60",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.availableMemory",
+          "label": "Close free memory",
+          "explanation": "Close when less than this percent of memory is available. 0 turns the memory limit off.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 15,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 15,
+          "inherited": 15,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "15",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "33% available",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.cpu",
+          "label": "Close processors",
+          "explanation": "Close when processors stay over this percent.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 85,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 85,
+          "inherited": 85,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "85",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "41%",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.margin",
+          "label": "Brake margin",
+          "explanation": "A sensor this many °C under its critical point is an emergency: agents freeze. Must stay under the close margin.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 4,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 4,
+          "inherited": 4,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "°C",
+          "placeholder": null,
+          "input": "number",
+          "typed": "4",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.seconds",
+          "label": "Brake duration",
+          "explanation": "How long a sensor must stay past the brake limit.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 20,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 20,
+          "inherited": 20,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "s",
+          "placeholder": null,
+          "input": "number",
+          "typed": "20",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.availableMemory",
+          "label": "Brake free memory",
+          "explanation": "Emergency when less than this percent of memory is available. 0 turns the memory limit off. Must stay under the close value.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 6,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 6,
+          "inherited": 6,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "6",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "33% available",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.sensors",
+          "label": "Sensors",
+          "explanation": "Each sensor found, its current reading, its close and brake limits, and whether the limits ignore it.",
+          "category": "machine",
+          "group": "Sensors",
+          "control": "records",
+          "values": null,
+          "value": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
+          "inherited": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": [
+            {
+              "id": "sensor",
+              "label": "Sensor",
+              "control": "text",
+              "values": null,
+              "unit": null,
+              "readOnly": true
+            },
+            {
+              "id": "id",
+              "label": "Id",
+              "control": "text",
+              "values": null,
+              "unit": null,
+              "readOnly": true
+            },
+            {
+              "id": "reading",
+              "label": "Reading",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": true
+            },
+            {
+              "id": "close",
+              "label": "Close",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": false
+            },
+            {
+              "id": "brake",
+              "label": "Brake",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": false
+            },
+            {
+              "id": "ignored",
+              "label": "Ignored",
+              "control": "switch",
+              "values": null,
+              "unit": null,
+              "readOnly": false
+            }
+          ],
+          "fixed": true,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        }
+      ]
+    }
+  }
+}

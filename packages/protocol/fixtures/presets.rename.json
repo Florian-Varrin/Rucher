@@ -1,0 +1,24 @@
+{
+  "method": "presets.rename",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 97,
+    "method": "presets.rename",
+    "params": {
+      "workspace": "shop",
+      "name": "review-light",
+      "to": "review",
+      "layer": "workspace"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 97,
+    "result": {
+      "name": "review",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/presets/review.md",
+      "created": false
+    }
+  }
+}
