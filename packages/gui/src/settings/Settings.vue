@@ -178,13 +178,12 @@ function enterSettings(): void {
   const first =
     item ??
     root?.querySelector<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+      'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
     );
   first?.focus();
 }
 
-const CONTROLS =
-  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)';
+const CONTROLS = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)';
 
 function focusLost(): boolean {
   const active = document.activeElement as HTMLElement | null;

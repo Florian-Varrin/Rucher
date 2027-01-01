@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { SettingRow, SettingRun } from '@rucher/protocol';
 import type { Settings } from './store.ts';
+import Select from '../ui/Select.vue';
 
 const props = defineProps<{
   row: SettingRow;
@@ -55,6 +56,28 @@ const keyId = computed(() => keyOf(props.row)?.id ?? '');
 const revealed = computed(() => props.settings.state.revealed[keyId.value]);
 const run = computed(() => runOf(props.row.value));
 const chips = computed(() => (Array.isArray(props.row.value) ? props.row.value : []));
+
+const listOptions = computed(() =>
+  (props.row.values ?? []).map((choice, index) => ({ value: String(index), label: choice.label })),
+);
+const harnessOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.harness ?? '' },
+  ...(props.row.choices?.harnesses ?? []).map((harness) => ({
+    value: harness.id,
+    label: harness.off ? `${harness.label} (off)` : harness.label,
+    disabled: harness.off,
+  })),
+]);
+const modelOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.model ?? '' },
+  ...(props.row.choices?.harnesses.find((item) => item.id === run.value.harness)?.models ?? []).map(
+    (model) => ({ value: model.id, label: model.label }),
+  ),
+]);
+const effortOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.effort ?? '' },
+  ...effortChoices().map((effort) => ({ value: effort, label: effort })),
+]);
 
 function textOf(row: SettingRow): string {
   if (row.typed !== null) return row.typed;
@@ -125,10 +148,16 @@ function listIndex(row: SettingRow): string {
   return at < 0 ? '' : String(at);
 }
 
-function pickList(row: SettingRow, event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  const choice = (row.values ?? [])[Number(select.value)];
-  if (choice) void restoreSelect(select, listIndex(row), choice.value);
+function pickList(row: SettingRow, index: string): void {
+  const choice = (row.values ?? [])[Number(index)];
+  if (choice) void write(choice.value);
+}
+
+function columnOptions(column: NonNullable<SettingRow['columns']>[number]) {
+  return (column.values ?? []).map((choice) => ({
+    value: String(choice.value),
+    label: choice.label,
+  }));
 }
 
 function columnChoice(column: NonNullable<SettingRow['columns']>[number], raw: string): unknown {
@@ -152,14 +181,6 @@ function runOf(value: unknown): SettingRun {
 
 async function write(value: unknown): Promise<boolean> {
   return props.settings.change(props.row.key, value);
-}
-
-async function restoreSelect(
-  select: HTMLSelectElement,
-  shown: string,
-  value: unknown,
-): Promise<void> {
-  if (!(await write(value))) select.value = shown;
 }
 
 // Enter then Tab would save twice, and the second Undo would bring back the same value.
@@ -269,27 +290,19 @@ function chipOff(choice: { label: string }): boolean {
   return choice.label.endsWith(' (off)');
 }
 
-function setHarness(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.harness ?? '', {
-    harness: (select.value || undefined) as SettingRun['harness'],
-  });
+function setHarness(harness: string): void {
+  void write({ harness: (harness || undefined) as SettingRun['harness'] });
 }
 
-function setModel(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.model ?? '', {
-    harness: run.value.harness,
-    model: select.value || undefined,
-  });
+function setModel(model: string): void {
+  void write({ harness: run.value.harness, model: model || undefined });
 }
 
-function setEffort(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.effort ?? '', {
+function setEffort(effort: string): void {
+  void write({
     harness: run.value.harness,
     model: run.value.model,
-    effort: (select.value || undefined) as SettingRun['effort'],
+    effort: (effort || undefined) as SettingRun['effort'],
   });
 }
 
@@ -383,19 +396,16 @@ function removeKey(): void {
         <span class="track" :class="{ on: row.value === true }"><span class="knob" /></span>
       </button>
 
-      <select
+      <Select
         v-else-if="row.control === 'list'"
         class="field"
         :aria-labelledby="`label-${row.key}`"
         :disabled="blocked"
         :value="listIndex(row)"
+        :options="listOptions"
         :data-testid="`list-${row.key}`"
         @change="pickList(row, $event)"
-      >
-        <option v-for="(choice, index) in row.values ?? []" :key="index" :value="String(index)">
-          {{ choice.label }}
-        </option>
-      </select>
+      />
 
       <label v-else-if="row.control === 'text'" class="text">
         <input
@@ -413,52 +423,30 @@ function removeKey(): void {
       </label>
 
       <div v-else-if="row.control === 'run'" class="run" :data-testid="`run-${row.key}`">
-        <select
+        <Select
           class="field"
           :aria-label="`${row.label} harness`"
           :disabled="blocked"
           :value="run.harness ?? ''"
+          :options="harnessOptions"
           @change="setHarness"
-        >
-          <option value="">{{ row.choices?.empty.harness }}</option>
-          <option
-            v-for="harness in row.choices?.harnesses ?? []"
-            :key="harness.id"
-            :value="harness.id"
-            :disabled="harness.off"
-          >
-            {{ harness.label }}{{ harness.off ? ' (off)' : '' }}
-          </option>
-        </select>
-        <select
+        />
+        <Select
           class="field"
           :aria-label="`${row.label} model`"
           :disabled="blocked"
           :value="run.model ?? ''"
+          :options="modelOptions"
           @change="setModel"
-        >
-          <option value="">{{ row.choices?.empty.model }}</option>
-          <option
-            v-for="model in row.choices?.harnesses.find((item) => item.id === run.harness)
-              ?.models ?? []"
-            :key="model.id"
-            :value="model.id"
-          >
-            {{ model.label }}
-          </option>
-        </select>
-        <select
+        />
+        <Select
           class="field"
           :aria-label="`${row.label} effort`"
           :disabled="blocked"
           :value="run.effort ?? ''"
+          :options="effortOptions"
           @change="setEffort"
-        >
-          <option value="">{{ row.choices?.empty.effort }}</option>
-          <option v-for="effort in effortChoices()" :key="effort" :value="effort">
-            {{ effort }}
-          </option>
-        </select>
+        />
       </div>
 
       <div v-else-if="row.control === 'chips'" class="chips" :data-testid="`chips-${row.key}`">
@@ -579,22 +567,15 @@ function removeKey(): void {
                 >
                   {{ record.cells[column.id] === 'true' ? 'On' : 'Off' }}
                 </button>
-                <select
+                <Select
                   v-else-if="column.control === 'list'"
                   class="field"
                   :disabled="blocked || column.readOnly"
                   :aria-label="column.label"
-                  :value="record.cells[column.id]"
-                  @change="setCell(record, column.id, ($event.target as HTMLSelectElement).value)"
-                >
-                  <option
-                    v-for="choice in column.values ?? []"
-                    :key="String(choice.value)"
-                    :value="String(choice.value)"
-                  >
-                    {{ choice.label }}
-                  </option>
-                </select>
+                  :value="record.cells[column.id] ?? ''"
+                  :options="columnOptions(column)"
+                  @change="setCell(record, column.id, $event)"
+                />
                 <input
                   v-else
                   v-model="record.cells[column.id]"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { Settings } from './store.ts';
+import Select from '../ui/Select.vue';
 
 const props = defineProps<{ settings: Settings }>();
 const state = props.settings.state;
@@ -427,22 +428,14 @@ function diffLines(): { text: string; add: boolean }[] {
             Reset
           </button>
         </span>
-        <select
+        <Select
           v-if="field.kind === 'select'"
           :aria-label="field.label"
           :disabled="!own"
           :value="field.value"
-          @change="changeField(field.key, ($event.target as HTMLSelectElement).value)"
-        >
-          <option
-            v-for="option in field.options"
-            :key="option.value"
-            :value="option.value"
-            :disabled="'disabled' in option && option.disabled === true"
-          >
-            {{ option.label }}
-          </option>
-        </select>
+          :options="field.options"
+          @change="changeField(field.key, $event)"
+        />
         <input
           v-else
           :aria-label="field.label"
@@ -611,7 +604,7 @@ function diffLines(): { text: string; add: boolean }[] {
 .changed {
   color: var(--fg-strong);
 }
-.field select,
+.field .select,
 .field input,
 .prompt textarea {
   box-sizing: border-box;

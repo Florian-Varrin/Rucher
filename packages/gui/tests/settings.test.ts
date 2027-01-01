@@ -11,6 +11,7 @@ import { settingsKey } from '../src/settings/keys.ts';
 import { matches, visibleRows } from '../src/settings/search.ts';
 import { createSettings } from '../src/settings/store.ts';
 import { createVim } from '../src/ui/vim.ts';
+import { choose, openSelect } from './select-helpers.ts';
 
 type Page = MethodResult<'settings.list'>;
 
@@ -798,13 +799,13 @@ test('a refused write keeps the key draft and puts a list back', async () => {
   ).toBe('typed-key');
   expect(settings.state.error).toBe('The server refused.');
 
-  const list = host.querySelector<HTMLSelectElement>('[data-testid="list-systemOne.light"]')!;
-  const shown = list.value;
-  list.value = '1';
-  list.dispatchEvent(new Event('change'));
-  await vi.waitFor(() => expect(list.value).toBe(shown), LONG);
+  const list = host.querySelector<HTMLElement>('[data-testid="list-systemOne.light"]')!;
+  const shown = list.dataset.value;
+  settings.state.error = null;
+  await choose(list, '1');
+  await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
   await flush();
-  expect(list.value).toBe(shown);
+  expect(list.dataset.value).toBe(shown);
   expect(settings.rows().find((row) => row.key === 'systemOne.light')?.value).toBe('none');
   app.unmount();
 });
@@ -1222,4 +1223,32 @@ test('a sensor cell put back during a save is saved even after leaving the categ
   await page.answer(2);
   expect(page.sent.map((cells) => cells[0]!.ignored)).toEqual([true, false]);
   page.app.unmount();
+});
+
+test('Escape on an open list closes the list and leaves Settings open', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  await settings.setCategory('systemOne');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  const list = host.querySelector<HTMLElement>('[data-testid="list-systemOne.light"]')!;
+  await openSelect(list);
+  const escape = () => {
+    list.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    return flush();
+  };
+  await escape();
+  expect(list.getAttribute('aria-expanded')).toBe('false');
+  expect(settings.state.open).toBe(true);
+  expect(document.activeElement).toBe(list);
+  await escape();
+  expect(settings.state.open).toBe(false);
+  app.unmount();
 });

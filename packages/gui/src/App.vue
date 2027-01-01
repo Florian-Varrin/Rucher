@@ -644,7 +644,6 @@ body,
 }
 button,
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
@@ -660,7 +659,6 @@ button:disabled {
   cursor: default;
 }
 input,
-select,
 textarea {
   background: var(--field);
 }
@@ -670,7 +668,6 @@ textarea::placeholder {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible,
 textarea:focus-visible {
   outline: 1px solid var(--focus);
   outline-offset: 0;

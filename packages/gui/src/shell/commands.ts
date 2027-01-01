@@ -107,7 +107,7 @@ export function isTyping(target: EventTarget | null): boolean {
     element.isContentEditable ||
     element.tagName === 'INPUT' ||
     element.tagName === 'TEXTAREA' ||
-    element.tagName === 'SELECT'
+    element.getAttribute?.('role') === 'combobox'
   );
 }
 

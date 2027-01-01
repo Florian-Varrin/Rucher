@@ -25,6 +25,7 @@ import { isTyping } from '../shell/commands.ts';
 import Destination from '../ui/Destination.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { cardKey, isTextField } from './keys.ts';
+import Select from '../ui/Select.vue';
 import OptionList from './OptionList.vue';
 import PlanApproval from './PlanApproval.vue';
 import { heldCall } from './raw.ts';
@@ -273,7 +274,13 @@ function back(): void {
   void nextTick(() => (rows.value.length > 0 ? options.value?.focus() : focus()));
 }
 
+const askOptions = (choices: readonly string[]) => [
+  { value: '', label: 'Pick one', disabled: true },
+  ...choices.map((choice) => ({ value: choice, label: choice })),
+];
+
 // Past the options comes the free answer's row.
+
 function select(index: number): void {
   onFree.value = hasFree.value && index === rows.value.length;
   if (onFree.value) freeKey.value?.focus();
@@ -348,6 +355,7 @@ onBeforeUnmount(() => {
 function page(event: KeyboardEvent): void {
   const down = event.key === 'PageDown';
   if (!about.value || (!down && event.key !== 'PageUp')) return;
+  if ((event.target as Element).getAttribute('aria-expanded') === 'true') return;
   event.preventDefault();
   event.stopPropagation();
   const step = Math.max(about.value.clientHeight - 32, 32);
@@ -545,18 +553,14 @@ defineExpose({ focus });
         <p v-if="asking.confirm" data-testid="item-confirm">{{ asking.confirm }}</p>
         <label v-for="ask in asking.ask" :key="ask.field">
           <span>{{ ask.label }}</span>
-          <select
+          <Select
             v-if="ask.choices"
             :value="fieldValue(ask)"
-            @change="writeField(ask.field, ($event.target as HTMLSelectElement).value)"
+            :options="askOptions(ask.choices)"
+            @change="writeField(ask.field, $event)"
             data-ask
             :data-testid="`ask-${ask.field}`"
-          >
-            <option value="" disabled>Pick one</option>
-            <option v-for="choice in ask.choices" :key="choice" :value="choice">
-              {{ choice }}
-            </option>
-          </select>
+          />
           <div v-else data-ask>
             <TextEditor
               :model-value="fieldValue(ask)"
@@ -829,7 +833,7 @@ pre {
   flex-direction: column;
   gap: 6px;
 }
-.ask select {
+.ask .select {
   padding: 4px 8px;
 }
 .buttons {

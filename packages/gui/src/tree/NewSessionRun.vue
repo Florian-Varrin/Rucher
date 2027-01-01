@@ -2,6 +2,7 @@
 import type { Effort, HarnessId } from '@rucher/protocol';
 import { computed, watch } from 'vue';
 import type { Desk, SessionRun } from '../desk/store.ts';
+import Select from '../ui/Select.vue';
 import { followChoices, withRun } from './session-choices.ts';
 
 const props = defineProps<{ desk: Desk; workspace: string; disabled: boolean }>();
@@ -36,31 +37,45 @@ function set(patch: {
   run.value = withRun(run.value, patch);
 }
 
-const picked = (event: Event): string => (event.target as HTMLSelectElement).value;
+const harnessOptions = computed(() => [
+  {
+    value: '',
+    label: `default${run.value.harness ? '' : ` (${choices.value?.harness})`}`,
+    disabled: !run.value.harness && reason.value !== undefined,
+  },
+  ...(choices.value?.harnesses ?? []).map((one) => ({
+    value: one.id,
+    label: one.id,
+    disabled: one.unavailable !== undefined,
+  })),
+]);
+const modelOptions = computed(() => {
+  const held = run.value.model ? undefined : choices.value?.model;
+  return [
+    { value: '', label: `default${held ? ` (${held})` : ''}` },
+    ...models.value.map((one) => ({ value: one.id, label: one.label ?? one.id })),
+  ];
+});
+const effortOptions = computed(() => {
+  const held = run.value.effort ? undefined : choices.value?.effort;
+  return [
+    { value: '', label: `default${held ? ` (${held})` : ''}` },
+    ...(choices.value?.efforts ?? []).map((effort) => ({ value: effort, label: effort })),
+  ];
+});
 </script>
 
 <template>
   <div v-if="choices" class="run">
     <label>
       <span>Harness</span>
-      <select
+      <Select
         :value="run.harness ?? ''"
+        :options="harnessOptions"
         :disabled="disabled"
         data-testid="new-session-harness"
-        @change="set({ harness: (picked($event) || undefined) as HarnessId | undefined })"
-      >
-        <option value="" :disabled="!run.harness && reason !== undefined">
-          default{{ run.harness ? '' : ` (${choices.harness})` }}
-        </option>
-        <option
-          v-for="harness in choices.harnesses"
-          :key="harness.id"
-          :value="harness.id"
-          :disabled="harness.unavailable !== undefined"
-        >
-          {{ harness.id }}
-        </option>
-      </select>
+        @change="set({ harness: ($event || undefined) as HarnessId | undefined })"
+      />
     </label>
     <p
       v-for="harness in refused"
@@ -72,35 +87,23 @@ const picked = (event: Event): string => (event.target as HTMLSelectElement).val
     </p>
     <label>
       <span>Model</span>
-      <select
+      <Select
         :value="run.model ?? ''"
+        :options="modelOptions"
         :disabled="disabled"
         data-testid="new-session-model"
-        @change="set({ model: picked($event) || undefined })"
-      >
-        <option value="">
-          default{{ !run.model && choices.model ? ` (${choices.model})` : '' }}
-        </option>
-        <option v-for="model in models" :key="model.id" :value="model.id">
-          {{ model.label ?? model.id }}
-        </option>
-      </select>
+        @change="set({ model: $event || undefined })"
+      />
     </label>
     <label>
       <span>Effort</span>
-      <select
+      <Select
         :value="run.effort ?? ''"
+        :options="effortOptions"
         :disabled="disabled"
         data-testid="new-session-effort"
-        @change="set({ effort: (picked($event) || undefined) as Effort | undefined })"
-      >
-        <option value="">
-          default{{ !run.effort && choices.effort ? ` (${choices.effort})` : '' }}
-        </option>
-        <option v-for="effort in choices.efforts" :key="effort" :value="effort">
-          {{ effort }}
-        </option>
-      </select>
+        @change="set({ effort: ($event || undefined) as Effort | undefined })"
+      />
     </label>
   </div>
 </template>
@@ -119,12 +122,12 @@ label {
   align-items: center;
   gap: 8px;
 }
-label span {
+label > span {
   width: 56px;
   flex: none;
   color: var(--muted);
 }
-select {
+.select {
   flex: 1;
   min-width: 0;
   width: 0;

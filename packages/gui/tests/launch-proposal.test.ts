@@ -392,7 +392,6 @@ test('a harness that cannot be taken is greyed with why, and a launch on it is r
   const render = () =>
     renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
   const html = await render();
-  expect(html).toMatch(/<option value="grok-build" disabled/);
   expect(html).toContain('no grok-build: no account is connected');
 
   launcher.state.form.harness = 'grok-build';
