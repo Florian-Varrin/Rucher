@@ -94,6 +94,23 @@ test('a read-only agent with no usable notes path is told of no diff', () => {
   carnet.close();
 });
 
+test("an agent's compaction brief follows its type; a main gets none", () => {
+  const root = mkdtempSync(join(tmpdir(), 'run-hooks-'));
+  const env = { RUCHER_HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  const cwd = createWorkspace('shop', { env, repos: [] }).runDirectory;
+  const carnet = openCarnet({ cwd, env });
+  carnet.sessions.upsertFromHook({ session_id: 's1', cwd, source: 'startup' });
+  const plan = carnet.agents.start('s1', { name: 'map', task: 't', kind: 'plan' });
+  const store = { forSession: () => carnet } as unknown as CarnetStore;
+  const agentHooks = hooks(store, {} as MainChannel);
+  expect(agentHooks.preCompact?.('s1', plan.id)).toContain("human's decisions");
+  expect(agentHooks.preCompact?.('s1', undefined)).toBeUndefined();
+  expect(agentHooks.preCompact?.('s1', plan.id + 1)).toBeUndefined();
+  carnet.agents.promote('s1', 'map', { kind: 'implement' });
+  expect(agentHooks.preCompact?.('s1', plan.id)).toContain('files you changed');
+  carnet.close();
+});
+
 test('an agent being paused starts no new call, but may still hand in', () => {
   const root = mkdtempSync(join(tmpdir(), 'run-hooks-'));
   const env = { RUCHER_HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude') };

@@ -762,6 +762,54 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
 );
 
 test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: PreCompact systemMessage keeps an agent brief on automatic compaction',
+  async () => {
+    const home = liveHome();
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const sessionId = randomUUID();
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: liveEnv(home),
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+        preCompact: (_session, agent) => (agent === undefined ? undefined : KEEP),
+      },
+    });
+    const runner = harness.start({
+      ...liveOpts(cwd),
+      sessionId,
+      compactAt: 100_000,
+      agent: { session: sessionId, id: 1 },
+      access: 'read-only',
+    });
+    try {
+      await liveTurn(
+        runner,
+        `Remember nothing special. Reply with the single word ready. ${pad(80_000)}`,
+      );
+      let compacted = false;
+      for (let i = 0; i < 6 && !compacted; i++) {
+        const events = await liveTurn(runner, `Reply with the single word more. ${pad(20_000)}`);
+        compacted = events.some((event) => event.type === 'compacted');
+      }
+      const summary = compactSummary(sessionId, cwd);
+      console.log('compact-brief', JSON.stringify({ compacted, kept: summary.includes(PLANTED) }));
+      expect(compacted).toBe(true);
+      expect(summary).toContain(PLANTED);
+    } finally {
+      await runner.close();
+      dropTranscripts(cwd);
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
   'live: a fork compact as its first input then reads the next message',
   async () => {
     const home = liveHome();
@@ -935,9 +983,10 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
         forkAfter,
       };
       console.log('compact-threshold', JSON.stringify(report));
-      expect(freshBefore?.compactAt).toBeGreaterThan(0);
-      expect(resumedBefore?.compactAt).toBeGreaterThan(0);
-      expect(forkBefore?.compactAt).toBeGreaterThan(0);
+      expect(freshBefore?.compactAt).toBeUndefined();
+      expect(resumedBefore?.compactAt).toBeUndefined();
+      expect(forkBefore?.compactAt).toBeUndefined();
+      expect(freshAfter?.compactAt).toBeGreaterThan(0);
       expect(freshModel).toBeTruthy();
     } finally {
       await closeAll(fork, resumed, fresh);

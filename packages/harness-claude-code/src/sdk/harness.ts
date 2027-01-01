@@ -96,6 +96,8 @@ export interface ClaudeCodeHooks {
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
+  // What an agent keeps when Claude Code compacts its conversation. Absent for a main.
+  preCompact?(session: string, agent: number | undefined): string | undefined;
   // A reason keeps the agent going instead of stopping; its main is never held.
   stop(session: string, agent: number | undefined): string | undefined;
   // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
@@ -372,6 +374,13 @@ export function sessionOptions(
     const reason = harness.hooks.stop(session, agent);
     return reason ? { decision: 'block', reason } : {};
   };
+  const preCompact: HookCallback = async (input) => {
+    // A subagent's compaction is not the conversation's; a focus already given stays.
+    if (input.hook_event_name !== 'PreCompact' || input.agent_id !== undefined) return {};
+    if (input.custom_instructions?.trim()) return {};
+    const text = harness.hooks.preCompact?.(session, agent);
+    return text ? { systemMessage: text } : {};
+  };
   return {
     pathToClaudeCodeExecutable: harness.path,
     cwd: opts.cwd,
@@ -405,6 +414,7 @@ export function sessionOptions(
       PostToolUse: [{ hooks: [postToolUse] }],
       SessionStart: [{ hooks: [sessionStart] }],
       Stop: [{ hooks: [stop] }],
+      PreCompact: [{ hooks: [preCompact] }],
     },
     mcpServers: {
       rucher: {
@@ -476,6 +486,11 @@ function progressOf(block: StreamedBlock): Progress | undefined {
     default:
       return undefined;
   }
+}
+
+// Written by Claude Code itself: a usage limit, an API error, a resume's filler.
+function isSynthetic(message: Extract<SDKMessage, { type: 'assistant' }>): boolean {
+  return message.error !== undefined || message.message.model === '<synthetic>';
 }
 
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
@@ -567,7 +582,7 @@ export function createTranslator(
           });
         }
         const text = textOf(message.message.content);
-        const synthetic = message.error !== undefined || message.message.model === '<synthetic>';
+        const synthetic = isSynthetic(message);
         if (text) {
           events.push({
             type: 'message',
@@ -799,6 +814,8 @@ export class ClaudeCodeRunner implements Runner {
   private effort: string | undefined;
   // The turn's API calls by message id: a message comes once per content block.
   private readonly turnUsage = new Map<string, number>();
+  // The first limit and window of a conversation can be wrong until it has answered.
+  private answered = false;
 
   constructor(
     harness: ClaudeCodeHarnessOptions,
@@ -922,6 +939,7 @@ export class ClaudeCodeRunner implements Runner {
           this.resolveRef = undefined;
         }
         if (message.type === 'assistant' && !message.parent_tool_use_id) {
+          this.answered ||= !isSynthetic(message);
           const { usage } = message.message;
           this.turnUsage.set(
             message.message.id ?? message.uuid,
@@ -970,7 +988,9 @@ export class ClaudeCodeRunner implements Runner {
 
   private async gauge(): Promise<ContextGauge | undefined> {
     const usage = await readInTime(() => this.query.getContextUsage({ detail: 'summary' }));
-    return usage && gaugeOf(usage);
+    if (!usage) return undefined;
+    const gauge = gaugeOf(usage);
+    return this.answered ? gauge : { tokens: gauge.tokens, autoCompact: gauge.autoCompact };
   }
 
   async commands(): Promise<HarnessCommand[] | undefined> {
