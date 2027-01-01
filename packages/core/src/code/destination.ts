@@ -173,6 +173,34 @@ export function destinationText(
   ].join('\n');
 }
 
+const checkedOutNote = (name: string, where: string) =>
+  `${name} is already checked out in ${where}: the work lands there`;
+
+const isOwnFolder = (workspace: Workspace, folder: string) =>
+  strictlyInside(folder, realPath(destinationFolders(workspace)));
+
+/** Where a destination not taken yet would land, in the repos where its branch is checked out. */
+export function proposedDestinationNote(
+  workspace: Workspace,
+  { name, repos }: DestinationInput,
+): string | undefined {
+  const notes = workspace.repos
+    .filter((repo, at) =>
+      repos ? repos.some((one) => one === repo.name || resolve(one) === repo.path) : at === 0,
+    )
+    .flatMap((repo) => {
+      try {
+        const { folder } = destinationRead(repo.path, { name });
+        if (!folder || isOwnFolder(workspace, folder)) return [];
+        const main = folder === topLevel(repo.path);
+        return [checkedOutNote(name, main ? `the main folder of ${repo.name}` : folder)];
+      } catch {
+        return [];
+      }
+    });
+  return notes.length ? notes.join('. ') : undefined;
+}
+
 /** The job's destination as a client shows it: where the work of each repo it took lands. */
 export function destinationView(
   workspace: Workspace | null | undefined,
@@ -189,14 +217,12 @@ export function destinationView(
         places.push(`${repo.name} · no folder yet`);
       } else if (folder === topLevel(repo.path)) {
         places.push(`${repo.name} · main folder`);
-        notes.push(
-          `${name} is already checked out in the main folder of ${repo.name}: the work lands there`,
-        );
-      } else if (strictlyInside(folder, realPath(destinationFolders(workspace!)))) {
+        notes.push(checkedOutNote(name, `the main folder of ${repo.name}`));
+      } else if (isOwnFolder(workspace!, folder)) {
         places.push(`${repo.name} · its own worktree`);
       } else {
         places.push(`${repo.name} · ${folder}`);
-        notes.push(`${name} is already checked out in ${folder}: the work lands there`);
+        notes.push(checkedOutNote(name, folder));
       }
     } catch {
       places.push(`${repo.name} · not readable`);

@@ -1,4 +1,10 @@
-import type { ApplyRepo, DestinationView, LaunchProposalFields } from '@rucher/protocol';
+import type {
+  ApplyRepo,
+  DestinationInput,
+  DestinationView,
+  LaunchProposalFields,
+} from '@rucher/protocol';
+import { proposedDestinationView } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { WORKSPACE_PROVIDER } from './domains.ts';
 import { joinedJob } from './jobs.ts';
@@ -11,6 +17,11 @@ export function jobDestinationView(
 ): DestinationView | undefined {
   const { destination } = carnet.jobs.require(session, job);
   return destination ? WORKSPACE_PROVIDER.aimView(carnet.workspace, destination) : undefined;
+}
+
+export function proposedView(carnet: Carnet, input: DestinationInput): DestinationView {
+  const note = carnet.workspace && WORKSPACE_PROVIDER.proposedAimNote(carnet.workspace, input);
+  return { ...proposedDestinationView(input), ...(note ? { note } : {}) };
 }
 
 // What a gesture shown to the supervisor holds of where the job delivers.

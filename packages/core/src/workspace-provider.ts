@@ -71,6 +71,8 @@ export interface WorkspaceProvider {
   // Changes whenever the branch, its start or its repos do.
   aimMark(aim: ProviderData): string;
   aimView(workspace: Workspace | null | undefined, aim: ProviderData): DestinationView;
+  // Where a destination only proposed would land, when its branch is checked out already.
+  proposedAimNote(workspace: Workspace, input: DestinationInput): string | undefined;
   // What to show in place of a folder these applies write such work in.
   aimLabel(carnet: Carnet, folder: string, applies: readonly number[]): string | undefined;
   // The folder the work of an agent of such a job goes into, in words.

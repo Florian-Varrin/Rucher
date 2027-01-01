@@ -77,7 +77,6 @@ import {
   PENDING_WHAT,
   PERMISSION_CAUSES,
   proposalTitle,
-  proposedDestinationView,
   proposedOutcome,
   routeLabel,
   SESSION_SPEAKER,
@@ -97,7 +96,12 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
-import { aimedJobOfProposal, jobDestinationMark, jobDestinationView } from './destination-views.ts';
+import {
+  aimedJobOfProposal,
+  jobDestinationMark,
+  jobDestinationView,
+  proposedView,
+} from './destination-views.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import {
   applyChoices,
@@ -801,7 +805,7 @@ function proposalDestination(
   const job = aimedJobOfProposal(carnet, session, fields);
   const destination =
     job === undefined
-      ? fields.destination && proposedDestinationView(fields.destination)
+      ? fields.destination && proposedView(carnet, fields.destination)
       : jobDestinationView(carnet, session, job);
   return destination ? { destination } : {};
 }

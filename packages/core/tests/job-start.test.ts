@@ -537,6 +537,12 @@ describe('the destination the session gives a job', () => {
     expect(waiting()).toMatchObject([
       { type: 'proposal', destination: { label: 'feature/cart', place: 'from develop' } },
     ]);
+    expect(waiting()[0]!.destination).not.toHaveProperty('note');
+    call('launch_propose', { ...proposal, name: 'here', destination: { name: 'main' } });
+    expect(waiting().find((item) => item.title?.includes('here'))!.destination).toEqual({
+      label: 'main',
+      note: 'main is already checked out in the main folder of api: the work lands there',
+    });
     const { agent } = carnet.agents.create(SERVED, {
       name: 'cart',
       task: 't',
@@ -548,7 +554,7 @@ describe('the destination the session gives a job', () => {
     const report = join(f.root, 'plan.md');
     writeFileSync(report, '## Plan\n\n1. Add it.\n');
     carnet.agents.finishWith(SERVED, agent.name, { reportPath: report });
-    expect(waiting()).toMatchObject([
+    expect(waiting().filter((item) => item.type === 'plan')).toMatchObject([
       { type: 'plan', destination: { label: 'feature/cart', place: 'api · no folder yet' } },
     ]);
   });

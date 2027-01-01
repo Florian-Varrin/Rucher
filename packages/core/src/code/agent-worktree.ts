@@ -27,6 +27,7 @@ import {
   destinationTouches,
   destinationView,
   namedRepo,
+  proposedDestinationNote,
   readFolders,
   repoOfFolder,
   requireAt,
@@ -538,6 +539,7 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
       .slice(0, 16);
   },
   aimView: (workspace, aim) => destinationView(workspace, destinationOf({ destination: aim })!),
+  proposedAimNote: proposedDestinationNote,
   aimLabel: destinationLabel,
   aimFolder,
   aimProblem: (carnet, repo, aim) => {
