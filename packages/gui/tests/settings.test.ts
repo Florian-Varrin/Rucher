@@ -2,7 +2,8 @@
 import type { Client, MethodResult } from '@rucher/protocol';
 import settingsListGlobal from '@rucher/protocol/fixtures/settings.list.global.json' with { type: 'json' };
 import { createApp, nextTick } from 'vue';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { LONG } from '../../system/tests/patience.ts';
 import { createTimes } from '../src/chat/times.ts';
 import { createLayout } from '../src/layout/layout.ts';
 import Settings from '../src/settings/Settings.vue';
@@ -475,6 +476,150 @@ test('saving or removing a key drops the previous Undo', async () => {
   expect(settings.state.undo).toBeNull();
 });
 
+test('a refused edit drops Saved and Undo, and a broken file shows its banner', async () => {
+  let broken = false;
+  const base = fakeClient(pageOf());
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (broken && method === 'settings.list') {
+        const page = (await base.request(method as never, params as never)) as Page;
+        page.file.broken = { message: 'missing comma after "sonnet"', line: 14 };
+        page.writable = false;
+        return page;
+      }
+      if (broken && method === 'settings.set') throw new Error('The file is broken.');
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  await settings.change('apply.check', 'pnpm test');
+  await flush();
+  expect(settings.state.message).toBe('Saved to config.json.');
+  expect(host.querySelector('[data-testid="settings-undo"]')).toBeTruthy();
+
+  broken = true;
+  const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  field.value = 'pnpm lint';
+  field.dispatchEvent(new Event('input'));
+  field.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => {
+    expect(settings.state.loading).toBe(false);
+    expect(settings.state.error).toBe('The file is broken.');
+  }, LONG);
+  await flush();
+  expect(settings.state.error).toBe('The file is broken.');
+  expect(settings.state.message).toBe('');
+  expect(settings.state.undo).toBeNull();
+  expect(host.querySelector('[data-testid="settings-status"]')?.textContent).not.toContain('Saved');
+  expect(host.querySelector('[data-testid="settings-undo"]')).toBeNull();
+  expect(host.querySelector('[data-testid="settings-banner"]')?.textContent).toContain('line 14');
+  expect(host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!.value).toBe(
+    'pnpm test',
+  );
+
+  broken = false;
+  await settings.load();
+  await flush();
+  expect(settings.state.error).toBeNull();
+  expect(settings.locked()).toBe(false);
+  expect(host.querySelector('[data-testid="settings-banner"]')).toBeNull();
+  app.unmount();
+});
+
+test('a refusal stays on its page, and a later typing is not overwritten', async () => {
+  let holdSet: Promise<void> | undefined;
+  let releaseSet: () => void = () => {};
+  let holdList: Promise<void> | undefined;
+  let releaseList: () => void = () => {};
+  const base = fakeClient(pageOf());
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') {
+        if (holdSet) await holdSet;
+        throw new Error('The server refused.');
+      }
+      if (method === 'settings.list' && holdList && !params.workspace) await holdList;
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: ['shop'] });
+  app.mount(host);
+  await flush();
+
+  holdSet = new Promise((resolve) => {
+    releaseSet = resolve;
+  });
+  const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  field.value = 'pnpm lint';
+  field.dispatchEvent(new Event('input'));
+  field.dispatchEvent(new Event('change'));
+  field.value = 'pnpm lint --watch';
+  field.dispatchEvent(new Event('input'));
+  releaseSet();
+  holdSet = undefined;
+  await vi.waitFor(() => {
+    expect(settings.state.loading).toBe(false);
+    expect(settings.state.error).toBe('The server refused.');
+  }, LONG);
+  await flush();
+  expect(host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!.value).toBe(
+    'pnpm lint --watch',
+  );
+
+  holdList = new Promise((resolve) => {
+    releaseList = resolve;
+  });
+  const again = settings.change('apply.check', 'nope');
+  await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
+  const moved = settings.setPage('shop');
+  releaseList();
+  holdList = undefined;
+  await Promise.all([again, moved]);
+  expect(settings.state.page).toBe('shop');
+  expect(settings.state.error).toBeNull();
+  app.unmount();
+});
+
+test('a successful login clears a failed sign-in', async () => {
+  let fail = true;
+  const base = fakeClient(pageOf());
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'harness.login') {
+        if (fail) throw new Error('Sign-in failed.');
+        return {};
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  await settings.login('grok-build', 'login');
+  expect(settings.state.error).toBe('Sign-in failed.');
+  fail = false;
+  await settings.login('grok-build', 'login');
+  expect(settings.state.error).toBeNull();
+});
+
 test('a refused write keeps the key draft and puts a list back', async () => {
   const settings = createSettings(device());
   settings.attach(refusing(fakeClient(pageOf())));
@@ -492,6 +637,10 @@ test('a refused write keeps the key draft and puts a list back', async () => {
   key.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
   );
+  await vi.waitFor(() => {
+    expect(settings.state.loading).toBe(false);
+    expect(settings.state.error).toBe('The server refused.');
+  }, LONG);
   await flush();
   expect(
     host.querySelector<HTMLInputElement>('[data-testid="key-providers.typesafe"] input')!.value,
@@ -502,6 +651,7 @@ test('a refused write keeps the key draft and puts a list back', async () => {
   const shown = list.value;
   list.value = '1';
   list.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(list.value).toBe(shown), LONG);
   await flush();
   expect(list.value).toBe(shown);
   expect(settings.rows().find((row) => row.key === 'systemOne.light')?.value).toBe('none');
@@ -632,6 +782,10 @@ test('a refused records text write keeps the typed cells', async () => {
   command.value = 'pnpm lint';
   command.dispatchEvent(new Event('input'));
   command.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => {
+    expect(settings.state.loading).toBe(false);
+    expect(settings.state.error).toBe('The server refused.');
+  }, LONG);
   await flush();
   expect(
     host.querySelector<HTMLInputElement>('[data-testid="records-heavy"] tbody input')!.value,
@@ -695,6 +849,10 @@ test('a refused removal puts the saved record back beside the unfinished one', a
   table.querySelector<HTMLButtonElement>(':scope > button')!.click();
   await flush();
   table.querySelector<HTMLButtonElement>('tbody button')!.click();
+  await vi.waitFor(() => {
+    expect(settings.state.loading).toBe(false);
+    expect(settings.state.error).toBe('The server refused.');
+  }, LONG);
   await flush();
   expect(settings.state.error).toBe('The server refused.');
   const values = [...table.querySelectorAll<HTMLInputElement>('tbody input')];

@@ -143,14 +143,21 @@ async function restoreSelect(
 
 function saveText(): void {
   if (blocked.value || draft.value === textOf(props.row)) return;
-  void write(draft.value);
+  const sent = draft.value;
+  void write(sent).then((ok) => {
+    if (!ok && draft.value === sent) draft.value = textOf(props.row);
+  });
 }
 
 function saveTriple(): void {
   if (blocked.value) return;
   const next = { ...triple.value };
   if (JSON.stringify(next) === JSON.stringify(partsOf(props.row))) return;
-  void write(next);
+  void write(next).then((ok) => {
+    if (!ok && JSON.stringify(triple.value) === JSON.stringify(next)) {
+      triple.value = partsOf(props.row);
+    }
+  });
 }
 
 function filled(record: RecordRow): boolean {

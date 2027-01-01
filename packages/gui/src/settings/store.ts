@@ -85,6 +85,7 @@ export function createSettings(
   let client: Client | undefined;
   let asked = 0;
   let pending = 0;
+  let epoch = 0;
   const undos = new Map<string, { key: InterfaceKey; value: boolean }>();
   let undoSeq = 0;
 
@@ -192,6 +193,17 @@ export function createSettings(
     return broken() !== null || state.list?.writable === false;
   }
 
+  async function refused(error: unknown): Promise<void> {
+    const reason = (error as Error).message;
+    const page = state.page;
+    const token = ++epoch;
+    state.message = '';
+    state.undo = null;
+    state.error = reason;
+    await load();
+    if (token === epoch && state.page === page) state.error = reason;
+  }
+
   async function change(key: string, value: unknown): Promise<boolean> {
     if (locked() && !isInterfaceKey(key)) return false;
     if (isInterfaceKey(key)) {
@@ -207,13 +219,14 @@ export function createSettings(
     try {
       const result = await client.request('settings.set', { ...params(), key, value });
       apply(result.setting);
+      epoch += 1;
       state.undo = result.undo;
       state.message = result.message;
       state.error = result.setting.error;
       await load();
       return true;
     } catch (error) {
-      state.error = (error as Error).message;
+      await refused(error);
       return false;
     }
   }
@@ -228,11 +241,13 @@ export function createSettings(
     try {
       const result = await client.request('settings.reset', { ...params(), key });
       apply(result.setting);
+      epoch += 1;
       state.undo = result.undo;
       state.message = result.message;
+      state.error = result.setting.error;
       await load();
     } catch (error) {
-      state.error = (error as Error).message;
+      await refused(error);
     }
   }
 
@@ -251,11 +266,13 @@ export function createSettings(
     try {
       const result = await client.request('settings.undo', { ...params(), token });
       apply(result.setting);
+      epoch += 1;
       state.undo = result.undo;
       state.message = result.message;
+      state.error = result.setting.error;
       await load();
     } catch (error) {
-      state.error = (error as Error).message;
+      await refused(error);
     }
   }
 
@@ -278,6 +295,8 @@ export function createSettings(
       state.query = '';
       state.message = '';
       state.undo = null;
+      state.error = null;
+      epoch += 1;
       await load();
       const shown = categories();
       if (!shown.some((category) => category.id === state.category)) {
@@ -303,6 +322,8 @@ export function createSettings(
       state.selected = null;
       state.undo = null;
       state.message = '';
+      state.error = null;
+      epoch += 1;
       await load();
       const shown = categories();
       if (!shown.some((category) => category.id === state.category)) {
@@ -326,6 +347,7 @@ export function createSettings(
       try {
         const result = await client.request('keys.reveal', { id });
         if (result.value !== null) state.revealed[id] = result.value;
+        state.error = null;
       } catch (error) {
         state.error = (error as Error).message;
       }
@@ -338,12 +360,14 @@ export function createSettings(
       try {
         await client.request('keys.set', { id, value });
         delete state.revealed[id];
+        epoch += 1;
         state.undo = null;
         state.message = value ? 'Saved to the keys file.' : 'Key removed.';
+        state.error = null;
         await load();
         return true;
       } catch (error) {
-        state.error = (error as Error).message;
+        await refused(error);
         return false;
       }
     },
@@ -353,6 +377,7 @@ export function createSettings(
         await client.request(action === 'cancel' ? 'harness.loginCancel' : 'harness.login', {
           harness: harness as 'grok-build',
         });
+        state.error = null;
         await load();
       } catch (error) {
         state.error = (error as Error).message;
@@ -367,6 +392,7 @@ export function createSettings(
       }
       try {
         await openFile(file.path, line ?? undefined);
+        state.error = null;
       } catch (error) {
         state.error = (error as Error).message;
       }
