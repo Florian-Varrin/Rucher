@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import {
   createWorkspace,
@@ -9,7 +10,12 @@ import {
   pendingItems,
   prepareServerNew,
 } from '@rucher/core';
-import { type MachineMonitor, type MachineReading, rucherPaths } from '@rucher/system';
+import {
+  databasePath,
+  type MachineMonitor,
+  type MachineReading,
+  rucherPaths,
+} from '@rucher/system';
 import { Pauser } from '../src/pauser.ts';
 import { RaiseProposer } from '../src/raise-proposer.ts';
 import { Room } from '../src/room.ts';
@@ -85,7 +91,17 @@ function shared(machine: Record<string, unknown> = {}) {
   };
   const log = (line: string) => void (line.includes('not ') && expect.fail(line));
   const room = new Room({ env, machine: monitor, now: () => clock.now, calmMs: 0, log });
-  room.running = () => [{ id: 1, session: cart, name: 'one', level: 3 }];
+  // Agents at work, of 4 points each.
+  const occupy = (agents: number) => {
+    room.running = () =>
+      Array.from({ length: agents }, (_, at) => ({
+        id: 100 + at,
+        session: cart,
+        name: `agent-${at}`,
+        level: 3,
+      }));
+  };
+  occupy(1);
   const waits = (id: number, of = cart) =>
     room.request({
       key: String(id),
@@ -96,14 +112,36 @@ function shared(machine: Record<string, unknown> = {}) {
       start: () => Promise.resolve(),
       held: () => undefined,
     });
-  const proposer = new RaiseProposer({
-    env,
-    machine: monitor,
-    room,
-    carnet: () => store.workspace(null),
-    now: () => clock.now,
-    log,
-  });
+  const server = () =>
+    new RaiseProposer({
+      env,
+      machine: monitor,
+      room,
+      carnet: () => store.workspace(null),
+      now: () => clock.now,
+      log,
+    });
+  let proposer = server();
+  // What was not written yet is lost, and nothing is seen meanwhile.
+  const restart = (whileStopped: () => void = () => undefined) => {
+    whileStopped();
+    proposer = server();
+  };
+  const limits = () => {
+    const db = new DatabaseSync(databasePath(env), { readOnly: true });
+    const rows = db.prepare('SELECT points FROM machine_limits ORDER BY id').all();
+    db.close();
+    return rows.map((row) => row.points);
+  };
+  // In seconds, what is stored from then on, and the time it was stored over.
+  const storedSince = (from: number) => {
+    const db = new DatabaseSync(databasePath(env), { readOnly: true });
+    const row = db
+      .prepare('SELECT SUM(waited) AS waited, MAX(at) AS last FROM load_spare_waits WHERE at >= ?')
+      .get(new Date(from).toISOString()) as { waited: number; last: string };
+    db.close();
+    return { waited: row.waited / 1000, over: (Date.parse(row.last) - from) / 1000 };
+  };
   const pass = (seconds: number) => {
     for (let at = 0; at < seconds * 1000; at += STEP_MS) {
       clock.now += STEP_MS;
@@ -132,7 +170,11 @@ function shared(machine: Record<string, unknown> = {}) {
     monitor,
     room,
     waits,
-    proposer,
+    occupy,
+    strained: () => proposer.strained(),
+    restart,
+    limits,
+    storedSince,
     pass,
     asked,
     answer,
@@ -175,8 +217,7 @@ test('accepted, it writes the global config, and the next one needs another hour
   expect(JSON.parse(s.read())).toEqual({ machine: { points: '75%' } });
   expect(s.asked()).toBeUndefined();
   expect(s.room.contents()).toMatchObject({ total: 6, limit: 6 });
-  s.pass(30 * MINUTE);
-  expect(s.asked()).toBeUndefined();
+  countsAnew(s);
 });
 
 test('a raise undone by hand is not asked again without another hour of waits', () => {
@@ -263,7 +304,7 @@ test('nothing counts from 10 minutes after a pause or a freeze to 2 minutes befo
   const s = shared();
   s.waits(2);
   s.pass(20 * MINUTE);
-  s.proposer.strained();
+  s.strained();
   s.pass(5 * MINUTE);
   // 10 minutes counted before it, without the last 2.
   expect(s.waited()).toBeGreaterThan(7.5 * MINUTE);
@@ -382,4 +423,160 @@ test('an open offer over 125 % is dropped', () => {
   expect(s.asked()).toBeUndefined();
   s.pass(MINUTE + 5);
   expect(s.carnet.raiseProposals.last()).toBeUndefined();
+});
+
+// An offer needs an hour of new waiting: none after 50 minutes of it, one after 20 more.
+function countsAnew(s: ReturnType<typeof shared>) {
+  s.pass(50 * MINUTE);
+  expect(s.asked()).toBeUndefined();
+  s.pass(20 * MINUTE);
+  expect(s.asked()).toBeDefined();
+}
+
+test('a limit changed by hand and put back counts only what is waited since', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(60 * MINUTE);
+  s.config({ points: 5 });
+  s.pass(MINUTE);
+  s.config({ points: 4 });
+  const stored = s.waited();
+  countsAnew(s);
+  expect(s.limits()).toEqual([4, 5, 4]);
+  expect(s.waited()).toBeGreaterThan(stored + 60 * MINUTE);
+});
+
+test('waits not written when the limit changes are not added to those that come after', () => {
+  const s = shared();
+  s.waits(2);
+  // Between two writes, so that one of them holds waits from both sides of the change.
+  s.pass(30 * MINUTE + 30);
+  s.config({ points: 5 });
+  s.pass(5);
+  s.config({ points: 4 });
+  s.pass(5);
+  const back = s.clock.now;
+  s.pass(20 * MINUTE);
+  const { waited, over } = s.storedSince(back);
+  expect(waited).toBeGreaterThan(10 * MINUTE);
+  expect(waited).toBeLessThanOrEqual(over);
+});
+
+test('an open offer goes as soon as the limit changes, even put back at once', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(80 * MINUTE);
+  expect(s.asked()).toBeDefined();
+  s.config({ points: 5 });
+  s.pass(5);
+  s.config({ points: 4 });
+  s.pass(5);
+  expect(s.asked()).toBeUndefined();
+});
+
+test('the same limit written another way is no change', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(50 * MINUTE);
+  s.config({ points: '50%' });
+  s.pass(30 * MINUTE);
+  expect(s.limits()).toEqual([4]);
+  expect(s.asked()).toBeDefined();
+});
+
+test('changes made while the server was stopped are seen at its first reading', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(60 * MINUTE);
+  s.restart(() => s.config({ points: 5 }));
+  s.pass(MINUTE);
+  s.restart(() => s.config({ points: 4 }));
+  // A new server counts nothing for its first 10 minutes.
+  s.pass(10 * MINUTE);
+  countsAnew(s);
+  expect(s.limits()).toEqual([4, 5, 4]);
+});
+
+test('after a restart with no change the count goes on', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(50 * MINUTE);
+  s.restart();
+  s.pass(40 * MINUTE);
+  expect(s.asked()).toBeDefined();
+  expect(s.limits()).toEqual([4]);
+});
+
+test('the setting removed changes the limit', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(60 * MINUTE);
+  s.config({ points: undefined });
+  s.occupy(2);
+  countsAnew(s);
+  expect(s.limits()).toEqual([4, 8]);
+  expect(s.waited()).toBeGreaterThan(45 * MINUTE);
+});
+
+test('other hardware changes a limit left to the machine', () => {
+  const s = shared({ points: undefined });
+  s.occupy(2);
+  s.waits(3);
+  s.pass(60 * MINUTE);
+  s.load.processors = 12;
+  s.occupy(1);
+  countsAnew(s);
+  expect(s.limits()).toEqual([8, 6]);
+});
+
+test('other hardware under a number set by hand changes nothing', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(50 * MINUTE);
+  s.load.processors = 12;
+  s.pass(30 * MINUTE);
+  expect(s.limits()).toEqual([4]);
+  expect(s.asked()).toBeDefined();
+});
+
+test('a config broken since the start: nothing is stored, counted or offered', () => {
+  const s = shared();
+  writeFileSync(s.path, '{');
+  // No kept copy of the config to load.
+  rmSync(join(rucherPaths(s.env).state, 'config'), { recursive: true, force: true });
+  s.occupy(2);
+  s.waits(2);
+  s.pass(80 * MINUTE);
+  expect(s.limits()).toEqual([]);
+  expect(s.waited(8)).toBe(0);
+  expect(s.asked()).toBeUndefined();
+  s.config({ points: undefined });
+  countsAnew(s);
+  expect(s.limits()).toEqual([8]);
+});
+
+test('nothing is stored before the machine is read', () => {
+  const s = shared();
+  const read = s.monitor.reading.bind(s.monitor);
+  s.monitor.reading = () => undefined;
+  s.pass(MINUTE);
+  expect(s.limits()).toEqual([]);
+  s.monitor.reading = read;
+  s.pass(5);
+  expect(s.limits()).toEqual([4]);
+});
+
+test('a refusal holds for 7 days even when the limit changes meanwhile', () => {
+  const s = shared();
+  s.waits(2);
+  s.pass(80 * MINUTE);
+  s.answer('raise:refuse');
+  s.config({ points: 5 });
+  s.pass(MINUTE);
+  s.config({ points: 4 });
+  s.clock.now += (6 * DAY + 20 * 60 * MINUTE) * 1000;
+  s.pass(90 * MINUTE);
+  expect(s.asked()).toBeUndefined();
+  s.pass(3 * 60 * MINUTE);
+  expect(s.asked()).toBeDefined();
 });

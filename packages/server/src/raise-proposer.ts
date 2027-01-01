@@ -1,11 +1,13 @@
 import {
   type Carnet,
   followsOn,
+  machineConfig,
   nearHeatFor,
   overOffered,
   RAISE_WAITED_MS,
   RAISE_WINDOW_MS,
   raiseTarget,
+  readSize,
   roomSettings,
   type SpareWaitInput,
   spareLoad,
@@ -67,13 +69,19 @@ export class RaiseProposer {
     const { env, machine, room, survived } = this.options;
     const now = this.now();
     const last = this.readAt;
-    this.readAt = now;
+    // The limit is not known before the machine is read, nor while no config has loaded.
+    const known = readSize(machine) !== undefined && !machineConfig(env).unloaded;
+    this.readAt = known ? now : undefined;
+    if (!known) return;
     const settings = roomSettings(env, machine);
+    const limit = this.options.carnet().raiseProposals.noteLimit(settings.points);
+    if (limit.changed) this.pending = [];
     const near = nearHeatFor(machine, settings, survived);
     if (near !== undefined) this.forgetSince(now - near);
     const load = near === undefined ? spareLoad(machine) : undefined;
     const calm = last !== undefined && last - this.strainedAt >= STRAIN_BEFORE_MS;
-    if (load && calm && followsOn(last, now)) {
+    // Since the last reading, part of a wait may have been under the limit before.
+    if (load && calm && !limit.changed && followsOn(last, now)) {
       for (const { session, since } of room.shortOfPoints()) {
         const waited = now - Math.max(last, since);
         if (waited <= 0) continue;
@@ -83,7 +91,7 @@ export class RaiseProposer {
     if (now - this.writtenAt < WRITE_MS) return;
     this.writtenAt = now;
     const settled = now - Math.max(STRAIN_AFTER_MS, settings.close.seconds * 1000);
-    this.propose(settings, this.write(settled), now);
+    this.propose(settings, this.write(settled), Date.parse(limit.at), now);
   }
 
   private forgetSince(time: number): void {
@@ -117,6 +125,7 @@ export class RaiseProposer {
   private propose(
     { points, computed }: { points: number; computed: number },
     waiting: readonly string[],
+    limitSince: number,
     now: number,
   ): void {
     const { loadJournal, raiseProposals } = this.options.carnet();
@@ -132,7 +141,7 @@ export class RaiseProposer {
     const answered = last ? Date.parse(last.answeredAt!) : -Infinity;
     if (last?.answer === 'refused' && now - answered < RAISE_WINDOW_MS) return;
     // What was waited before an answer was already asked about.
-    const since = new Date(Math.max(now - RAISE_WINDOW_MS, answered)).toISOString();
+    const since = new Date(Math.max(now - RAISE_WINDOW_MS, answered, limitSince)).toISOString();
     const spare = loadJournal.spareWaits(since, points);
     if (!spare || spare.waited <= RAISE_WAITED_MS) return;
     const to = raiseTarget(points, computed);

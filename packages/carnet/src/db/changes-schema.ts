@@ -114,6 +114,7 @@ export const UNFED_TABLES: Readonly<Record<string, string>> = {
   load_spare_waits: 'a journal of the load, read when asked for',
   load_wait_steps: 'a journal of the load, read when asked for',
   load_waits: 'a journal of the load, read when asked for',
+  machine_limits: 'dates the limit in force, which no view holds',
   main_context: 'what the session is yet to be told, which no view holds',
   message_queue: 'told by the chat events',
   reply_lines: 'told by reply.changed',

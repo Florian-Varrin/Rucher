@@ -60,6 +60,7 @@ import {
   dropRaiseProposal,
   dropTokenLimit,
   lastRaiseProposal,
+  noteMachineLimit,
   type RaiseAnswer,
   setRaiseSessions,
   type SpareWaitInput,
@@ -855,6 +856,7 @@ export class Carnet {
 
   readonly raiseProposals = {
     last: () => lastRaiseProposal(this.ctx),
+    noteLimit: (points: number) => noteMachineLimit(this.ctx, points),
     add: (proposal: Parameters<typeof addRaiseProposal>[1]) =>
       this.write(() => addRaiseProposal(this.ctx, proposal)),
     askIn: (id: number, sessions: readonly string[]) =>

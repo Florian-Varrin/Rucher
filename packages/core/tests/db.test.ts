@@ -34,6 +34,7 @@ test('migrates an in-memory database to the latest version', () => {
     'load_spare_waits',
     'load_wait_steps',
     'load_waits',
+    'machine_limits',
     'main_context',
     'message_queue',
     'passed_up',

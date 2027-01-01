@@ -1648,6 +1648,13 @@ ${changeTriggers([V73_DETACHED_SPECS_CHANGE_SOURCE])}
 ALTER TABLE load_commands ADD COLUMN folder TEXT;
 ALTER TABLE load_commands ADD COLUMN code TEXT;
 `,
+  `
+CREATE TABLE machine_limits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  points INTEGER NOT NULL
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
