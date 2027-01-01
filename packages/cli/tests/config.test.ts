@@ -28,6 +28,22 @@ test('config check warns about an obsolete permission key without failing', () =
   expect(io.errors.join('')).toContain('is obsolete');
 });
 
+test('config check warns about an old compactAbove percent without failing', () => {
+  const { env, writeGlobal } = setup();
+  writeGlobal({ context: { compactAbove: 80 } });
+  const profiles = join(rucherPaths(env).config, 'profiles');
+  mkdirSync(profiles, { recursive: true });
+  const profile = join(profiles, 'wide.md');
+  writeFileSync(profile, '---\nname: wide\nextends: off\ncontext:\n  compactAbove: 80\n---\n');
+  const io = makeIo({ env });
+  expect(configCheck(io)).toBe(0);
+  const warnings = io.errors.join('');
+  expect(warnings).toContain(
+    `${globalConfigPath(rucherPaths(env).config)}: context.compactAbove 80 was a percent`,
+  );
+  expect(warnings).toContain(`${profile}: context.compactAbove 80 was a percent`);
+});
+
 test('config path prints the global file in the config folder', () => {
   const io = makeIo();
   expect(configPath(io)).toBe(0);
@@ -46,7 +62,7 @@ test('config show --sources tells which level and source set each key and each r
   expect(output).toContain('waves.launch = confirm  workspace · profile assist');
   expect(output).toContain('autonomy.permissions = default  workspace · profile assist');
   expect(output).toContain('context.coldAbove = 180000  default');
-  expect(output).toContain('context.compactAbove = 80  default');
+  expect(output).toContain('context.compactAbove = 200000  default');
   expect(output).toMatch(/review\s+claude-code\/opus\s+run\.kinds\.review · global · key/);
   expect(output).toMatch(/research\s+claude-code \(its default model\)\s+run\.default · default/);
   expect(output).toMatch(/plan\s+claude-code \(its default model\)\s+run\.default · default/);

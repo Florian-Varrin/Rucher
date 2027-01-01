@@ -83,12 +83,16 @@ export {
   questionSkippedText,
 } from '@rucher/render';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
-export { compactionReminder, contextWarning } from './notes.ts';
+export { compactionBrief, compactionReminder, contextWarning } from './notes.ts';
 export { hasSpecs } from './spec-map.ts';
 export {
+  compactLimit,
+  COMPACT_AT_PERCENT,
   contextSettings,
-  pastCompactAbove,
+  pastCompactAtShare,
+  pastSoftCompact,
   permissionModeSetting,
+  softCompactThreshold,
   promptSuggestionsSetting,
   locateAgent,
   nextAgent,

@@ -8,6 +8,7 @@ import {
   type AgentLiveResources,
   contextSettings,
   contextWarning,
+  pastCompactAtShare,
   copyRefusal,
   type Discussion,
   endedContext,
@@ -802,7 +803,17 @@ export class AgentRunners {
   }
 
   private warning(live: AgentLive): string | undefined {
-    if (live.warned || live.gaugeStale || !live.context?.compactSuggested) return undefined;
+    const gauge = live.context;
+    const compactAt = gauge?.compactAt;
+    if (
+      live.warned ||
+      live.gaugeStale ||
+      gauge === undefined ||
+      compactAt === undefined ||
+      !pastCompactAtShare(gauge.tokens, compactAt)
+    ) {
+      return undefined;
+    }
     try {
       const { carnet, agent } = this.locate(live.id);
       // Its hand-in is done: the turn is ending.

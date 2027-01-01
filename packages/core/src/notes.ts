@@ -1,5 +1,7 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
+import { kindDefOf } from '@rucher/protocol';
 import {
+  compactionBriefText,
   compactionText,
   contextWarningText,
   type PromotedReport,
@@ -86,6 +88,13 @@ export function compactionReminder(
     promoted: agent.promotedFrom !== null,
     specs,
   });
+}
+
+/** What an agent keeps when its context is compacted, by its type. */
+export function compactionBrief(agent: Pick<Agent, 'role' | 'name' | 'kindDef'>): string {
+  if (agent.role === 'orchestrator') return compactionBriefText('orchestrator');
+  const def = kindDefOf(agent);
+  return compactionBriefText(def.root ?? def.name);
 }
 
 /** What an agent near a compaction is told; undefined when it keeps no notes. */

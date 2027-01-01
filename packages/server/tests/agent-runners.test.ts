@@ -351,7 +351,7 @@ test("an agent's gauge and usage reach its Resources line; compactAt goes to har
   mkdirSync(config, { recursive: true });
   writeFileSync(
     join(config, 'config.json'),
-    JSON.stringify({ context: { compactAt: '150k', compactAbove: 50 } }),
+    JSON.stringify({ context: { compactAt: '150k', compactAbove: '150k' } }),
   );
   const create = (name: string) =>
     client.request('agent.create', {
@@ -1604,6 +1604,18 @@ async function agentAt(
 
 const warned = (env: NodeJS.ProcessEnv, id: number) =>
   inCarnet(env, (carnet) => carnet.events.hasAgentEvent(id, 'context_warned'));
+
+test('past the soft threshold an agent is suggested a compaction, and not yet warned', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, { ...GAUGE, tokens: 250_000 });
+  const { runners } = await booted.client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'look')?.context).toMatchObject({
+    tokens: 250_000,
+    compactSuggested: true,
+  });
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
 
 test('an agent near a compaction is warned once, across a restart, and again after one', async () => {
   const booted = await boot();

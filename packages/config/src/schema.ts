@@ -216,8 +216,8 @@ export const configSchema = z.strictObject({
   context: z
     .strictObject({
       coldAbove: CountSchema.optional(),
-      // A share of the harness's effective compaction threshold, in percent.
-      compactAbove: z.number().int().min(1).max(100).optional(),
+      // Tokens: the soft threshold, capped at 80 % of the harness's limit.
+      compactAbove: CountSchema.optional(),
       // Claude Code refuses an auto-compact window under 100k.
       compactAt: CountSchema.pipe(z.number().min(100_000)).optional(),
       // Off when Rucher launches the agent, unless this is true.
@@ -315,15 +315,36 @@ export function obsoleteMessage(origin: string, key: string): string {
   return `${origin}: ${key} is obsolete: tool permissions belong to the harness (autonomy.permissions)`;
 }
 
+/** An old percent: compactAbove from 1 to 100 was a share of the harness threshold. */
+export function oldCompactAbove(value: unknown): number | undefined {
+  if (value === null || typeof value !== 'object' || !('context' in value)) return undefined;
+  const context = (value as { context: unknown }).context;
+  if (context === null || typeof context !== 'object' || !('compactAbove' in context)) {
+    return undefined;
+  }
+  const above = (context as { compactAbove: unknown }).compactAbove;
+  return typeof above === 'number' && Number.isInteger(above) && above >= 1 && above <= 100
+    ? above
+    : undefined;
+}
+
+export function oldCompactAboveMessage(origin: string, value: number): string {
+  return `${origin}: context.compactAbove ${value} was a percent: ignored; it is now a number of tokens`;
+}
+
 function withoutObsolete(value: unknown): unknown {
   const found = [...obsoleteKeys(value), ...(hasWorkflowsKey(value) ? ['workflows'] : [])];
-  if (!found.length) return value;
+  const old = oldCompactAbove(value);
+  if (!found.length && old === undefined) return value;
   const copy = structuredClone(value) as Record<string, unknown>;
   for (const key of found) {
     const path = key.split('.');
     let at = copy;
     for (const part of path.slice(0, -1)) at = at[part] as Record<string, unknown>;
     delete at[path.at(-1)!];
+  }
+  if (old !== undefined) {
+    delete (copy.context as Record<string, unknown>).compactAbove;
   }
   return copy;
 }

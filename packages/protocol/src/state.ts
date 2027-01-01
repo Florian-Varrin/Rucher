@@ -374,7 +374,7 @@ export const PendingPermissionSchema = z.object({
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 
-// The harness's context gauge, with the server's verdict against `context.compactAbove`.
+// The harness's context gauge, with the server's verdict against the soft threshold.
 export const ContextGaugeSchema = z.object({
   tokens: z.number().int().nonnegative(),
   compactAt: z.number().int().positive().optional(),

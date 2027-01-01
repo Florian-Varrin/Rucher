@@ -50,15 +50,41 @@ export function numberSetting(
   return typeof value === 'number' ? value : undefined;
 }
 
-const DEFAULT_COMPACT_ABOVE = 80;
+const DEFAULT_COMPACT_ABOVE = 200_000;
+const HARNESS_SHARE = 80;
+/** 80 % of compactAt: when an agent is asked to update its notes. */
+export const COMPACT_AT_PERCENT = 80;
 
-/** Whether a context passed `context.compactAbove` percent of its compaction threshold. */
-export function pastCompactAbove(
+/** The harness's limit: the gauge's compactAt, else its window. */
+export function compactLimit(gauge: {
+  compactAt?: number | undefined;
+  window?: number | undefined;
+}): number | undefined {
+  return gauge.compactAt ?? gauge.window;
+}
+
+/** The lower of `context.compactAbove` and 80 % of the harness's limit. */
+export function softCompactThreshold(
+  compactAbove: number | undefined,
+  gauge: { compactAt?: number | undefined; window?: number | undefined },
+): number {
+  const setting = compactAbove ?? DEFAULT_COMPACT_ABOVE;
+  const limit = compactLimit(gauge);
+  if (limit === undefined) return setting;
+  return Math.min(setting, (limit * HARNESS_SHARE) / 100);
+}
+
+export function pastSoftCompact(
   tokens: number,
-  compactAt: number,
-  compactAbove?: number,
+  compactAbove: number | undefined,
+  gauge: { compactAt?: number | undefined; window?: number | undefined },
 ): boolean {
-  return tokens > (compactAt * (compactAbove ?? DEFAULT_COMPACT_ABOVE)) / 100;
+  return tokens > softCompactThreshold(compactAbove, gauge);
+}
+
+/** Whether a context passed 80 % of compactAt. */
+export function pastCompactAtShare(tokens: number, compactAt: number): boolean {
+  return tokens > (compactAt * COMPACT_AT_PERCENT) / 100;
 }
 
 export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {

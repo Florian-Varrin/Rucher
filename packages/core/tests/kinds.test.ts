@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import { type Carnet, forkStartContext, reportDocument, scratchRoots } from '../src/index.ts';
+import {
+  type Carnet,
+  forkStartContext,
+  pastSoftCompact,
+  reportDocument,
+  scratchRoots,
+  softCompactThreshold,
+} from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
@@ -1810,4 +1817,17 @@ test('a blocked end comes alone, with a one-line cause, and writes a report when
 test('every agent is told once to stop on a broken environment', async () => {
   await call('agent_start', { name: 'fix', task: 't', kind: 'implement', isolated: false });
   expect(forkStartContext(carnet.agents.require(SESSION, 'fix'))).toContain(ENVIRONMENT_RULE);
+});
+
+test('the soft threshold is the lower of compactAbove and 80 % of the harness limit', () => {
+  expect(softCompactThreshold(undefined, { compactAt: 367_000, window: 400_000 })).toBe(200_000);
+  expect(softCompactThreshold(200_000, { compactAt: 100_000 })).toBe(80_000);
+  expect(softCompactThreshold(200_000, { window: 128_000 })).toBe(102_400);
+  expect(softCompactThreshold(200_000, {})).toBe(200_000);
+  expect(softCompactThreshold(150_000, { compactAt: 367_000 })).toBe(150_000);
+  expect(pastSoftCompact(200_000, 200_000, { compactAt: 367_000 })).toBe(false);
+  expect(pastSoftCompact(200_001, undefined, { compactAt: 367_000 })).toBe(true);
+  expect(pastSoftCompact(102_400, undefined, { window: 128_000 })).toBe(false);
+  expect(pastSoftCompact(102_401, undefined, { window: 128_000 })).toBe(true);
+  expect(pastSoftCompact(200_001, undefined, {})).toBe(true);
 });

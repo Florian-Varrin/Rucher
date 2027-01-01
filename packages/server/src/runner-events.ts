@@ -8,7 +8,7 @@ import {
   permissionModeSetting,
   type PermissionVerdict,
   type ServerToolCall,
-  pastCompactAbove,
+  pastSoftCompact,
 } from '@rucher/core';
 import type {
   ContextGauge,
@@ -220,16 +220,14 @@ export class Permissions {
   }
 }
 
-/** Compaction is suggested past compactAbove % of the harness's threshold. */
+/** Compaction is suggested past the soft threshold. */
 export function gaugeView(gauge: ContextGauge, compactAbove?: number): ContextGaugeView {
   return {
     tokens: gauge.tokens,
     ...(gauge.compactAt === undefined ? {} : { compactAt: gauge.compactAt }),
     ...(gauge.window === undefined ? {} : { window: gauge.window }),
     autoCompact: gauge.autoCompact,
-    compactSuggested:
-      gauge.compactAt !== undefined &&
-      pastCompactAbove(gauge.tokens, gauge.compactAt, compactAbove),
+    compactSuggested: pastSoftCompact(gauge.tokens, compactAbove, gauge),
   };
 }
 

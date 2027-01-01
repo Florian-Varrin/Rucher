@@ -3,7 +3,6 @@ import {
   AGENT_BRIEF_HINT,
   compactionReminder,
   hasSpecs,
-  contextSettings,
   contextWarning,
   forkStartContext,
   handleSessionEnd,
@@ -19,8 +18,7 @@ import {
   openCarnet,
   openResolvedCarnet,
   pairsByFallback,
-  pastCompactAbove,
-  resolveWorkspace,
+  pastCompactAtShare,
   runRefusal,
   type WorkspaceResolution,
   scratchRoots,
@@ -28,7 +26,6 @@ import {
   type SubagentTail,
   subagentVerdict,
   writesOrRuns,
-  type Workspace,
 } from '@rucher/core';
 import {
   claudeCode,
@@ -255,21 +252,7 @@ function nearCompaction(payload: HarnessToolPayload, tail: SubagentTail, io: Io)
   if (!window || tail.context === undefined) return false;
   const project = hooks.projectDirectory(io.env) ?? cwd;
   const compactAt = hooks.estimatedCompactAt(window, io.env, project, tail.model);
-  const { compactAbove } = contextSettings({ env: io.env, workspace: workspaceByFiles(cwd, io) });
-  return (
-    pastCompactAbove(tail.context, compactAt, compactAbove) &&
-    !hooks.autoCompactOff(io.env, project)
-  );
-}
-
-// Without the database, a workspace the environment misnames is not found through the session.
-function workspaceByFiles(cwd: string, io: Io): Workspace | null {
-  try {
-    return resolveWorkspace({ cwd, env: io.env, tolerant: true }).workspace;
-  } catch (error) {
-    if (error instanceof RucherError) return null;
-    throw error;
-  }
+  return pastCompactAtShare(tail.context, compactAt) && !hooks.autoCompactOff(io.env, project);
 }
 
 // Search must never cost the hook its main work, so its failure is only reported.

@@ -16,6 +16,8 @@ import {
   MACHINE_ELSEWHERE,
   obsoleteKeys,
   obsoleteMessage,
+  oldCompactAbove,
+  oldCompactAboveMessage,
   parseConfig,
   type Source,
 } from './schema.ts';
@@ -104,7 +106,11 @@ export function obsoleteProfileWarnings(
         try {
           const { meta } = parseFrontmatter(readFileSync(path, 'utf8'));
           const keys = new Set([...obsoleteKeys(meta), ...obsoleteKeys({ autonomy: meta })]);
-          return [...keys].map((key) => obsoleteMessage(path, key));
+          const old = oldCompactAbove(meta);
+          return [
+            ...[...keys].map((key) => obsoleteMessage(path, key)),
+            ...(old === undefined ? [] : [oldCompactAboveMessage(path, old)]),
+          ];
         } catch {
           return [];
         }
