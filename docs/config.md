@@ -28,7 +28,7 @@ A write from the settings screen changes only its key and keeps the rest of the 
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.
   - `run.effort` sets the effort of every agent whose entry names none.
-  - `run.allowed` lists the models a job owner may pick when nothing else names a run. Empty by default: the list does nothing yet.
+  - `run.allowed` lists the models a job owner may pick when nothing else names a run. Empty by default: the kind's default is used.
   - Harnesses: `claude-code` and `grok-build`. A harness turned off in the global config is offered nowhere. When `ANTHROPIC_API_KEY` is set, the Harnesses page names that variable: it replaces the Claude subscription.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "permissions", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
@@ -138,16 +138,18 @@ For each key, the last value written wins:
 
 Every way an agent is launched settles the three values the same way, each on its own. The first of these that sets one wins:
 
-1. what you say for this launch (a flag, `agent_create`, a launch proposal);
+1. what you say for this launch (a flag, the GUI, a launch proposal you confirm);
 2. the step (of a chain or a plan);
 3. the [preset](presets.md);
 4. the config, for a cold agent; for a fork the main's run, for a promotion the agent's.
+
+When none of those name a harness or a model, and `run.allowed` is not empty, the owner of the job (the session, or its orchestrator) picks one entry of that list. A pick outside the list, or no pick, is refused. An empty list changes nothing. What you say, the step or the preset still wins, even outside the list. On `agent_start`, `agent_create`, `launch_propose` and `launch_prepare`, `person: true` marks the harness or model as what you said; without it, they are the owner's pick. A proposal whose preset or step already names a run refuses that pick unless `person` is set. A fork and a promotion keep their harness and model.
 
 A level that names another harness keeps neither the model nor the effort written below it; `run.effort`, written for no harness, still applies. Naming the same harness keeps both.
 
 A new server session takes the same three values from what its creation says, else from `run.default`. So `run.default` also sets the model and effort of new server sessions, Claude Code ones included; sessions that already exist keep what they run on.
 
-Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
+Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, `the session`, `the orchestrator`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
 
 ### Effort
 

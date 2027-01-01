@@ -22,6 +22,7 @@ import {
   kindWordIn,
 } from '@rucher/carnet';
 import {
+  allowedRuns,
   chooseRun,
   type ChooseRunInput,
   type Harness,
@@ -29,6 +30,8 @@ import {
   kindBases,
   requireRun,
 } from '@rucher/config';
+import { jobOwner } from './gestures.ts';
+import { joinedJob } from './jobs.ts';
 import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
@@ -181,6 +184,7 @@ export function suggestLaunch(
   sessionId: string,
   input: LaunchSuggestInput,
   host: LaunchHost,
+  byOwner = false,
 ): LaunchSuggestion {
   const session = carnet.sessions.require(sessionId);
   const problems: string[] = [];
@@ -220,23 +224,43 @@ export function suggestLaunch(
     model: session.model ?? undefined,
     effort: (session.effort ?? undefined) as Effort | undefined,
   };
+  let owner: 'session' | 'orchestrator' = 'session';
+  try {
+    owner = jobOwner(
+      carnet,
+      session.id,
+      joinedJob(carnet, session.id, {
+        job: input.job,
+        name: kind,
+        task: input.task ?? kind,
+        target: input.target,
+        attachments: input.attachments,
+      }) ?? null,
+    );
+  } catch (error) {
+    if (!(error instanceof RucherError) || error.code !== 'JOB_NOT_FOUND') throw error;
+  }
+  let levels: ReturnType<typeof configLevels> | undefined;
   const asked = (said: RunPair): ChooseRunInput => ({
     kind,
     bases: kindBases(carnet.kinds(), kind),
     context: mode,
-    said,
+    said: byOwner ? { effort: said.effort } : said,
+    pick: byOwner ? { harness: said.harness, model: said.model } : undefined,
+    owner,
     step: step?.run,
     preset: preset && runPreset(preset),
     parent,
     interface: session.interface,
-    config: configLevels(carnet.env, carnet.workspace),
+    config: levels,
     home: session.harness ?? undefined,
     catalogue: harnessCatalogue(session, host),
   });
   // Undefined when the config cannot be read.
-  const choice = attempt(() =>
-    chooseRun(asked({ harness: input.harness, model: input.model, effort: input.effort })),
-  );
+  const choice = attempt(() => {
+    levels = configLevels(carnet.env, carnet.workspace, { strict: mode === 'cold' });
+    return chooseRun(asked({ harness: input.harness, model: input.model, effort: input.effort }));
+  });
   // The one asked for is listed even when the server does not hold it, to say why.
   const listedIds = new Set([...servedHarnessIds(), ...(input.harness ? [input.harness] : [])]);
   const harnesses = [...listedIds].map((id) => {
@@ -263,6 +287,14 @@ export function suggestLaunch(
       }
     } else if (issue.type === 'unknown-model' || issue.type === 'unread-models') {
       notes.push(issue.message);
+    }
+  }
+  if (byOwner && levels) {
+    const allowed = allowedRuns({ kind, context: mode, config: levels });
+    if (allowed.length) {
+      notes.push(
+        `Pick a run: ${allowed.map((pair) => [pair.harness, pair.model].filter(Boolean).join('/')).join(', ')}`,
+      );
     }
   }
   const sources = run && { ...run.sources, effort: effort ? run.sources.effort : null };

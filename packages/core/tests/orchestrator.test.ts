@@ -9,10 +9,14 @@ import { forkStartContext, pendingList, reportDocument } from '../src/index.ts';
 import { summarizeReport } from '../src/kinds.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
 import { agentNotes } from '../src/notes.ts';
-import { startLeader } from '../src/orchestrator.ts';
+import { leadBriefText, startLeader } from '../src/orchestrator.ts';
 import { resumeContext, resumeSummary } from '../src/resume.ts';
 import { resumeRefusal } from '../src/resume-all.ts';
 import { SESSION, withSession } from './helpers.ts';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 const writeReport = (path: string) => writeFileSync(path, '# conductor\n\n## Done\n\nDone.\n');
 
@@ -171,4 +175,35 @@ test('it is never promoted, and keeps leading', () => {
     'never promoted',
   );
   expect(carnet.jobs.require(SESSION, job).owner).toBe('orchestrator');
+});
+
+test('the orchestrator knows run.allowed and its pick is the launch reason', () => {
+  const { carnet, job } = led();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
+  expect(leadBriefText(carnet, carnet.agents.require(SESSION, 'conductor'))).toContain(
+    'When nothing names a run, pick one of: claude-code/sonnet',
+  );
+  const created = carnet.agents.create(SESSION, {
+    name: 'led-look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+    job,
+    pick: { model: 'sonnet' },
+  });
+  expect(created.sources.model).toBe('the orchestrator');
+  expect(() =>
+    carnet.agents.create(SESSION, {
+      name: 'led-out',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      job,
+      pick: { model: 'opus' },
+    }),
+  ).toThrow(/not in run.allowed/);
 });

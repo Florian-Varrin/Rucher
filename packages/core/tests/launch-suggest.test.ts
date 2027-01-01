@@ -284,3 +284,10 @@ test('a broken config is a problem of the suggestion, not its failure', () => {
     problems: [expect.stringContaining('modle')],
   });
 });
+
+test('an unknown job is a problem of the suggestion, not its failure', () => {
+  const { carnet } = withSession();
+  expect(suggest(carnet, { kind: 'research', mode: 'cold', job: 99 })).toMatchObject({
+    kind: 'research',
+  });
+});

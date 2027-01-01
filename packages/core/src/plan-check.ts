@@ -153,6 +153,9 @@ function runProblems(
           `write model: ${oneOf((offered.models ?? []).map(({ id }) => id))}`,
         );
         break;
+      case 'allowed':
+        add('run', issue.message, 'write run: a harness and model from run.allowed');
+        break;
       case 'untaken-effort': {
         if (unavailable) break;
         const model = run.model ?? offered.models?.find((one) => one.default)?.id;

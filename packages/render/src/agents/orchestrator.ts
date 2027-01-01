@@ -38,6 +38,8 @@ export interface LeadBriefInput {
   rules?: string | undefined;
   // The map of the specs attached for it.
   specs?: string | undefined;
+  // run.allowed, when the owner picks from it.
+  allowed?: string | undefined;
 }
 
 export function leadBrief(input: LeadBriefInput): string {
@@ -63,6 +65,7 @@ export function leadBrief(input: LeadBriefInput): string {
     ...steps,
     ...(input.reports.length ? ['', `Plan: ${input.reports.join(', ')}`] : []),
     ...(input.specs ? ['', input.specs] : []),
+    ...(input.allowed ? ['', input.allowed] : []),
   ].join('\n');
 }
 

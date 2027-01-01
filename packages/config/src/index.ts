@@ -131,6 +131,7 @@ export {
   sourceLabel,
 } from './resolve.ts';
 export {
+  allowedRuns,
   chooseRun,
   harnessIsOff,
   harnessOffText,

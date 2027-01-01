@@ -1,5 +1,7 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { enrichStatusView, suggestAgentName } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
@@ -299,4 +301,30 @@ test('a proposal the checks refuse leaves no row', () => {
     /An open agent already has the name redis-cache/,
   );
   expect(carnet.launchProposals.open(SESSION)).toEqual([]);
+});
+
+test('an owner pick is refused when the preset names the run and run.allowed is set', () => {
+  const { carnet } = withSession();
+  const config = rucherPaths(carnet.env).config;
+  mkdirSync(join(config, 'presets'), { recursive: true });
+  writeFileSync(
+    join(config, 'presets', 'quick.md'),
+    '---\nname: quick\nkind: review\nmode: cold\nrun: claude-code/haiku\n---\nLook.\n',
+  );
+  const path = globalConfigPath(config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
+  const fields = {
+    name: 'look',
+    task: 't',
+    preset: 'quick',
+    mode: 'cold' as const,
+    mission: 'Check it',
+    target: 'main',
+    model: 'opus',
+  };
+  expect(() => carnet.launchProposals.propose(SESSION, fields)).toThrow(/The preset names the run/);
+  expect(carnet.launchProposals.open(SESSION)).toEqual([]);
+  const said = carnet.launchProposals.propose(SESSION, { ...fields, person: true });
+  expect(said.fields).toMatchObject({ model: 'opus', person: true });
 });

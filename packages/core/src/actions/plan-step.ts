@@ -69,7 +69,7 @@ function requireRunnable(
       model: main.model ?? undefined,
     },
     interface: main.interface,
-    config: configLevels(carnet.env, carnet.workspace),
+    config: configLevels(carnet.env, carnet.workspace, { strict: false }),
     catalogue,
   }).issues.find((issue) => issue.type === 'fixed');
   if (fixed) refuse(fixed.message);

@@ -108,9 +108,10 @@ export function chooseStepRun(
       preset: preset && runPreset(preset),
       parent: context === 'cold' ? undefined : parent,
       interface: main.interface,
-      config: configLevels(carnet.env, carnet.workspace),
+      config: configLevels(carnet.env, carnet.workspace, { strict: context === 'cold' }),
       home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, host),
+      owner: 'session',
     };
     return {
       kind,

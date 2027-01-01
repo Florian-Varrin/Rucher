@@ -1,4 +1,5 @@
 import {
+  allowedRuns,
   type ConfigLevels,
   type KindRegistry,
   type Layered,
@@ -9,6 +10,7 @@ import {
   profileLookup,
   resolveConfig,
   type ResolvedConfig,
+  type RunPair,
   type Source,
   usableWorkspaceConfig,
   type WorkspaceConfigOwner,
@@ -42,6 +44,35 @@ export function configLevels(
       ? profileLookup(loadProfiles(rucherPaths(env).config, workspace))
       : undefined,
   };
+}
+
+/** The list a job owner picks from; empty when the config cannot be read. */
+export function allowedOfSession(
+  env: NodeJS.ProcessEnv,
+  workspace?: WorkspaceConfigOwner | null,
+): RunPair[] {
+  try {
+    return allowedRuns({
+      kind: 'agent',
+      context: 'cold',
+      config: configLevels(env, workspace),
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** The session and orchestrator line for `run.allowed`; none when the config cannot be read. */
+export function allowedPickLine(
+  env: NodeJS.ProcessEnv,
+  workspace?: WorkspaceConfigOwner | null,
+): string | undefined {
+  const allowed = allowedOfSession(env, workspace);
+  if (!allowed.length) return undefined;
+  const list = allowed
+    .map((pair) => [pair.harness, pair.model].filter(Boolean).join('/'))
+    .join(', ');
+  return `When nothing names a run, pick one of: ${list}`;
 }
 
 export function resolvedConfig(

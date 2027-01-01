@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
 import { nextOptions } from '../src/next-options.ts';
@@ -171,4 +172,26 @@ test('a review spawned outside a run targets the finished agent', () => {
   expect(made).toMatchObject({ status: 'ready', problem: null, fields: { target: 'cart' } });
   const { agent } = carnet.agents.create(SESSION, { proposal: made.id, name: made.fields!.name });
   expect(agent).toMatchObject({ kind: 'review', target: 'cart' });
+});
+
+test('a spawn proposal leaves the run empty when run.allowed asks for a pick', () => {
+  const { carnet, next } = setup();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    JSON.stringify({ run: { default: 'claude-code/opus', allowed: ['claude-code/sonnet'] } }),
+  );
+  carnet.agents.start(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'implement',
+    isolatedSpace: '/run/shop/wt/cart',
+  });
+  carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
+  const { proposal } = next('cart', { type: 'spawn', kind: 'review' });
+  const made = carnet.launchProposals.require(SESSION, proposal!);
+  expect(made.fields?.harness).toBeUndefined();
+  expect(made.fields?.model).toBeUndefined();
+  expect(made.problem).toMatch(/Pick a run/);
 });
