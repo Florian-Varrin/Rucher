@@ -288,7 +288,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
     },
   },
   spec_read: {
-    params: { ref: free, agent: selfOrAgent, folder: free, index: free, part: free },
+    params: { ref: free, search: free, agent: selfOrAgent, folder: free, index: free, part: free },
     // What it reads is noted as its own.
     call: (args, { lead }) => {
       args.agent ??= lead.name;

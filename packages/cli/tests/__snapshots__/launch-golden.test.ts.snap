@@ -52,6 +52,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:
@@ -105,6 +106,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:
@@ -141,7 +143,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
+    "RUCHER_PROMPT_VERSION": "d8c3221670bc",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_VERSION": "<version>",
@@ -157,6 +159,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:
@@ -189,7 +192,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
+    "RUCHER_PROMPT_VERSION": "d8c3221670bc",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_VERSION": "<version>",
@@ -205,6 +208,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:
@@ -246,7 +250,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
+    "RUCHER_PROMPT_VERSION": "d8c3221670bc",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_VERSION": "<version>",
@@ -262,6 +266,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:
@@ -294,7 +299,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
+    "RUCHER_PROMPT_VERSION": "d8c3221670bc",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_VERSION": "<version>",
@@ -310,6 +315,7 @@ Rucher rules:
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:

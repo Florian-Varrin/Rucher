@@ -655,8 +655,7 @@ function findPiece(
   const document = title === null ? undefined : specDocument(content);
   const section = title ? document?.section(title) : undefined;
   if (document && !section) {
-    const titles = document.headings.map((heading) => `- ${heading.title}`);
-    const message = `No section starting with "${title}" in ${id} (${entry.path})${since}${titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading'}`;
+    const message = noSection(document, title!, entry, since);
     // Under an invalid index, whether the piece is gone is not known.
     if (since) throw new RucherError('SPEC_NOT_FOUND', message);
     throw new MissingPiece(message);
@@ -747,6 +746,290 @@ export function readSpecPart(
     changed = first !== undefined && first.hash !== hashOf(piece.text);
   }
   return { ...piece, text, part, parts: parts.length, changed };
+}
+
+export const SPEC_SEARCH_MAX = 20;
+const SPEC_SEARCH_LINE = 160;
+const goesOn = /^[._-]?[\p{L}\p{N}]/u;
+const SPACE = /[\s\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/u;
+const APOSTROPHE = /['\u2018\u2019\u201A\u201B\u2032\u00B4\u0060]/u;
+const QUOTE = /["\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/u;
+
+export interface SpecSearchHit {
+  folder: string;
+  indexFile: string;
+  ref: string;
+  file: string;
+  line: number;
+  text: string;
+  place?: string | undefined;
+}
+
+export interface SpecSearchSkip {
+  folder: string;
+  file?: string | undefined;
+  reason: string;
+}
+
+export interface SpecSearchResult {
+  hits: SpecSearchHit[];
+  total: number;
+  skipped: SpecSearchSkip[];
+  stale: { folder: string; note: string }[];
+  rest: { id: string; count: number }[];
+}
+
+function foldChar(ch: string): string {
+  if (APOSTROPHE.test(ch)) return "'";
+  if (QUOTE.test(ch)) return '"';
+  return ch.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+function foldQuery(text: string): string {
+  let out = '';
+  let space = false;
+  for (const ch of text) {
+    if (SPACE.test(ch)) {
+      space = out.length > 0;
+      continue;
+    }
+    if (space) {
+      out += ' ';
+      space = false;
+    }
+    out += foldChar(ch);
+  }
+  return out;
+}
+
+function noSection(document: SpecDocument, title: string, entry: SpecEntry, since = ''): string {
+  const titles = document.headings.map((heading) => `- ${heading.title}`);
+  const has = titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading';
+  return `No section starting with "${title}" in ${entry.id} (${entry.path})${since}${has}`;
+}
+
+function foldParagraph(lines: readonly string[], from: number) {
+  const display: string[] = [];
+  const folded: string[] = [];
+  const foldToDisplay: number[] = [];
+  const foldToLine: number[] = [];
+  let space = false;
+  const flushSpace = (line: number) => {
+    if (!space) return;
+    const at = display.length;
+    display.push(' ');
+    folded.push(' ');
+    foldToDisplay.push(at);
+    foldToLine.push(line);
+    space = false;
+  };
+  lines.forEach((line, at) => {
+    const lineNo = from + at;
+    for (const ch of line) {
+      if (SPACE.test(ch)) {
+        space = display.length > 0;
+        continue;
+      }
+      flushSpace(lineNo);
+      const displayAt = display.length;
+      // One item per UTF-16 unit, as indexOf and slice count.
+      display.push(...ch.split(''));
+      for (const one of foldChar(ch).split('')) {
+        folded.push(one);
+        foldToDisplay.push(displayAt);
+        foldToLine.push(lineNo);
+      }
+    }
+    space = display.length > 0;
+  });
+  return { display: display.join(''), folded: folded.join(''), foldToDisplay, foldToLine };
+}
+
+function excerpt(
+  display: string,
+  foldToDisplay: readonly number[],
+  at: number,
+  length: number,
+): string {
+  if (display.length <= SPEC_SEARCH_LINE) return display;
+  const start = foldToDisplay[at] ?? 0;
+  const end = (foldToDisplay[Math.min(foldToDisplay.length - 1, at + length - 1)] ?? start) + 1;
+  let from = Math.max(0, start - Math.floor((SPEC_SEARCH_LINE - (end - start)) / 2));
+  let to = Math.min(display.length, from + SPEC_SEARCH_LINE);
+  from = Math.max(0, to - SPEC_SEARCH_LINE);
+  // No half of a pair left at a cut.
+  const cut = display.slice(from, to).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
+  return `${from > 0 ? '…' : ''}${cut}${to < display.length ? '…' : ''}`;
+}
+
+function paragraphs(lines: readonly string[]): { from: number; lines: string[] }[] {
+  const out: { from: number; lines: string[] }[] = [];
+  let start = -1;
+  let buf: string[] = [];
+  const flush = () => {
+    if (buf.length) out.push({ from: start, lines: buf });
+    buf = [];
+    start = -1;
+  };
+  lines.forEach((line, at) => {
+    if (!line.trim()) flush();
+    else if (/^#{1,6}\s/.test(line)) {
+      flush();
+      start = at;
+      buf.push(line);
+      flush();
+    } else {
+      if (start < 0) start = at;
+      buf.push(line);
+    }
+  });
+  flush();
+  return out;
+}
+
+function listedTitle(entry: SpecEntry, heading: string): string | undefined {
+  return entry.sections.find(
+    (section) =>
+      heading.startsWith(section.title) &&
+      (heading.length === section.title.length ||
+        !goesOn.test(heading.slice(section.title.length))),
+  )?.title;
+}
+
+function covers(document: SpecDocument, title: string, line: number): boolean {
+  const section = document.section(title);
+  return Boolean(section && line >= section.from && line <= section.to);
+}
+
+function hitRef(entry: SpecEntry, document: SpecDocument | undefined, at: number) {
+  if (!document) return entry.id;
+  const line = at + 1;
+  const covering = document.headings
+    .filter((one) => at >= one.start && at < one.end)
+    .sort((a, b) => b.level - a.level || b.start - a.start);
+  for (const heading of covering) {
+    for (const title of [listedTitle(entry, heading.title), heading.title]) {
+      if (title && covers(document, title, line)) return `${entry.id}#${title}`;
+    }
+  }
+  return entry.id;
+}
+
+function spreadHits(hits: readonly SpecSearchHit[], max: number): SpecSearchHit[] {
+  if (hits.length <= max) return [...hits];
+  const byFile = new Map<string, SpecSearchHit[]>();
+  for (const hit of hits) {
+    const key = `${hit.folder}\n${hit.file}`;
+    const list = byFile.get(key);
+    if (list) list.push(hit);
+    else byFile.set(key, [hit]);
+  }
+  const files = [...byFile.values()];
+  const shown: SpecSearchHit[] = [];
+  while (shown.length < max) {
+    let took = false;
+    for (const list of files) {
+      const next = list.shift();
+      if (!next) continue;
+      shown.push(next);
+      took = true;
+      if (shown.length >= max) break;
+    }
+    if (!took) break;
+  }
+  return shown;
+}
+
+/**
+ * Plain text search of the attached spec files. Case, accents, apostrophes and quotes are ignored.
+ * A hit is not a read.
+ */
+export function searchSpecs(
+  owner: SpecOwner,
+  query: string,
+  options: SpecPieceOptions & { ref?: string | undefined } = {},
+): SpecSearchResult {
+  const needle = foldQuery(query.trim());
+  if (!needle) throw new RucherError('INVALID_SPEC', 'search: a word or a phrase');
+  const folders = chosenFolders(owner, options).map((folder) => tryIndex(owner, folder));
+  const only = options.ref;
+  const title = only?.includes('#') ? only.slice(only.indexOf('#') + 1) : undefined;
+  let missing: string | undefined;
+  let sectioned = title === undefined;
+  const foundHits: SpecSearchHit[] = [];
+  const skipped: SpecSearchSkip[] = [];
+  const stale: { folder: string; note: string }[] = [];
+  const holders = new Map<string, number>();
+  let found = !only;
+  for (const folder of folders) {
+    if ('problem' in folder) {
+      skipped.push({ folder: folder.path, reason: folder.problem });
+      continue;
+    }
+    if (folder.stale) stale.push({ folder: folder.path, note: folder.stale });
+    for (const entry of folder.index.entries) {
+      holders.set(entry.id, (holders.get(entry.id) ?? 0) + 1);
+    }
+  }
+  for (const folder of folders) {
+    if ('problem' in folder) continue;
+    for (const entry of folder.index.entries) {
+      if (only && entry.id !== only.split('#')[0]) continue;
+      found = true;
+      let content: string;
+      try {
+        content = readFile(fileInside(folder.real, entry.path));
+      } catch (error) {
+        skipped.push({ folder: folder.path, file: entry.path, reason: reason(error) });
+        continue;
+      }
+      const document = specDocument(content);
+      const lines = content.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+      const range = title === undefined ? undefined : document.section(title);
+      if (title !== undefined && !range) {
+        missing ??= noSection(document, title, entry, folder.stale ? ` · ${folder.stale}` : '');
+        continue;
+      }
+      sectioned = true;
+      for (const paragraph of paragraphs(lines)) {
+        const folded = foldParagraph(paragraph.lines, paragraph.from);
+        let from = 0;
+        while (from <= folded.folded.length - needle.length) {
+          const at = folded.folded.indexOf(needle, from);
+          if (at < 0) break;
+          const line = folded.foldToLine[at] ?? paragraph.from;
+          from = at + 1;
+          if (range && (line + 1 < range.from || line + 1 > range.to)) continue;
+          foundHits.push({
+            folder: folder.path,
+            indexFile: folder.indexFile,
+            ref: hitRef(entry, document, line),
+            file: entry.path,
+            line: line + 1,
+            text: excerpt(folded.display, folded.foldToDisplay, at, needle.length),
+            ...((holders.get(entry.id) ?? 0) > 1 ? { place: named(folder) } : {}),
+          });
+        }
+      }
+    }
+  }
+  if (!found) throw unknownEntry(only!.split('#')[0]!, folders);
+  if (!sectioned && missing) throw new RucherError('SPEC_NOT_FOUND', missing);
+  const hits = spreadHits(foundHits, SPEC_SEARCH_MAX);
+  const shown = new Set(hits);
+  const rest = new Map<string, number>();
+  for (const hit of foundHits) {
+    if (shown.has(hit)) continue;
+    const id = hit.place ? `${hit.ref.split('#')[0]} (${hit.place})` : hit.ref.split('#')[0]!;
+    rest.set(id, (rest.get(id) ?? 0) + 1);
+  }
+  return {
+    hits,
+    total: foundHits.length,
+    skipped,
+    stale,
+    rest: [...rest].map(([id, count]) => ({ id, count })),
+  };
 }
 
 const isPathOrLink = (ref: string) => /^([~/\\]|[a-z][\w+.-]*:[/\\])/i.test(ref) || isAbsolute(ref);

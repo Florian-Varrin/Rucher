@@ -164,6 +164,13 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
 }
 
 // The room, and the heavy commands of a session, or of one job of it.
+const LISTED_MAX = 10;
+
+function firstOf(list: readonly string[], separator: string): string {
+  const rest = list.length - LISTED_MAX;
+  return [...list.slice(0, LISTED_MAX), ...(rest > 0 ? [`+${rest} more`] : [])].join(separator);
+}
+
 function roomLines(
   carnet: Carnet,
   session: string,
@@ -1102,9 +1109,10 @@ const specRead = defineTool({
   // It notes what was read.
   access: 'write',
   caller: 'any',
-  description: 'Read attached spec entry or section.',
+  description: 'Read or search a spec.',
   schema: z.object({
-    ref: z.string().min(1).describe('id, or id#start of a section title'),
+    ref: z.string().min(1).optional().describe('id, or id#start of a section title'),
+    search: z.string().optional(),
     agent: agentName.optional().describe('Your agent name'),
     folder: z.string().optional().describe('When several hold the id'),
     index: z.string().optional(),
@@ -1112,6 +1120,51 @@ const specRead = defineTool({
     part: z.number().optional(),
   }),
   run: (carnet, sessionId, args) => {
+    if (args.search) {
+      const { hits, total, skipped, stale, rest } = carnet.specs.search(
+        sessionId,
+        args.search,
+        args,
+      );
+      const notes = [
+        ...stale.map(({ folder, note }) => `${folder}: ${note}`),
+        ...(skipped.length
+          ? [
+              `Not searched: ${firstOf(
+                skipped.map(({ folder, file, reason }) =>
+                  file ? `${folder} ${file}: ${reason}` : `${folder}: ${reason}`,
+                ),
+                '; ',
+              )}`,
+            ]
+          : []),
+      ];
+      if (!total) {
+        return { text: [`No match for ${args.search}`, ...notes].join('\n') };
+      }
+      const shown = hits.length < total ? `, showing ${hits.length}` : '';
+      const lines = hits.map((hit) => {
+        const where = hit.place ? `${hit.place} · ` : '';
+        return `- ${hit.ref} · ${where}${hit.file} line ${hit.line}: ${hit.text}`;
+      });
+      const more = rest.length
+        ? `Not shown: ${firstOf(
+            rest.map(({ id, count }) => `${id} (${count})`),
+            ', ',
+          )}. Narrow with \`ref\` or \`folder\`.`
+        : '';
+      return {
+        text: [
+          `${total} match${total === 1 ? '' : 'es'} for ${args.search}${shown}. Open a section with \`spec_read\`.`,
+          ...lines,
+          more,
+          ...notes,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      };
+    }
+    if (!args.ref) throw new RucherError('INVALID_INPUT', 'spec_read needs ref or search');
     const piece = carnet.specs.part(sessionId, args.ref, { ...args, max: SPEC_PART_BYTES });
     const { entry, section, revision, lines, file, stale, text, part, parts } = piece;
     const next = part < parts ? `, then call again with \`part: ${part + 1}\`` : '';

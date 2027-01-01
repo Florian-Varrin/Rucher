@@ -91,7 +91,7 @@ Instead of the files, a reader is given one line per entry (id, type, status, de
 - the session's own, when its conversation starts, resumes or is compacted: the workspace's and the session's folders;
 - an agent, in its brief: those, then its own.
 
-A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out, then entries, from the first folders on; each folder says what it lost and which index to read. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
+A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out one at a time, deepest first and spread across the files; the files stay. Sections named in an agent's brief stay as long as they fit, including every section of an entry named whole. One line says how many sections are missing, and to open a file with `spec_read` of its id or to `search` a word. If the files themselves do not fit, entries go from the first folders on, those named in the brief last, and the line says that `spec_read` of an unknown ref lists every id. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
 
 The orchestrator of a job gets its map in its brief too. An agent that writes a plan is also told, when specs are attached, to read the entries its task needs first and to put the useful ones in each step's `refs`.
 
@@ -109,6 +109,8 @@ The [Rucher server](server/sessions.md#server-sessions) compares what each reade
 ## `spec_read`
 
 The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id), `part`. The answer is headed by the revision, the status, the file and, for a section, its lines.
+
+`search` finds a word or a phrase in the attached spec files: case, accents, apostrophes and quotes aside, and a phrase may wrap over lines of a paragraph. A limited number of hits come with the total, spread across the files, each with its section, the line where the match starts, and the text around it. When several folders hold the id, the hit names the folder. A folder or file that cannot be read is said, and so is a search through a last valid index. `ref` or `folder` narrows the search. Seeing a hit is not a read; opening the section is. Search the spec with this, not in its files.
 
 A file or section over 20 kB comes in numbered parts: the first answer says how many there are, and `part` asks for the next ones. A part ends after a line, a tag or a space where it can, and the parts joined give the whole text back. The first part is what counts as the read: a later one says when the file changed since it, and the parts then have to be read again.
 

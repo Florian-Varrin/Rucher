@@ -218,6 +218,7 @@ import {
   specPanel,
   readSpecPart,
   readSpecPiece,
+  searchSpecs,
   readSpecs,
   specChanges,
   specFolders,
@@ -1805,6 +1806,11 @@ export class Carnet {
       ref: string,
       options: Parameters<typeof readSpecPart>[2] & { agent?: string | undefined },
     ) => readSpecPart(this.specOwner(session, options.agent), ref, options),
+    search: (
+      session: string,
+      query: string,
+      options: Parameters<typeof searchSpecs>[2] & { agent?: string | undefined } = {},
+    ) => searchSpecs(this.specOwner(session, options.agent), query, options),
     changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
       specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>
@@ -1888,8 +1894,8 @@ export class Carnet {
   briefToSend(session: string, name: string): { brief: BriefResult; delivered: () => void } {
     const agent = this.agents.require(session, name);
     const open = this.specs.open(session, { agent: agent.name });
-    const map = specMap(this, session, agent.name, undefined, open);
     const refs = this.specRefs(session, name, open);
+    const map = specMap(this, session, agent.name, undefined, open, [...refs.keys()]);
     const brief = this.write(() => receiveBrief(this, this.ctx, session, name, refs));
     return {
       brief: map ? { ...brief, specs: map } : brief,

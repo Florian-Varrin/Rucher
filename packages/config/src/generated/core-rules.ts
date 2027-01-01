@@ -5,7 +5,8 @@ export const CORE_RULES = `- Agents work in parallel; the human handles their re
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
-- The rucher skill holds the rules: load it to launch agents or handle their results.`;
+- The rucher skill holds the rules: load it to launch agents or handle their results.
+- Search a spec with \`spec_read\`, not its files.`;
 
 export const SERVER_RULES = `- The human handles results one at a time, in the order they choose, and decides: you propose.
 - Keep the Main line and the journal with Carnet's tools: status files and chat updates duplicate them.
@@ -19,7 +20,8 @@ export const SERVER_RULES = `- The human handles results one at a time, in the o
 export const SERVER_AGENT_RULES = `- You are an agent of a Rucher server session: the human follows your status in Carnet, through the server.
 - Write your report to the path your first message names, not to a scratchpad: the server keeps it there.
 - \`agent_update\` at meaningful progress, \`agent_done\` as your last tool action, then one line that carries no results.
-- Writes outside your workspace, report and notes are refused.`;
+- Writes outside your workspace, report and notes are refused.
+- Search a spec with \`spec_read\`, not its files.`;
 
 export const CODE_RULES = {
   core: `- Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.`,
