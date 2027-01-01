@@ -17,6 +17,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { type MachineMonitor, type MachineUse, rucherPaths } from '@rucher/system';
 import type { HeavyTicket } from '../src/heavy-commands.ts';
 import { startServer } from '../src/index.ts';
+import { machineUse } from '../src/machine-use.ts';
 import { Room, type RoomContents, type RunningAgent } from '../src/room.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { until } from './until.ts';
@@ -50,7 +51,7 @@ function home(points: number) {
 // What each agent uses, by id; a machine always calm.
 function fakeMachine() {
   const uses = new Map<number, MachineUse>();
-  const state: { others: MachineUse | undefined; hot: number } = { others: undefined, hot: 0 };
+  const state: { others?: MachineUse; rucher?: MachineUse; hot: number } = { hot: 0 };
   const listeners = new Set<() => void>();
   const monitor: MachineMonitor = {
     start: () => undefined,
@@ -63,6 +64,7 @@ function fakeMachine() {
       memory: { total: 32 * GIB, available: 20 * GIB },
       sensors: state.hot ? [{ id: 'z', name: 'board', temperature: state.hot, critical: 100 }] : [],
       ...(state.others ? { others: state.others } : {}),
+      ...(state.rucher ? { rucher: state.rucher } : {}),
     }),
     heldFor: () => 0,
     // It has been as hot for long.
@@ -163,6 +165,7 @@ function shared(points: number) {
     clock,
     uses: machine.uses,
     machine: machine.state,
+    monitor: machine.monitor,
     env,
   };
 }
@@ -391,7 +394,14 @@ test('what the room holds is read at once, and told only when it changes', async
   pass(40);
   await settle();
   expect(told).toHaveLength(2);
-  expect(told[1]!.agents[0]).toEqual({ id: 1, now: 2, start: 4, why: 'cpu' });
+  expect(told[1]!.agents[0]).toEqual({
+    id: 1,
+    name: 'a1',
+    session: 's',
+    now: 2,
+    start: 4,
+    why: 'cpu',
+  });
 });
 
 test('the running command of a paused agent leaves the list and the points used', () => {
@@ -430,6 +440,49 @@ test('a wait goes on under the next server, and what nobody waits for any more i
   next.recoverWaits();
   expect(journal.openWaits().map(({ agent, command }) => [agent, command])).toEqual([[2, null]]);
   expect(journal.waits().map(({ outcome }) => outcome)).toEqual(['lost', null]);
+});
+
+test('the real use is told for each that holds room, without what is not measured', () => {
+  const { room, runs, machine, monitor, uses } = shared(8);
+  runs(1, 1);
+  runs(2, 1);
+  uses.set(1, { cpu: 2, memory: GIB });
+  const unsplit = machineUse(monitor, room.contents());
+  expect(unsplit.processors).toEqual({ total: 16, used: 0.2 * 16 });
+  expect(unsplit.memory).toEqual({ total: 32 * GIB, used: 12 * GIB });
+  expect(unsplit.agents).toEqual([{ id: 1, processors: 2, memory: GIB }, { id: 2 }]);
+
+  machine.others = { cpu: 1, memory: 4 * GIB };
+  machine.rucher = { cpu: 2, memory: 2 * GIB };
+  const split = machineUse(monitor, room.contents());
+  expect(split.processors).toMatchObject({ rucher: 2, others: 1 });
+  expect(split.memory).toMatchObject({ rucher: 2 * GIB, others: 4 * GIB });
+});
+
+test('a running command is measured, a waiting one is not listed', () => {
+  const { room, ask, monitor } = shared(8);
+  ask('s-main/one', undefined, 8);
+  ask('s-main/two', undefined, 8);
+  const measured = {
+    ...monitor,
+    commands: () => [{ mark: 'one', owner: { session: 's' }, cpu: 3, memory: GIB, processes: [] }],
+  };
+  expect(machineUse(measured, room.contents()).commands).toEqual([
+    { id: 's-main/one', processors: 3, memory: GIB },
+  ]);
+  const unlisted = {
+    ...measured,
+    reading: () => ({ ...monitor.reading()!, unlisted: true as const }),
+  };
+  expect(machineUse(unlisted, room.contents()).commands).toEqual([{ id: 's-main/one' }]);
+});
+
+test('what holds room only to wait for the human is marked', () => {
+  const { room, runs } = shared(8);
+  runs(1, 3);
+  runs(2, 1);
+  room.idle = () => [{ id: 1, name: 'a1' }];
+  expect(room.contents().agents.map(({ forHuman }) => forHuman)).toEqual([true, undefined]);
 });
 
 test('other programs lower the total with its reason, stop nobody, and it comes back', () => {
@@ -659,18 +712,27 @@ test('clients are sent the room as it changes, and a waiting command starts by h
     used: 6,
     total: 5,
     limit: 5,
-    text: '6 of 5 points used',
+    // The machine is worth 8 points.
+    text: '75% reserved, nothing free, 25% kept free by your setting',
+    shares: { reserved: 75, free: 0, heldBack: 0, keptFree: 25 },
+    gauge: { text: 'full', state: 'full', end: 100 },
     agents: [
-      { id: one, now: 1, start: 2, why: 'command' },
+      { id: one, name: 'one', session: { id: cart, name: 'cart' }, share: 13, now: 1, start: 2 },
       { id: two, now: 1, start: 2, why: 'command' },
     ],
     commands: [
       { session: { id: cart, name: 'cart' }, agent: { id: one, name: 'one' } },
-      { agent: { id: two, name: 'two' }, reason, text: `two · 4 points · waiting: ${reason}` },
+      {
+        agent: { id: two, name: 'two' },
+        reason,
+        text: 'two · heavy · 50% · Waiting for room: another heavy command is running.',
+      },
     ],
   });
   expect(last()!.commands[0]).not.toHaveProperty('forceStart');
-  expect(last()!.commands[1]!.forceStart!.question).toContain('Start this command of two now?');
+  expect(last()!.commands[1]!.forceStart!.question).toBe(
+    'Start it without waiting? The machine may slow down or get hot.',
+  );
   expect((await s.client.request('state.snapshot', {})).room).toEqual(last());
   expect((await s.client.request('server.status', {})).room).toEqual(last());
 
@@ -683,7 +745,7 @@ test('clients are sent the room as it changes, and a waiting command starts by h
   );
   const listed = JSON.stringify(await mcp.callTool({ name: 'agent_list', arguments: {} }));
   await mcp.close();
-  expect(listed).toContain('Room: 6 of 5 points used');
+  expect(listed).toContain('Room: 75% reserved, nothing free');
   expect(listed).toContain(last()!.commands[1]!.text);
 
   const before = told.length;

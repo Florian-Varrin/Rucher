@@ -115,11 +115,21 @@ test('status shows the room, what each agent holds, and the heavy command of a s
   carnet.agents.moveStatus(held, 'running', 'waiting for room: the room is full');
   carnet.agents.markStopped(gone, { kind: 'down', cause: 'stopped by you' });
   server.room = roomView({
+    computed: 10,
     used: 8,
     total: 8,
     limit: 10,
     lowered: { heat: true },
-    agents: [{ id: busy, now: 4, start: 1, why: 'cpu' }],
+    agents: [
+      {
+        id: busy,
+        name: 'busy',
+        session: { id: SESSION, name: 'shop' },
+        now: 4,
+        start: 1,
+        why: 'cpu',
+      },
+    ],
     waits: [{ id: held, points: 2, reason: 'a heavy command goes first' }],
     commands: [
       {
@@ -138,10 +148,11 @@ test('status shows the room, what each agent holds, and the heavy command of a s
     const io = makeIo({ columns: 200 });
     await statusOnce(carnet, io, options);
     const text = io.output.join('');
-    expect(text).toContain('Room: 8 of 8 points used · limit 10, lowered: the machine was hot');
-    expect(text).toMatch(/busy .*4 points, 1 at the start · last change: more processor use/);
-    expect(text).toMatch(/held .*waiting for room \(level 1\) — needs 2 points: a heavy command/);
+    expect(text).toContain('Room: 80% reserved, nothing free, 20% held back · reduced, it got hot');
+    expect(text).toMatch(/busy .*heavy: more processor use · 40% reserved/);
+    expect(text).toMatch(/held .*waiting for room — a heavy command/);
     expect(text).not.toContain('the room is full');
-    expect(text).toMatch(/Heavy commands\n {2}⏳ pnpm test · .*gone · 4 points · running\n/);
+    expect(text).not.toMatch(/points?\b|level/);
+    expect(text).toMatch(/Heavy commands\n {2}⏳ pnpm test · .*gone · heavy · 40% · running\n/);
   }
 });

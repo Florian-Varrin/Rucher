@@ -73,6 +73,6 @@ export function runRefusal(
   if (form === undefined) return undefined;
   return {
     rule: 'heavy-command',
-    reason: `This is a heavy command, which reserves its points before it runs. Run it in the background, exactly as: ${form}`,
+    reason: `This is a heavy command, which reserves its room before it runs. Run it in the background, exactly as: ${form}`,
   };
 }

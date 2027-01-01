@@ -449,12 +449,14 @@ test('a use of nothing is told from one that could not be measured', async () =>
   await read([init, agent, child]);
   expect(monitor.useOf(owner)).toEqual({ cpu: 0, memory: 5 * 1024 });
   expect(monitor.reading()!.others).toEqual({ cpu: 0, memory: 1024 });
+  expect(monitor.reading()!.rucher).toEqual({ cpu: 0, memory: 5 * 1024 });
 
   // One of its processes keeps its memory from being read, then one of the others.
   await read([init, agent, child], 11);
   expect(monitor.useOf(owner)).toBeUndefined();
   expect(monitor.usage()[0]).toMatchObject({ memory: 2 * 1024, partial: true });
   expect(monitor.reading()!.others).toBeDefined();
+  expect(monitor.reading()).not.toHaveProperty('rucher');
   await read([init, agent, child], 1);
   expect(monitor.useOf(owner)).toBeDefined();
   expect(monitor.reading()).not.toHaveProperty('others');
@@ -515,10 +517,13 @@ test('programs outside Rucher are measured together, and nothing of Rucher with 
   };
   await read(0, 0);
   expect(monitor.reading()!.others).toEqual({ memory: 31 * 1024 });
+  expect(monitor.reading()!.rucher).toEqual({ memory: 900 * 1024 });
   monitor.track(owner, 'm', 10);
   monitor.trackCommand(owner, 'c', 11);
   await read(5000, 500);
   expect(monitor.reading()!.others).toEqual({ cpu: 3, memory: 31 * 1024 });
+  // The server and its app, the agent, its command and what was left running.
+  expect(monitor.reading()!.rucher).toEqual({ cpu: 9, memory: 900 * 1024 });
   // Usable as a limit that has to last.
   await read(10_000, 1000);
   expect(monitor.heldFor(({ others }) => (others?.cpu ?? 0) >= 3)).toBe(5000);

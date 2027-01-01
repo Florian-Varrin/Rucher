@@ -672,7 +672,7 @@ export class AgentRunners {
   }
 
   // Their turn ended with no hand-in: nothing moves them but a message.
-  private waitingForHuman(): string[] {
+  private waitingForHuman(): { id: number; name: string }[] {
     return [...this.live.values()]
       .filter((live) => live.activity === 'idle' && live.turned && !live.closing && !live.briefing)
       .filter((live) => !this.commanding(live))
@@ -680,7 +680,7 @@ export class AgentRunners {
         const agent = this.options.store.workspace(null).agents.byId(live.id);
         return agent?.status === 'running' && !agent.pendingStatus;
       })
-      .map((live) => live.name);
+      .map(({ id, name }) => ({ id, name }));
   }
 
   get waitingForRoom(): number {

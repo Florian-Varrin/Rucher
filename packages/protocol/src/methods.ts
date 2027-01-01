@@ -195,7 +195,7 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { RoomViewSchema } from './room.ts';
+import { MachineUseResultSchema, RoomViewSchema } from './room.ts';
 import {
   HarnessInfoSchema,
   MachineStateSchema,
@@ -279,6 +279,7 @@ export const METHODS = {
   initialize: finalMethod(InitializeParamsSchema, InitializeResultSchema),
   'server.status': finalMethod(empty, ServerStatusResultSchema),
   'server.stop': finalMethod(ServerStopParamsSchema, ServerStopResultSchema),
+  'machine.use': finalMethod(empty, MachineUseResultSchema),
 
   'state.snapshot': finalMethod(StateSnapshotParamsSchema, StateSnapshotResultSchema),
   'state.subscribe': finalMethod(StateSubscribeParamsSchema, StateSubscribeResultSchema),

@@ -9,14 +9,13 @@ import {
   type Source,
 } from '@rucher/config';
 import { RucherError } from '@rucher/protocol';
-import type { PassedLimit } from '@rucher/render';
+import { type PassedLimit, ROOM_FULL } from '@rucher/render';
 import type { MachineMonitor, SensorReading } from '@rucher/system';
 import { globalConfig } from './config.ts';
 import { globalConfigProblem } from './config-store.ts';
 
 /** How long what has no room is passed by lighter ones, before nothing passes it. */
 export const PATIENCE_MS = 10 * 60_000;
-export const ROOM_FULL = 'the room is full';
 /** How long no limit must be passed before a paused agent starts again. */
 export const CALM_MS = 2 * 60_000;
 export const NOT_CALM = 'the machine has not been calm for long enough';

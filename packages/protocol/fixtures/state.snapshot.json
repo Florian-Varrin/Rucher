@@ -271,28 +271,48 @@
         "lowered": {
           "heat": true
         },
-        "text": "7 of 8 points used · limit 10, lowered: the machine was hot",
         "agents": [
           {
             "id": 13,
+            "name": "redis-client",
+            "session": {
+              "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+              "name": "cache"
+            },
             "now": 1,
             "start": 2,
             "why": "command",
-            "text": "1 point, 2 at the start · last change: its heavy command holds its own points"
+            "share": 10,
+            "text": "10% reserved"
           },
           {
             "id": 15,
+            "name": "agent-15",
+            "session": {
+              "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+              "name": "cache"
+            },
             "now": 2,
             "start": 2,
-            "text": "2 points"
+            "share": 20,
+            "text": "20% reserved"
           }
         ],
         "waits": [
           {
             "id": 16,
+            "name": "agent-16",
+            "session": {
+              "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+              "name": "cache"
+            },
             "points": 4,
             "reason": "a heavy command goes first",
-            "text": "needs 4 points: a heavy command goes first"
+            "share": 40,
+            "heavy": {
+              "word": "heavy"
+            },
+            "text": "Waiting for room: a heavy command goes first."
           }
         ],
         "commands": [
@@ -310,7 +330,11 @@
             "points": 4,
             "state": "running",
             "since": "2026-12-06T09:57:00.000Z",
-            "text": "redis-client · 4 points · running"
+            "share": 40,
+            "heavy": {
+              "word": "heavy"
+            },
+            "text": "redis-client · heavy · 40% · running"
           },
           {
             "id": "docs-main/b2",
@@ -325,11 +349,28 @@
             "since": "2026-12-06T09:59:00.000Z",
             "reason": "the room is full",
             "forceStart": {
-              "question": "Start this command of the session now? It waits for room (2 points): the room is full. Starting it without room can overload this computer."
+              "question": "Start it without waiting? The machine may slow down or get hot."
             },
-            "text": "the session · 2 points · waiting: the room is full"
+            "share": 20,
+            "text": "the session · 20% · Waiting for room: another heavy command is running."
           }
-        ]
+        ],
+        "text": "70% reserved, 10% free, 20% held back · reduced, it got hot",
+        "shares": {
+          "reserved": 70,
+          "free": 10,
+          "heldBack": 20,
+          "keptFree": 0
+        },
+        "gauge": {
+          "text": "70% reserved",
+          "state": "tight",
+          "end": 100
+        },
+        "reduced": {
+          "short": "reduced, it got hot",
+          "text": "The machine got hot. Nothing is stopped, and the room comes back by itself."
+        }
       }
     }
   }

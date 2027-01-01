@@ -32,7 +32,8 @@ export interface CommandRequest {
 
 /** What the server answers. */
 export type CommandAnswer =
-  | { state: 'waiting'; points: number; reason: string }
+  // `text` says why in a sentence; `reason` only changes when the cause does.
+  | { state: 'waiting'; points: number; reason: string; text?: string }
   | { state: 'granted'; points: number }
   // Whoever ran it was stopped.
   | { state: 'dropped' };

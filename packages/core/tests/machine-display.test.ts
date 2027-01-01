@@ -8,6 +8,7 @@ import {
   renderAgentListLine,
   renderSections,
   roomView,
+  START_QUESTION,
   TOOLS,
 } from '../src/index.ts';
 import type { AgentRuntime } from '../src/index.ts';
@@ -40,20 +41,19 @@ function setup() {
   return { carnet, agent, listed, pane, served };
 }
 
-test('an agent that waits for room says its level, in the list, the pane and the view', () => {
+test('an agent that waits for room says its load in a word, in the list, the pane and the view', () => {
   const { carnet, agent, listed, pane, served } = setup();
   carnet.agents.waitForRoom(agent.id);
   carnet.agents.moveStatus(agent.id, 'running', 'waiting for room: the room is full');
-  const level = served().level;
-  const hold = `waiting for room (level ${level})`;
+  const hold = 'waiting for room';
+  expect(served().level).toBeLessThan(3);
 
   expect(listed()).toContain(`[running] [${hold}] — the room is full`);
   expect(pane()).toContain(`${hold} — the room is full`);
   expect(served().doing).toBe(hold);
   expect(served().forceStart).toBeUndefined();
-  expect(served('the room is full').forceStart!.question).toContain(
-    `waits for room (level ${level}): the room is full.`,
-  );
+  expect(served('the room is full').forceStart!.question).toBe(START_QUESTION);
+  expect(listed()).not.toMatch(/points?\b|level/);
 });
 
 test('a paused agent says why once, and may be started by hand outside an emergency', () => {
@@ -68,7 +68,25 @@ test('a paused agent says why once, and may be started by hand outside an emerge
   expect(pane().split(cause)).toHaveLength(2);
   expect(served('the room is full')).toMatchObject({ doing: 'paused' });
   expect(served('').forceStart!.question).toContain(`paused to protect this computer: ${cause}.`);
-  expect(served().forceStart!.question).toContain(cause);
+  expect(served().forceStart!.question).toBe(
+    `Start it without waiting? It was paused to protect this computer: ${cause}. The machine may slow down or get hot.`,
+  );
+});
+
+test('a heavy agent that waits for room says so', () => {
+  const { carnet } = setup();
+  const heavy = carnet.agents.start(SESSION, {
+    name: 'big',
+    task: 't',
+    kind: 'research',
+    level: 3,
+  });
+  carnet.agents.waitForRoom(heavy.id);
+  carnet.agents.moveStatus(heavy.id, 'running', 'waiting for room: the room is full');
+  const row = carnet.status
+    .view({ session: SESSION })
+    .sessions[0]!.agents.find(({ id }) => id === heavy.id)!;
+  expect(renderAgentListLine(row)).toContain('[waiting for room (heavy)]');
 });
 
 test('an agent that runs says nothing of the machine', () => {
@@ -161,10 +179,20 @@ test('agent_list and session_resume_info tell the room, an orchestrator only the
     since: carnet.now().toISOString(),
   });
   const room = roomView({
+    computed: 8,
     used: 13,
     total: 8,
     limit: 8,
-    agents: [{ id: agent.id, now: 1, start: 2, why: 'command' }],
+    agents: [
+      {
+        id: agent.id,
+        name: 'cart',
+        session: { id: SESSION, name: null },
+        now: 1,
+        start: 2,
+        why: 'command',
+      },
+    ],
     waits: [],
     commands: [
       command(agent, 'pnpm test'),
@@ -184,15 +212,15 @@ test('agent_list and session_resume_info tell the room, an orchestrator only the
     ).text;
   for (const name of ['agent_list', 'session_resume_info']) {
     const text = call(name);
-    expect(text).toContain('Room: 13 of 8 points used');
+    expect(text).toContain('Room: 100% reserved, nothing free');
     for (const one of ['pnpm test', 'pnpm build', 'pnpm e2e']) expect(text).toContain(one);
     expect(text).not.toContain('elsewhere');
   }
-  expect(call('agent_list')).toContain('[running] [1 point, 2 at the start');
+  expect(call('agent_list')).toContain('[running] [13% reserved]');
 
   const led = call('agent_list', startLeader(carnet, SESSION, job).id);
   expect(led).toContain('pnpm test');
-  expect(led).toContain('Room: 13 of 8');
+  expect(led).toContain('Room: 100% reserved');
   expect(led).not.toContain('pnpm e2e');
 });
 

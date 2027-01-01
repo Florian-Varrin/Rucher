@@ -41,12 +41,12 @@ test('the panel shows the room, the points of an agent and every heavy command',
   const { desk, render } = await opened();
   const html = await render();
   desk.stop();
-  expect(html).toContain('7 of 8 points used · limit 10, lowered: the machine was hot');
-  expect(html).toMatch(
-    /data-testid="points-redis-client" title="1 point, 2 at the start[^"]*"[^>]*>1 point</,
+  expect(html).toContain('70% reserved, 10% free, 20% held back · reduced, it got hot');
+  expect(html).toMatch(/data-testid="points-redis-client" title="10% reserved"[^>]*>1 point</);
+  expect(html).toContain('redis-client · heavy · 40% · running');
+  expect(html).toContain(
+    'docs · the session · 20% · Waiting for room: another heavy command is running.',
   );
-  expect(html).toContain('redis-client · 4 points · running');
-  expect(html).toContain('docs · the session · 2 points · waiting: the room is full');
 });
 
 test('a change of the room shows without a new snapshot, a stopped agent keeping its command', async () => {
@@ -63,7 +63,7 @@ test('a change of the room shows without a new snapshot, a stopped agent keeping
   desk.stop();
   expect(html).not.toContain('data-testid="points-');
   expect(html).toMatch(/data-testid="wait-redis-client"[^>]*>needs 2 points: NOT CALM</);
-  expect(html).toContain('redis-client · 4 points · running');
+  expect(html).toContain('redis-client · heavy · 40% · running');
 });
 
 test('what a command hides shows as escapes, in its row and its tooltip', async () => {
@@ -89,9 +89,9 @@ test('a command says for how long from the first minute on', async () => {
   desk.stop();
   const after = (minutes: number) =>
     commandState(command, command.session.id, Date.parse(command.since) + minutes * 60_000);
-  expect(after(0.9)).toBe('redis-client · 4 points · running');
-  expect(after(3)).toBe('redis-client · 4 points · running · 3 min');
-  expect(after(65)).toBe('redis-client · 4 points · running · 1 h 5 min');
+  expect(after(0.9)).toBe('redis-client · heavy · 40% · running');
+  expect(after(3)).toBe('redis-client · heavy · 40% · running · 3 min');
+  expect(after(65)).toBe('redis-client · heavy · 40% · running · 1 h 5 min');
 });
 
 test('the mock plays the room through its states', async () => {
@@ -104,7 +104,7 @@ test('the mock plays the room through its states', async () => {
   rpc.on('room.changed', ({ room }) => seen.push(room.text));
   await vi.advanceTimersByTimeAsync(500);
   expect(seen).toEqual([
-    '3 of 8 points used · limit 10, lowered: other programs use the memory',
-    '4 of 10 points used',
+    '30% reserved, 50% free, 20% held back · reduced, other programs are busy',
+    '40% reserved, 60% free',
   ]);
 });

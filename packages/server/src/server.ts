@@ -113,8 +113,8 @@ import {
   sensorOverride,
   readSize,
   roomSettings,
-  forceCommandQuestion,
   roomView,
+  START_QUESTION,
   sensorContext,
   commandPoints,
   heavyList,
@@ -215,6 +215,7 @@ import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { type CommandRoom, type EndedCommand, HeavyCommands } from './heavy-commands.ts';
 import { RaiseProposer } from './raise-proposer.ts';
+import { machineUse } from './machine-use.ts';
 import { Room, type RoomContents } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
@@ -521,21 +522,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { sessions } = store!.workspace(null);
     // Nothing may be forced then.
     const emergency = pauser?.emergency() !== undefined;
+    const named = (id: string) => ({ id, name: sessions.get(id)?.name ?? null });
     return roomView({
       ...contents,
+      agents: contents.agents.map((one) => ({ ...one, session: named(one.session) })),
+      waits: contents.waits.map((one) => ({ ...one, session: named(one.session) })),
       commands: contents.commands.map(({ key, owner, askedAt, startedAt, ...command }) => {
         const { session, agent: id } = owner;
         const agent = id === undefined ? null : { id, name: agentName(id) ?? `agent ${id}` };
         const { state, reason } = command;
         const offered = state === 'waiting' && reason !== undefined && !emergency;
-        const question = offered && forceCommandQuestion({ ...command, agent }, reason);
         return {
           ...command,
           id: key,
-          session: { id: session, name: sessions.get(session)?.name ?? null },
+          session: named(session),
           agent,
           since: new Date(startedAt ?? askedAt).toISOString(),
-          ...(question ? { forceStart: { question } } : {}),
+          ...(offered ? { forceStart: { question: START_QUESTION } } : {}),
         };
       }),
     });
@@ -1612,6 +1615,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
       room: roomNow(),
     }),
+    'machine.use': () => machineUse(machine, room.contents()),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
       const count = runners.size;

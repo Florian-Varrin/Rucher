@@ -19,6 +19,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   initialize: { action: null, tool: null, reason: CLIENT },
   'server.status': { action: null, tool: null, reason: CLIENT },
   'server.stop': { action: null, tool: null, reason: CLIENT },
+  'machine.use': { action: null, tool: null, reason: CLIENT },
   'state.snapshot': {
     action: 'status.view',
     tool: null,

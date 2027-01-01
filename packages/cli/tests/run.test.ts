@@ -11,7 +11,7 @@ test('the command waits for its points, then runs as if alone: input, outputs, f
   const go = join(home, 'go');
   const run = start(['run', '--', 'sh', '-c', script, '--help', go], started, { cwd: home });
   run.child.stdin.end('typed\n');
-  await until(() => run.said.err.includes('waiting for 4 points: the room is full'), 'the wait');
+  await until(() => run.said.err.includes('waiting for room: the room is full'), 'the wait');
   expect(run.said.out).toBe('');
   expect(server.busy(owner)).toBe(true);
   const [ticket] = room.asked;

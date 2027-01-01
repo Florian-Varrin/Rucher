@@ -33,6 +33,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'initialize',
     'server.status',
     'server.stop',
+    'machine.use',
     'state.snapshot',
     'state.subscribe',
     'workspace.list',

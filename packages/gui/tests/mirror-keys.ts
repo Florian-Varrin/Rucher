@@ -12,6 +12,7 @@ const SETTINGS = 'The Settings window is not built yet';
 export const NO_SCENARIO: Record<string, string> = {
   initialize: 'The handshake, made by every app',
   'server.status': READS,
+  'machine.use': READS,
   'server.stop': 'Ends the connection, after which the app reads all again',
   'state.snapshot': READS,
   'state.subscribe': READS,

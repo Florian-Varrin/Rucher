@@ -22,8 +22,9 @@ export interface Question {
   kind: MachineAsk;
   state: string;
   choices: readonly Choice[];
-  // The points an answer may take now; absent when it takes none.
-  budget?: () => number;
+  // The points an answer may take now, and them as a percentage of the machine; absent when it
+  // takes none.
+  budget?: { free: () => number; share: (points: number) => number };
   // Whether one of them can still be picked; absent when all can.
   waits?: (key: string) => boolean;
   // The keys in the order picked; absent without an answer.
@@ -106,11 +107,12 @@ export class Chooser {
     }
     if (question.budget) {
       const cost = picked.reduce((sum, choice) => sum + (choice!.cost ?? 0), 0);
-      const room = question.budget();
+      const { share } = question.budget;
+      const room = question.budget.free();
       if (cost > room) {
         throw new RucherError(
           'INVALID_INPUT',
-          `These take ${cost} points and ${Math.max(room, 0)} are free: pick fewer`,
+          `These take ${share(cost)}% of the machine and ${share(Math.max(room, 0))}% is free: pick fewer`,
         );
       }
     }

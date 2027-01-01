@@ -52,7 +52,10 @@ export interface HeavyTicket {
 /** Whoever shares out the points between the agents and the heavy commands. */
 export interface CommandRoom {
   // `start` is called once, when the points are held; `held` each time why it waits changes.
-  ask(ticket: HeavyTicket, on: { start(): void; held(reason: string): void }): void;
+  ask(
+    ticket: HeavyTicket,
+    on: { start(): void; held(reason: string, sentence?: string): void },
+  ): void;
   // Points an earlier server gave to a command that still runs.
   keep(ticket: HeavyTicket): void;
   // It waits no more, or gives its points back.
@@ -368,9 +371,10 @@ export class HeavyCommands {
         journal.start(row);
         this.answer(channel, id, { state: 'granted', ...kept, startedAt: Date.now() });
       },
-      held: (reason) => {
+      held: (reason, sentence) => {
         if (channel.commands.get(id) !== one || one.granted) return;
-        this.answer(channel, id, { state: 'waiting', reason, ...kept });
+        const said = sentence === undefined ? {} : { text: sentence };
+        this.answer(channel, id, { state: 'waiting', reason, ...said, ...kept });
       },
     });
   }

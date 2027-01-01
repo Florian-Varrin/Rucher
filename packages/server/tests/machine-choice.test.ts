@@ -172,7 +172,7 @@ test('room that frees up asks once, and a stable state asks nothing', async () =
   expect(r.asked).toEqual([]);
   await r.end('x');
   expect(r.asked.map(({ lead }) => lead)).toEqual([100]);
-  expect(r.asked[0]!.text).toContain('- a3: 2 points');
+  expect(r.asked[0]!.text).toContain('- a3: 100% of the machine, waiting');
   expect(r.started).toEqual([]);
   await r.turn();
   await r.turn();
@@ -220,7 +220,7 @@ test('without an answer within a minute the oldest start', async () => {
 test('a choice above the room, or outside the choices, is refused', async () => {
   const r = await full();
   await r.end('x');
-  expect(() => r.chooser.pick(100, ['a2', 'a3'])).toThrow('4 points and 2 are free');
+  expect(() => r.chooser.pick(100, ['a2', 'a3'])).toThrow('200% of the machine and 100% is free');
   expect(() => r.chooser.pick(100, ['other'])).toThrow('Pick among a1, a2, a3');
   expect(() => r.chooser.pick(100, [])).toThrow('Pick among');
   expect(r.started).toEqual([]);

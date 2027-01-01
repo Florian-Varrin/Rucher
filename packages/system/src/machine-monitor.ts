@@ -31,6 +31,8 @@ export interface MachineReading {
   // What every program outside Rucher uses together. Absent when it could not all be read, and
   // where Rucher's own programs cannot all be told from the others.
   others?: MachineUse;
+  // What Rucher's own use together; absent as `others` is.
+  rucher?: MachineUse;
   // Set when the processes could not be listed: `usage` and `commands` still tell the last listed.
   unlisted?: true;
 }
@@ -195,6 +197,16 @@ export function createMachineMonitor(options: MachineMonitorOptions = {}): Machi
     if (!tagged) return;
     const { partial, ...use } = used(OTHERS, others);
     if (!partial) reading.others = use;
+    const own = [...groups].filter(([group]) => group !== OTHERS);
+    const held = memoryOf(own.flatMap(([, of]) => of));
+    if (held.partial) return;
+    const busy = own.map(([group]) => shares.get(group));
+    reading.rucher = {
+      ...(busy.every((share) => share !== undefined)
+        ? { cpu: busy.reduce((sum, share) => sum + share, 0) }
+        : {}),
+      memory: held.memory,
+    };
   }
 
   function notice(): void {

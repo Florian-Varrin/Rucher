@@ -19,7 +19,7 @@ import {
   agentAction,
   agentDoing,
   forceResumeQuestion,
-  forceStartQuestion,
+  START_QUESTION,
   OUT_OF_TOKENS,
   pausedOnRequest,
   compactionsText,
@@ -260,8 +260,7 @@ function withForceStart(
   }
   if (!agent.waitingForRoom || agent.stopped) return agent;
   if (reason === undefined) return agent;
-  const question = forceStartQuestion(agent.name, agent.level!, reason);
-  return { ...agent, forceStart: { question } };
+  return { ...agent, forceStart: { question: START_QUESTION } };
 }
 
 // An orchestrator is stopped and resumed as its job's leader.
