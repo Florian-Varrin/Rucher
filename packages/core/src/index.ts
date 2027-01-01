@@ -532,6 +532,7 @@ export {
   settingsSet,
   settingsUndo,
   type HarnessLive,
+  type MachineLive,
 } from './settings.ts';
 export { keysReveal, keysSet } from './keys.ts';
 export {

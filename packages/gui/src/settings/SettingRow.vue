@@ -20,6 +20,9 @@ const draft = ref(textOf(props.row));
 const triple = ref(partsOf(props.row));
 const records = ref(savedRecords(props.row));
 const keyDraft = ref('');
+// A fixed list saves one cell at a time, so that a refused one takes no other with it.
+const waiting = new Map<string, { id: string; column: string; value: string }>();
+let saving = false;
 
 watch(
   () => props.row,
@@ -35,7 +38,11 @@ watch(
     }
     draft.value = textOf(row);
     triple.value = partsOf(row);
-    records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
+    if (row.fixed !== true || !previous) {
+      records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
+    } else if (!saving) {
+      settle(recordsOf(previous));
+    }
   },
 );
 
@@ -75,6 +82,20 @@ function recordsOf(row: SettingRow): Record<string, string>[] {
 
 function savedRecords(row: SettingRow): RecordRow[] {
   return recordsOf(row).map((cells) => ({ cells, added: false }));
+}
+
+/** A fixed list shows what is saved, except in the cells typed since `base`. */
+function settle(base: Record<string, string>[]): void {
+  records.value = savedRecords(props.row).map((record) => {
+    const { id } = record.cells;
+    const was = base.find((cells) => cells.id === id);
+    const now = records.value.find((item) => item.cells.id === id)?.cells;
+    if (!was || !now) return record;
+    for (const column in record.cells) {
+      if (now[column] !== was[column]) record.cells[column] = now[column]!;
+    }
+    return record;
+  });
 }
 
 function keyOf(row: SettingRow): { id: string; set: boolean; variable: string | null } | null {
@@ -183,6 +204,42 @@ async function saveRecords(revert?: () => void): Promise<void> {
   revert?.();
 }
 
+function cellPayload(id: string, column: string, value: string): Record<string, unknown>[] {
+  const rows = savedRecords(props.row);
+  for (const { cells } of rows) if (cells.id === id) cells[column] = value;
+  const editable = (props.row.columns ?? []).filter((item) => !item.readOnly);
+  return recordsPayload(rows).map((out) => {
+    for (const item of editable) {
+      if (out.id !== id || item.id !== column) delete out[item.id];
+    }
+    return out;
+  });
+}
+
+async function saveCell(record: RecordRow, edited: string): Promise<void> {
+  if (props.row.fixed !== true) return saveRecords();
+  if (blocked.value) return;
+  const sensor = record.cells.id ?? '';
+  const cellKey = `${sensor}\n${edited}`;
+  waiting.delete(cellKey);
+  waiting.set(cellKey, { id: sensor, column: edited, value: record.cells[edited] ?? '' });
+  if (saving) return;
+  saving = true;
+  // Once unmounted, the row no longer follows what was accepted.
+  const accepted = new Set<string>();
+  for (const [key, { id, column, value }] of waiting) {
+    waiting.delete(key);
+    const base = recordsOf(props.row);
+    const saved = base.find((cells) => cells.id === id);
+    if (!saved || (saved[column] === value && !accepted.has(key))) continue;
+    const payload = cellPayload(id, column, value);
+    saved[column] = value;
+    if (await write(payload)) accepted.add(key);
+    settle(base);
+  }
+  saving = false;
+}
+
 function flip(): void {
   if (blocked.value) return;
   void write(props.row.value !== true);
@@ -261,6 +318,10 @@ function removeRecord(index: number): void {
 function setCell(record: RecordRow, id: string, value: string): void {
   const previous = record.cells[id] ?? '';
   record.cells[id] = value;
+  if (props.row.fixed === true) {
+    void saveCell(record, id);
+    return;
+  }
   void saveRecords(() => {
     record.cells[id] = previous;
   });
@@ -535,7 +596,7 @@ function removeKey(): void {
                   class="field"
                   :disabled="blocked || column.readOnly"
                   :aria-label="column.label"
-                  @change="saveRecords()"
+                  @change="saveCell(record, column.id)"
                 />
                 <span v-if="column.unit">{{ column.unit }}</span>
               </td>

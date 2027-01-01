@@ -147,6 +147,64 @@
           "input": null,
           "typed": null,
           "parts": null,
+          "columns": [
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "command",
+              "label": "Command",
+              "control": "text"
+            },
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "points",
+              "label": "Points",
+              "control": "text"
+            }
+          ],
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "key": "heavy",
+          "label": "Heavy commands",
+          "explanation": "Commands that agents and sessions may run only through rucher run.",
+          "category": "general",
+          "control": "records",
+          "value": [
+            {
+              "command": "pnpm test",
+              "points": 4
+            }
+          ],
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": [],
+          "inherited": [
+            {
+              "command": "pnpm test",
+              "points": 4
+            }
+          ],
+          "sourceText": "From the global config.",
+          "fixed": false
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
           "columns": null,
           "choices": {
             "empty": {
@@ -549,64 +607,6 @@
           "inherited": "none",
           "sourceText": "Default.",
           "fixed": null
-        },
-        {
-          "group": null,
-          "values": null,
-          "version": null,
-          "error": null,
-          "locked": null,
-          "unit": null,
-          "placeholder": null,
-          "input": null,
-          "typed": null,
-          "parts": null,
-          "columns": [
-            {
-              "values": null,
-              "unit": null,
-              "readOnly": false,
-              "id": "command",
-              "label": "Command",
-              "control": "text"
-            },
-            {
-              "values": null,
-              "unit": null,
-              "readOnly": false,
-              "id": "points",
-              "label": "Points",
-              "control": "text"
-            }
-          ],
-          "choices": null,
-          "reading": null,
-          "changed": false,
-          "reset": null,
-          "key": "heavy",
-          "label": "Heavy commands",
-          "explanation": "Commands that agents and sessions may run only through rucher run.",
-          "category": "general",
-          "control": "records",
-          "value": [
-            {
-              "command": "pnpm test",
-              "points": 4
-            }
-          ],
-          "source": {
-            "level": "global",
-            "origin": "key"
-          },
-          "default": [],
-          "inherited": [
-            {
-              "command": "pnpm test",
-              "points": 4
-            }
-          ],
-          "sourceText": "From the global config.",
-          "fixed": false
         }
       ]
     }

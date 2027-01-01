@@ -2599,6 +2599,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return lastHarnessLive;
       },
       catalogues,
+      () => {
+        const reading = machine.reading();
+        if (!reading) return undefined;
+        const total = reading.memory.total;
+        return {
+          processors: reading.processors,
+          memory: total,
+          ...(reading.cpu === undefined ? {} : { cpu: reading.cpu * 100 }),
+          ...(total > 0 ? { available: (reading.memory.available / total) * 100 } : {}),
+          sensors: reading.sensors.map((sensor) => {
+            const survived = notes.survived(sensor, reading.sensors);
+            return {
+              ...sensor,
+              ...(survived === undefined ? {} : { survived }),
+              ...(notes.sharesName(sensor, reading.sensors) ? { shared: true } : {}),
+            };
+          }),
+        };
+      },
     ),
     ...presetHandlers(env, catalogues),
     ...instructionHandlers(env, (workspace) =>

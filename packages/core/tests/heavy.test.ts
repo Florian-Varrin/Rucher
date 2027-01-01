@@ -1,7 +1,8 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
-import { readUntrusted } from '@rucher/system';
+import { dirname, join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { readUntrusted, rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
 import {
   commandPoints,
@@ -9,10 +10,12 @@ import {
   noteName,
   reservedForm,
   runRefusal,
+  settingsList,
+  settingsSet,
   withoutRun,
 } from '../src/index.ts';
 import { gitCalls } from '../src/shell.ts';
-import { tempDirectory } from './helpers.ts';
+import { tempDirectory, testHome } from './helpers.ts';
 
 const heavy = [
   { command: 'pnpm test' },
@@ -195,4 +198,30 @@ test('only a plain file of a reasonable size is read from a folder others write'
   }
   expect(readUntrusted(path('folder'), 10)).toBeUndefined();
   expect(readUntrusted(path('missing'), 10)).toBeUndefined();
+});
+
+test('heavy sits under the check command and a records write keeps command and points', () => {
+  const env = testHome();
+  const global = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(global), { recursive: true });
+  writeFileSync(global, '{}\n');
+  const keys = settingsList(env, {})
+    .settings.filter((row) => row.category === 'general')
+    .map((row) => row.key);
+  expect(keys.indexOf('heavy')).toBe(keys.indexOf('apply.check') + 1);
+  settingsSet(env, {
+    key: 'heavy',
+    value: [
+      { command: 'pnpm test', points: '4' },
+      { command: 'playwright test*', points: '8' },
+    ],
+  });
+  expect(JSON.parse(readFileSync(global, 'utf8')).heavy).toEqual([
+    { command: 'pnpm test', points: 4 },
+    { command: 'playwright test*', points: 8 },
+  ]);
+  expect(settingsList(env, {}).settings.find((row) => row.key === 'heavy')?.value).toEqual([
+    { command: 'pnpm test', points: 4 },
+    { command: 'playwright test*', points: 8 },
+  ]);
 });

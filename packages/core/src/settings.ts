@@ -1,14 +1,20 @@
 import {
+  defaultPoints,
   deliverProblems,
   editJsonKey,
   GESTURES,
   globalConfigPath,
+  machineProblems,
+  machineSettings,
   parseConfig,
   readJsonKey,
   REMOVE,
   kindBases,
   resolveConfig,
   resolveDeliver,
+  sensorLevel,
+  sensorOverride,
+  sensorProblem,
   type Source,
   workspaceConfig,
 } from '@rucher/config';
@@ -54,6 +60,23 @@ interface CatalogRow {
   version?: string | null;
   keyId?: string;
   item?: string;
+  fixed?: boolean;
+}
+
+export interface MachineLive {
+  processors: number;
+  memory: number;
+  cpu?: number;
+  available?: number;
+  sensors: {
+    id: string;
+    name: string;
+    temperature: number;
+    critical?: number;
+    survived?: number;
+    // Another sensor has borne the name, whether or not it is read now.
+    shared?: boolean;
+  }[];
 }
 
 const CATEGORIES = [
@@ -204,6 +227,15 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       input: 'text',
     },
     {
+      key: 'heavy',
+      path: ['heavy'],
+      label: 'Heavy commands',
+      explanation: 'Commands that agents and sessions may run only through rucher run.',
+      category: 'general',
+      group: null,
+      control: 'records',
+    },
+    {
       key: 'branches.prefix',
       path: ['branches', 'prefix'],
       label: 'Branch prefix',
@@ -212,15 +244,6 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       group: null,
       control: 'text',
       input: 'text',
-    },
-    {
-      key: 'heavy',
-      path: ['heavy'],
-      label: 'Heavy commands',
-      explanation: 'Commands that agents and sessions may run only through rucher run.',
-      category: 'general',
-      group: null,
-      control: 'records',
     },
     {
       key: 'sessions.promptSuggestions',
@@ -644,8 +667,156 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       placeholder: 'http://localhost:11434',
       input: 'text',
     },
+    ...machineRows(),
   ];
   return rows;
+}
+
+function machineRows(): CatalogRow[] {
+  const number = (
+    key: string,
+    path: string[],
+    label: string,
+    explanation: string,
+    group: string | null,
+    unit: string,
+  ): CatalogRow => ({
+    key,
+    path,
+    label,
+    explanation,
+    category: 'machine',
+    group,
+    control: 'text',
+    globalOnly: true,
+    unit,
+    input: 'number',
+  });
+  return [
+    number(
+      'machine.points',
+      ['machine', 'points'],
+      'Point limit',
+      'Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.',
+      'Load',
+      'points',
+    ),
+    ...(['1', '2', '3', '4'] as const).map((level): CatalogRow => ({
+      key: `machine.levels.${level}`,
+      path: ['machine', 'levels', level],
+      label: `Level ${level}`,
+      explanation: 'What this level means, given to whoever chooses one.',
+      category: 'machine',
+      group: 'Levels',
+      control: 'text',
+      globalOnly: true,
+      input: 'text',
+    })),
+    number(
+      'machine.close.margin',
+      ['machine', 'close', 'margin'],
+      'Close margin',
+      'A sensor this many °C under its critical point is close: no agent starts, and agents pause.',
+      'Close',
+      '°C',
+    ),
+    number(
+      'machine.close.seconds',
+      ['machine', 'close', 'seconds'],
+      'Close duration',
+      'How long a sensor or the processors must stay past the close limit.',
+      'Close',
+      's',
+    ),
+    number(
+      'machine.close.availableMemory',
+      ['machine', 'close', 'availableMemory'],
+      'Close free memory',
+      'Close when less than this percent of memory is available. 0 turns the memory limit off.',
+      'Close',
+      '%',
+    ),
+    number(
+      'machine.close.cpu',
+      ['machine', 'close', 'cpu'],
+      'Close processors',
+      'Close when processors stay over this percent.',
+      'Close',
+      '%',
+    ),
+    number(
+      'machine.brake.margin',
+      ['machine', 'brake', 'margin'],
+      'Brake margin',
+      'A sensor this many °C under its critical point is an emergency: agents freeze. Must stay under the close margin.',
+      'Brake',
+      '°C',
+    ),
+    number(
+      'machine.brake.seconds',
+      ['machine', 'brake', 'seconds'],
+      'Brake duration',
+      'How long a sensor must stay past the brake limit.',
+      'Brake',
+      's',
+    ),
+    number(
+      'machine.brake.availableMemory',
+      ['machine', 'brake', 'availableMemory'],
+      'Brake free memory',
+      'Emergency when less than this percent of memory is available. 0 turns the memory limit off. Must stay under the close value.',
+      'Brake',
+      '%',
+    ),
+    {
+      key: 'machine.sensors',
+      path: ['machine', 'sensors'],
+      label: 'Sensors',
+      explanation:
+        'Each sensor found, its current reading, its close and brake limits, and whether the limits ignore it.',
+      category: 'machine',
+      group: 'Sensors',
+      control: 'records',
+      globalOnly: true,
+      fixed: true,
+      columns: [
+        {
+          id: 'sensor',
+          label: 'Sensor',
+          control: 'text',
+          values: null,
+          unit: null,
+          readOnly: true,
+        },
+        {
+          id: 'id',
+          label: 'Id',
+          control: 'text',
+          values: null,
+          unit: null,
+          readOnly: true,
+        },
+        {
+          id: 'reading',
+          label: 'Reading',
+          control: 'text',
+          values: null,
+          unit: '°C',
+          readOnly: true,
+        },
+        { id: 'close', label: 'Close', control: 'text', values: null, unit: '°C', readOnly: false },
+        { id: 'brake', label: 'Brake', control: 'text', values: null, unit: '°C', readOnly: false },
+        {
+          id: 'ignored',
+          label: 'Ignored',
+          control: 'switch',
+          values: null,
+          unit: null,
+          readOnly: false,
+        },
+      ],
+    },
+  ];
 }
 
 export interface HarnessLive {
@@ -656,6 +827,7 @@ type PageLive = {
   workspace?: string | undefined;
   live?: HarnessLive | undefined;
   catalogues?: Partial<Record<string, EditorCatalogue>> | undefined;
+  machine?: MachineLive | undefined;
 };
 
 interface UndoRecord {
@@ -751,6 +923,8 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
   }
   if (row.control === 'chips' || row.control === 'records') {
     if (!Array.isArray(raw)) throw new RucherError('CONFIG_INVALID', `${row.key}: a list`);
+    if (row.key === 'heavy') return parseHeavy(raw);
+    if (row.key === 'machine.sensors') return raw;
     if (row.key === 'tokens.equivalents') {
       const map: Record<string, string> = {};
       for (const item of raw) {
@@ -836,6 +1010,7 @@ function checkWrite(env: NodeJS.ProcessEnv, workspace: string | undefined, nextT
     ...(workspace ? { workspace: page } : { global: page }),
   });
   const problems = [...resolved.problems, ...deliverProblems(resolved.values)];
+  if (!workspace) problems.push(...machineProblems(page));
   if (problems.length) throw new RucherError('CONFIG_INVALID', problems[0]!);
 }
 
@@ -950,6 +1125,7 @@ function resolvedValue(
   env: NodeJS.ProcessEnv,
   workspace: string | undefined,
   key: string,
+  machine?: MachineLive,
 ): { value: unknown; source: { level: string; origin: string } } {
   const loaded = loadedWorkspace(env, workspace);
   let resolved;
@@ -1002,6 +1178,20 @@ function resolvedValue(
               : key === 'tokens.equivalents'
                 ? {}
                 : undefined;
+  if (key === 'machine.points' && !resolved.values.has(key)) {
+    return {
+      value: machine
+        ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+        : null,
+      source: { level: 'default', origin: 'default' },
+    };
+  }
+  if (key.startsWith('machine.') && key !== 'machine.sensors' && !resolved.values.has(key)) {
+    return {
+      value: machineDefault(key),
+      source: { level: 'default', origin: 'default' },
+    };
+  }
   return {
     value: resolved.values.has(key) ? resolved.values.get(key) : fallback,
     source: resolved.sources.get(key) ?? { level: 'default', origin: 'default' },
@@ -1081,12 +1271,322 @@ function resolvedValueFrom(resolved: ReturnType<typeof resolveConfig>, key: stri
   return resolved.values.get(key);
 }
 
-function defaultValue(key: string): unknown {
+function defaultValue(key: string, machine?: MachineLive): unknown {
   if (key === 'harness.opencode.enabled') return false;
   if (key.startsWith('harness.') && key.endsWith('.enabled')) return true;
   if (key === 'tokens.nearHours') return 5;
   if (key === 'tokens.equivalents') return {};
+  if (key === 'machine.points') {
+    return machine
+      ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+      : null;
+  }
+  if (key.startsWith('machine.')) {
+    return resolvedValueFrom(resolveConfig(), key) ?? machineDefault(key);
+  }
   return resolvedValueFrom(resolveConfig(), key);
+}
+
+function machineDefault(key: string): unknown {
+  const settings = machineSettings(new Map(), { processors: 0, memory: 0 });
+  if (key === 'machine.close.margin') return settings.close.margin;
+  if (key === 'machine.close.seconds') return settings.close.seconds;
+  if (key === 'machine.close.availableMemory') return settings.close.availableMemory;
+  if (key === 'machine.close.cpu') return settings.close.cpu;
+  if (key === 'machine.brake.margin') return settings.brake.margin;
+  if (key === 'machine.brake.seconds') return settings.brake.seconds;
+  if (key === 'machine.brake.availableMemory') return settings.brake.availableMemory;
+  const level = /^machine\.levels\.([1-4])$/.exec(key);
+  if (level) return settings.levels[Number(level[1]) - 1]!.description;
+  if (key === 'machine.sensors') return {};
+  return undefined;
+}
+
+function parseHeavy(raw: unknown[]): { command: string; points?: number }[] {
+  return raw.map((item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new RucherError('CONFIG_INVALID', 'heavy: a command and points');
+    }
+    const commandRaw = (item as { command?: unknown }).command;
+    const command = typeof commandRaw === 'string' ? commandRaw.trim() : '';
+    if (!command) throw new RucherError('CONFIG_INVALID', 'heavy: a command');
+    const pointsRaw = (item as { points?: unknown }).points;
+    if (pointsRaw === undefined || pointsRaw === null || pointsRaw === '') return { command };
+    const points = Number(pointsRaw);
+    if (!Number.isInteger(points) || points <= 0) {
+      throw new RucherError('CONFIG_INVALID', 'heavy: points, a positive integer');
+    }
+    return { command, points };
+  });
+}
+
+function machineSource(env: NodeJS.ProcessEnv): Source {
+  try {
+    return configLevels(env, null, { strict: false }).global ?? new Map();
+  } catch {
+    return new Map();
+  }
+}
+
+type SensorOverrideMap = Record<string, { close?: number; brake?: number }>;
+type LiveSensor = MachineLive['sensors'][number];
+type NamedSensor = Pick<LiveSensor, 'id' | 'name' | 'shared'>;
+
+function uniqueName(found: NamedSensor[], name: string): boolean {
+  const named = found.filter((sensor) => sensor.name === name);
+  return named.length === 1 && !named[0]!.shared;
+}
+
+function sensorWriteKey(sensor: LiveSensor, found: NamedSensor[]): string {
+  return uniqueName(found, sensor.name) ? sensor.name : sensor.id;
+}
+
+function overrideKey(sensor: LiveSensor, sensors: SensorOverrideMap): string | undefined {
+  if (Object.hasOwn(sensors, sensor.id)) return sensor.id;
+  if (Object.hasOwn(sensors, sensor.name)) return sensor.name;
+  return undefined;
+}
+
+function shownLimit(
+  sensor: LiveSensor,
+  settings: ReturnType<typeof machineSettings>,
+  stage: 'close' | 'brake',
+): string {
+  const plain = sensorLevel(sensor, settings, stage);
+  const level = stage === 'brake' ? sensorLevel(sensor, settings, stage, sensor.survived) : plain;
+  if (level === undefined) return '';
+  // A learned limit sits a hair above what was survived.
+  const text = String(Number(level.at.toFixed(1)));
+  return plain !== undefined && level.at !== plain.at ? `${text} (learned)` : text;
+}
+
+function sensorRows(env: NodeJS.ProcessEnv, machine?: MachineLive, source = machineSource(env)) {
+  const settings = machineSettings(source, {
+    processors: machine?.processors ?? 0,
+    memory: machine?.memory ?? 0,
+  });
+  const found = machine?.sensors ?? [];
+  return found.map((sensor) => {
+    const ignored =
+      settings.ignoredSensors.includes(sensor.id) || settings.ignoredSensors.includes(sensor.name);
+    return {
+      sensor: sensor.name,
+      id: sensor.id,
+      reading: String(Math.round(sensor.temperature)),
+      close: shownLimit(sensor, settings, 'close'),
+      brake: shownLimit(sensor, settings, 'brake'),
+      ignored,
+    };
+  });
+}
+
+function cellText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : '';
+}
+
+function ignoredOf(row: Record<string, unknown>): boolean {
+  return row.ignored === true || row.ignored === 'true';
+}
+
+function parseDegrees(text: unknown, key: string, stage: 'close' | 'brake'): number | undefined {
+  if (text === undefined || text === null || text === '') return undefined;
+  const value = Number(cellText(text).replace(/ \(learned\)$/, '') || NaN);
+  if (!Number.isFinite(value)) {
+    throw new RucherError('CONFIG_INVALID', `machine.sensors.${key}.${stage}: °C`);
+  }
+  return value;
+}
+
+function storedSensors(before: string): SensorOverrideMap {
+  const previous = readJsonKey(before, ['machine', 'sensors']);
+  return previous !== null && typeof previous === 'object' && !Array.isArray(previous)
+    ? { ...(previous as SensorOverrideMap) }
+    : {};
+}
+
+function storedIgnored(before: string): string[] {
+  const previous = readJsonKey(before, ['machine', 'ignoredSensors']);
+  return Array.isArray(previous) ? previous.filter((name) => typeof name === 'string') : [];
+}
+
+function liveOf(row: Record<string, unknown>, found: LiveSensor[]): LiveSensor | undefined {
+  const id = cellText(row.id).trim();
+  if (id) return found.find((sensor) => sensor.id === id);
+  const named = found.filter((sensor) => sensor.name === cellText(row.sensor).trim());
+  return named.length === 1 ? named[0] : undefined;
+}
+
+function writeLimits(
+  sensors: SensorOverrideMap,
+  live: LiveSensor,
+  known: NamedSensor[],
+  edits: Partial<Record<'close' | 'brake', unknown>>,
+): void {
+  const force = overrideKey(live, sensors);
+  const unique = uniqueName(known, live.name);
+  const key = force === live.id || (force && unique) ? force : sensorWriteKey(live, known);
+  const next = { ...(force ? sensors[force] : {}) };
+  for (const stage of ['close', 'brake'] as const) {
+    if (!(stage in edits)) continue;
+    const value = parseDegrees(edits[stage], key, stage);
+    if (value === undefined) delete next[stage];
+    else next[stage] = value;
+  }
+  if (next.close !== undefined || next.brake !== undefined) {
+    sensors[key] = next;
+    return;
+  }
+  if (!unique && Object.hasOwn(sensors, live.name)) {
+    throw new RucherError(
+      'CONFIG_INVALID',
+      `machine.sensors.${live.name} covers several sensors: give ${live.id} its own limits instead of none`,
+    );
+  }
+  delete sensors[key];
+  if (unique) delete sensors[live.name];
+}
+
+/** A stored limit that is not in force would come into force with an edit of the other one. */
+function refuseDormant(
+  sensor: LiveSensor,
+  settings: ReturnType<typeof machineSettings>,
+  edits: Partial<Record<'close' | 'brake', unknown>>,
+): void {
+  for (const stage of ['close', 'brake'] as const) {
+    const given = sensorOverride(sensor, settings.sensors)?.[stage];
+    const level = sensorLevel(sensor, settings, stage);
+    if (stage in edits || given === undefined || level === undefined || level.at === given) {
+      continue;
+    }
+    throw new RucherError(
+      'CONFIG_INVALID',
+      `machine.sensors.${sensor.name}: ${stage} ${given} °C is stored but ${Number(level.at.toFixed(1))} °C applies. Clear ${stage} or give it another value first`,
+    );
+  }
+}
+
+function writeIgnored(
+  ignored: Set<string>,
+  live: LiveSensor,
+  known: NamedSensor[],
+  on: boolean,
+  sent: Map<string, Record<string, unknown>>,
+): void {
+  if (on) {
+    ignored.add(sensorWriteKey(live, known));
+    return;
+  }
+  ignored.delete(live.id);
+  if (!ignored.delete(live.name)) return;
+  for (const other of known) {
+    if (other.id === live.id || other.name !== live.name) continue;
+    const cell = sent.get(other.id)?.ignored;
+    if (cell === undefined || ignoredOf({ ignored: cell })) ignored.add(other.id);
+  }
+}
+
+/** Only the cells that differ from what is in force are written; an absent cell is untouched. */
+function sensorsWrite(
+  env: NodeJS.ProcessEnv,
+  before: string,
+  raw: unknown,
+  machine?: MachineLive,
+): { path: string[]; value: unknown } {
+  if (raw === REMOVE) {
+    const current = asMachine(before);
+    delete current.sensors;
+    delete current.ignoredSensors;
+    return { path: ['machine'], value: Object.keys(current).length ? current : REMOVE };
+  }
+  if (!Array.isArray(raw)) throw new RucherError('CONFIG_INVALID', 'machine.sensors: a list');
+  const found = machine?.sensors ?? [];
+  const shown = new Map(sensorRows(env, machine).map((row) => [row.id, row]));
+  const sensors = storedSensors(before);
+  const ignored = new Set(storedIgnored(before));
+  const sent = new Map<string, Record<string, unknown>>();
+  const rows = raw.map((item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new RucherError('CONFIG_INVALID', 'machine.sensors: a sensor');
+    }
+    const row = item as Record<string, unknown>;
+    const name = cellText(row.sensor).trim();
+    if (!name) throw new RucherError('CONFIG_INVALID', 'machine.sensors: a sensor');
+    const live = liveOf(row, found);
+    if (live) sent.set(live.id, row);
+    return { row, name, live };
+  });
+  // A sensor the client showed still shares its name while it is out of the reading.
+  const known: NamedSensor[] = [...found];
+  for (const { row, name, live } of rows) {
+    const id = cellText(row.id).trim();
+    if (!live && id) known.push({ id, name });
+  }
+  const settings = machineSettings(machineSource(env), {
+    processors: machine?.processors ?? 0,
+    memory: machine?.memory ?? 0,
+  });
+  const limited: LiveSensor[] = [];
+  for (const { row, name, live } of rows) {
+    if (!live) {
+      if ([row.close, row.brake, row.ignored].some((cell) => cell !== undefined)) {
+        throw new RucherError('CONFIG_INVALID', `${name} is no longer found`);
+      }
+      continue;
+    }
+    const page = shown.get(live.id)!;
+    const edits: Partial<Record<'close' | 'brake', unknown>> = {};
+    for (const stage of ['close', 'brake'] as const) {
+      if (row[stage] !== undefined && cellText(row[stage]) !== page[stage]) {
+        edits[stage] = row[stage];
+      }
+    }
+    if (Object.keys(edits).length) {
+      refuseDormant(live, settings, edits);
+      writeLimits(sensors, live, known, edits);
+      limited.push(live);
+    }
+    if (row.ignored !== undefined && ignoredOf(row) !== page.ignored) {
+      writeIgnored(ignored, live, known, ignoredOf(row), sent);
+    }
+  }
+  for (const live of limited) {
+    const problem = sensorProblem(live, { ...settings, sensors });
+    if (problem) throw new RucherError('CONFIG_INVALID', problem);
+  }
+  const current = asMachine(before);
+  if (Object.keys(sensors).length) current.sensors = sensors;
+  else delete current.sensors;
+  if (ignored.size) current.ignoredSensors = [...ignored];
+  else delete current.ignoredSensors;
+  return { path: ['machine'], value: Object.keys(current).length ? current : REMOVE };
+}
+
+function asMachine(text: string): Record<string, unknown> {
+  try {
+    const machine = (JSON.parse(text) as { machine?: unknown }).machine;
+    if (machine !== null && typeof machine === 'object' && !Array.isArray(machine)) {
+      return { ...(machine as Record<string, unknown>) };
+    }
+  } catch {
+    // A broken file is refused before a write.
+  }
+  return {};
+}
+
+function machineReading(row: CatalogRow, machine?: MachineLive): string | null {
+  if (!machine) return null;
+  if (row.key === 'machine.close.cpu' && machine.cpu !== undefined) {
+    return `${Math.round(machine.cpu)}%`;
+  }
+  if (
+    (row.key === 'machine.close.availableMemory' || row.key === 'machine.brake.availableMemory') &&
+    machine.available !== undefined
+  ) {
+    return `${Math.round(machine.available)}% available`;
+  }
+  return null;
 }
 
 function sourceText(
@@ -1353,6 +1853,7 @@ function rowOf(
   row: CatalogRow,
   live?: HarnessLive,
   catalogues: Partial<Record<string, EditorCatalogue>> = {},
+  machine?: MachineLive,
 ): SettingRow {
   const page = workspace !== undefined;
   if (row.control === 'key' && row.keyId) {
@@ -1389,11 +1890,13 @@ function rowOf(
   const billing = row.key === 'harness.claude-code.billing';
   const anthropic = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY !== '';
   const login = row.control === 'login' ? loginValue(row, live) : null;
-  const { value, source } = resolvedValue(env, workspace, row.key);
+  const { value, source } = resolvedValue(env, workspace, row.key, machine);
   const inherited = inheritedValue(env, workspace, row.key);
-  const fallback = defaultValue(row.key);
+  const fallback = defaultValue(row.key, machine);
+  const sensors = row.key === 'machine.sensors' ? sensorRows(env, machine) : null;
   const shown =
-    row.key === 'tokens.equivalents'
+    sensors ??
+    (row.key === 'tokens.equivalents'
       ? equivalentsRows(value ?? fallback ?? {})
       : row.key === 'harness.opencode.enabled'
         ? false
@@ -1401,17 +1904,25 @@ function rowOf(
           ? login
           : billing
             ? { id: 'anthropic', variable: 'ANTHROPIC_API_KEY', found: anthropic }
-            : (value ?? fallback ?? null);
+            : (value ?? fallback ?? null));
+  const file = machineSource(env);
+  const sensorsChanged =
+    row.key === 'machine.sensors' &&
+    (file.has('machine.sensors') || file.has('machine.ignoredSensors'));
   const changed =
-    row.control !== 'login' &&
-    row.control !== 'env' &&
-    row.key !== 'harness.opencode.enabled' &&
-    source.origin === 'key' &&
-    source.level === (page ? 'workspace' : 'global');
+    sensorsChanged ||
+    (row.control !== 'login' &&
+      row.control !== 'env' &&
+      row.key !== 'harness.opencode.enabled' &&
+      source.origin === 'key' &&
+      source.level === (page ? 'workspace' : 'global'));
   return {
     key: row.key,
     label: row.label,
-    explanation: harnessExplain(row, live),
+    explanation:
+      row.key === 'machine.sensors' && !machine
+        ? 'The sensors are not read yet.'
+        : harnessExplain(row, live),
     category: row.category,
     group: row.group,
     control: row.control,
@@ -1419,9 +1930,15 @@ function rowOf(
     value: shown,
     source: (row.control === 'login' || row.control === 'env'
       ? { level: 'global', origin: 'key' }
-      : source) as SettingRow['source'],
-    default: fallback ?? null,
-    inherited: inherited ?? fallback ?? null,
+      : sensorsChanged
+        ? { level: 'global', origin: 'key' }
+        : source) as SettingRow['source'],
+    default: sensors ? sensorRows(env, machine, new Map()) : (fallback ?? null),
+    inherited: sensors
+      ? sensorRows(env, machine, new Map())
+      : row.key === 'machine.points'
+        ? fallback
+        : (inherited ?? fallback ?? null),
     version: row.version ?? null,
     error: billing && anthropic ? 'ANTHROPIC_API_KEY replaces the Claude subscription.' : null,
     locked: row.locked ?? null,
@@ -1459,12 +1976,12 @@ function rowOf(
             },
           ]
         : null),
-    fixed: row.control === 'records' ? false : null,
+    fixed: row.control === 'records' ? (row.fixed ?? false) : null,
     choices:
       row.control === 'run'
         ? keepCurrentRun(runChoices(env, workspace, row.key !== 'run.default', catalogues), shown)
         : null,
-    reading: null,
+    reading: machineReading(row, machine),
     sourceText:
       row.control === 'login' || row.control === 'env'
         ? 'From this computer.'
@@ -1532,7 +2049,7 @@ export function settingsList(env: NodeJS.ProcessEnv, params: PageLive) {
     writable: !broken && !globalBroken,
     categories: CATEGORIES.filter((category) => (workspace ? category.workspace : category.global)),
     settings: rowsFor(env, workspace).map((row) =>
-      rowOf(env, workspace, row, params.live, params.catalogues),
+      rowOf(env, workspace, row, params.live, params.catalogues, params.machine),
     ),
   };
   return SettingsListResultSchema.parse(result);
@@ -1544,6 +2061,7 @@ function applyChange(
   key: string,
   value: unknown,
   catalogues: Partial<Record<string, EditorCatalogue>> = {},
+  machine?: MachineLive,
 ): { setting: SettingRow; undo: string; message: string } {
   refuseBroken(env, workspace);
   const row = findRow(env, workspace, key);
@@ -1555,7 +2073,10 @@ function applyChange(
   if (row.control === 'run' && value !== REMOVE) refuseNewOffRun(env, workspace, key, value);
   const file = fileOf(env, workspace);
   const before = liveText(file.path);
-  const written = deliverWrite(env, workspace, row, value, before);
+  const written =
+    row.key === 'machine.sensors'
+      ? sensorsWrite(env, before, value, machine)
+      : deliverWrite(env, workspace, row, value, before);
   const previous = readJsonKey(before, written.path);
   const had = previous !== undefined;
   const next = editJsonKey(before, written.path, written.value);
@@ -1577,7 +2098,7 @@ function applyChange(
     after: stamp(next),
   });
   return {
-    setting: rowOf(env, workspace, row, undefined, catalogues),
+    setting: rowOf(env, workspace, row, undefined, catalogues, machine),
     undo: token,
     message:
       value === REMOVE
@@ -1601,6 +2122,7 @@ export function settingsSet(
     params.key,
     parseValue(row, params.value),
     params.catalogues,
+    params.machine,
   );
 }
 
@@ -1610,12 +2132,12 @@ export function settingsReset(env: NodeJS.ProcessEnv, params: PageLive & { key: 
     refuseBroken(env, params.workspace);
     keysSet(env, { id: row.keyId, value: '' });
     return {
-      setting: rowOf(env, params.workspace, row, params.live, params.catalogues),
+      setting: rowOf(env, params.workspace, row, params.live, params.catalogues, params.machine),
       undo: null,
       message: 'Key removed.',
     };
   }
-  return applyChange(env, params.workspace, params.key, REMOVE, params.catalogues);
+  return applyChange(env, params.workspace, params.key, REMOVE, params.catalogues, params.machine);
 }
 
 function pageDeliver(text: string): Record<string, unknown> {
@@ -1736,7 +2258,7 @@ export function settingsUndo(env: NodeJS.ProcessEnv, params: PageLive & { token:
   else keepValidGlobal(env, written);
   undos.delete(params.token);
   return {
-    setting: rowOf(env, params.workspace, row, params.live, params.catalogues),
+    setting: rowOf(env, params.workspace, row, params.live, params.catalogues, params.machine),
     undo: null,
     message: 'Undone.',
   };

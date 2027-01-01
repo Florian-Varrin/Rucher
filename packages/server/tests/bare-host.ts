@@ -26,7 +26,7 @@ export async function bootHost(
       | 'otherHarnesses'
       | 'harnessReadTimeoutMs'
     >
-  > & { main?: Partial<Harness> } = {},
+  > & { main?: Partial<Harness>; before?: (env: NodeJS.ProcessEnv) => void } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-bare-'));
   const env: NodeJS.ProcessEnv = {
@@ -56,7 +56,8 @@ export async function bootHost(
     join(kinds, 'verify.md'),
     '---\nextends: research\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify the work of your target.\n',
   );
-  const { main, ...serverOptions } = options;
+  const { main, before, ...serverOptions } = options;
+  before?.(env);
   const harness = Object.assign(fakeHarness(), main);
   let channel: MainChannel | undefined;
   const start = () =>

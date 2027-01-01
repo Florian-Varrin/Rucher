@@ -275,6 +275,8 @@ test('search matches a row by its label, and a category keeps its own rows', () 
   expect(visibleRows(rows, 'general', '').every((row) => row.category === 'general')).toBe(true);
   expect(visibleRows(rows, 'general', 'memory').map((row) => row.key)).toEqual([
     'context.harnessMemory',
+    'machine.close.availableMemory',
+    'machine.brake.availableMemory',
   ]);
 });
 
@@ -947,4 +949,217 @@ test('a refused removal puts the saved record back beside the unfinished one', a
   const values = [...table.querySelectorAll<HTMLInputElement>('tbody input')];
   expect(values.map((input) => input.value)).toEqual(['pnpm test', '4', '', '']);
   app.unmount();
+});
+
+test('a fixed list sends its read-only cells and the edited ones only', async () => {
+  const settings = createSettings(device());
+  const client = fakeClient(pageOf());
+  const sent: unknown[] = [];
+  settings.attach({
+    ...client,
+    request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') sent.push(params.value);
+      return client.request(method as never, params as never);
+    },
+  } as unknown as Client);
+  await settings.show();
+  await settings.setCategory('machine');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  host
+    .querySelector<HTMLButtonElement>('[data-testid="records-machine.sensors"] [role="switch"]')!
+    .click();
+  await flush();
+  expect(sent).toEqual([[{ sensor: 'board', id: 'thermal_zone0', reading: '62', ignored: true }]]);
+  app.unmount();
+});
+
+async function closeCell(client: Client) {
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  await settings.setCategory('machine');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const input = () =>
+    host.querySelector<HTMLInputElement>(
+      '[data-testid="records-machine.sensors"] input[aria-label="Close"]',
+    )!;
+  const type = async (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event('input'));
+    input().dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(settings.state.loading).toBe(false), LONG);
+    await flush();
+  };
+  return { app, input, type };
+}
+
+test('a refused sensor limit gives way to the one in force', async () => {
+  const cell = await closeCell(refusing(fakeClient(pageOf())));
+  await cell.type('88');
+  await vi.waitFor(() => expect(cell.input().value).toBe('82'), LONG);
+  cell.app.unmount();
+});
+
+test('a cleared sensor limit that saves to the same value shows it again', async () => {
+  const client = fakeClient(pageOf());
+  const declared = pageOf().settings.find((row) => row.key === 'machine.sensors')!;
+  const cell = await closeCell({
+    ...client,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') return { setting: declared, undo: null, message: 'Saved.' };
+      return client.request(method as never, params as never);
+    },
+  } as unknown as Client);
+  await cell.type('');
+  await vi.waitFor(() => expect(cell.input().value).toBe('82'), LONG);
+  cell.app.unmount();
+});
+
+/** Two sensors, and writes that stay under way until answered. */
+async function twoSensors() {
+  const page = pageOf();
+  const row = page.settings.find((item) => item.key === 'machine.sensors')!;
+  const [first] = row.value as Record<string, unknown>[];
+  row.value = [first, { ...first, sensor: 'chip', id: 'z1' }];
+  const client = fakeClient(page);
+  const sent: Record<string, unknown>[][] = [];
+  const answers: ((refused?: boolean) => void)[] = [];
+  const settings = createSettings(device());
+  settings.attach({
+    ...client,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method !== 'settings.set') return client.request(method as never, params as never);
+      const cells = params.value as Record<string, unknown>[];
+      sent.push(cells);
+      const refused = await new Promise<boolean | undefined>((resolve) => answers.push(resolve));
+      if (refused) throw new Error('The server refused.');
+      row.value = (row.value as Record<string, unknown>[]).map((saved, index) => ({
+        ...saved,
+        ...cells[index],
+      }));
+      await client.request('settings.set', { key: row.key, value: row.value });
+      return { setting: structuredClone(row), undo: null, message: 'Saved.' };
+    },
+  } as unknown as Client);
+  await settings.show();
+  await settings.setCategory('machine');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const table = () => host.querySelector('[data-testid="records-machine.sensors"]')!;
+  const close = (index: number) =>
+    table().querySelectorAll<HTMLInputElement>('input[aria-label="Close"]')[index]!;
+  const ignore = () => table().querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const type = async (index: number, value: string) => {
+    close(index).value = value;
+    close(index).dispatchEvent(new Event('input'));
+    close(index).dispatchEvent(new Event('change'));
+    await flush();
+  };
+  const answer = async (count: number, refused = false) => {
+    await vi.waitFor(() => expect(answers.length).toBe(count), LONG);
+    answers[count - 1]!(refused);
+  };
+  const loading = () => settings.state.loading;
+  const leave = async () => {
+    await settings.setCategory('general');
+    await flush();
+  };
+  return { app, sent, close, ignore, type, answer, loading, leave };
+}
+
+test('an edit made while a sensor limit is refused is saved without the refused one', async () => {
+  const page = await twoSensors();
+  await page.type(0, '88');
+  await page.type(1, '70');
+  expect(page.sent.length).toBe(1);
+  await page.answer(1, true);
+  await page.answer(2);
+  await vi.waitFor(() => expect(page.close(1).value).toBe('70'), LONG);
+  expect(page.close(0).value).toBe('82');
+  expect(page.sent[1]!.map((cells) => cells.close)).toEqual([undefined, '70']);
+  page.app.unmount();
+});
+
+test('a sensor cell put back to its old value during a save is saved again', async () => {
+  const page = await twoSensors();
+  page.ignore().click();
+  await flush();
+  page.ignore().click();
+  await flush();
+  expect(page.sent.length).toBe(1);
+  await page.answer(1);
+  await page.answer(2);
+  await vi.waitFor(() => expect(page.ignore().textContent!.trim()).toBe('Off'), LONG);
+  expect(page.sent.map((cells) => cells[0]!.ignored)).toEqual([true, false]);
+  page.app.unmount();
+});
+
+test('a half-typed sensor limit is not sent with the edits that wait', async () => {
+  const page = await twoSensors();
+  await page.type(0, '80');
+  page.ignore().click();
+  await flush();
+  page.close(1).value = '7';
+  page.close(1).dispatchEvent(new Event('input'));
+  await page.answer(1);
+  await page.answer(2);
+  await vi.waitFor(() => expect(page.loading()).toBe(false), LONG);
+  await flush();
+  expect(page.sent[1]).toEqual([
+    expect.objectContaining({ ignored: true }),
+    expect.not.objectContaining({ close: expect.anything() }),
+  ]);
+  expect(page.ignore().textContent!.trim()).toBe('On');
+  expect(page.close(1).value).toBe('7');
+  await page.type(1, '70');
+  await page.answer(3);
+  await vi.waitFor(() => expect(page.loading()).toBe(false), LONG);
+  await flush();
+  expect(page.sent[2]!.map((cells) => cells.close)).toEqual([undefined, '70']);
+  page.app.unmount();
+});
+
+test('a refused sensor limit does not take the other waiting edits with it', async () => {
+  const page = await twoSensors();
+  page.ignore().click();
+  await flush();
+  await page.type(0, '99');
+  await page.type(1, '70');
+  await page.answer(1);
+  await page.answer(2, true);
+  await page.answer(3);
+  await vi.waitFor(() => expect(page.close(0).value).toBe('82'), LONG);
+  await flush();
+  expect(page.close(1).value).toBe('70');
+  expect(page.sent.map((rows) => rows.map((cells) => cells.close))).toEqual([
+    [undefined, undefined],
+    ['99', undefined],
+    [undefined, '70'],
+  ]);
+  page.app.unmount();
+});
+
+test('a sensor cell put back during a save is saved even after leaving the category', async () => {
+  const page = await twoSensors();
+  page.ignore().click();
+  await flush();
+  page.ignore().click();
+  await flush();
+  await page.leave();
+  await page.answer(1);
+  await page.answer(2);
+  expect(page.sent.map((cells) => cells[0]!.ignored)).toEqual([true, false]);
+  page.app.unmount();
 });

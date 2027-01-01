@@ -1,6 +1,9 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import type { ModelInfo } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { rucherPaths } from '@rucher/system';
 import { LONG } from '../../system/tests/patience.ts';
 import { bootHost } from './bare-host.ts';
 import { fakeHarness } from './fake-harness.ts';
@@ -93,4 +96,88 @@ test('settings.list offers catalogue models without waiting for a slow harness',
       value: { harness: 'grok-build', model: 'grok-4.7' },
     }),
   ).rejects.toThrow('grok-build is off in Harnesses.');
+});
+
+test('the Machine page shows the brake learned for a sensor', async () => {
+  const sensor = { id: 'z', name: 'board', temperature: 50, critical: 90 };
+  const host = await bootHost(undefined, {
+    machine: {
+      start: () => undefined,
+      stop: () => undefined,
+      sample: () => Promise.resolve(),
+      reading: () => ({
+        at: Date.now(),
+        processors: 8,
+        memory: { total: 100, available: 50 },
+        sensors: [sensor],
+      }),
+      heldFor: () => 0,
+      aboveFor: () => 0,
+      track: () => undefined,
+      trackCommand: () => undefined,
+      usage: () => [],
+      useOf: () => undefined,
+      commands: () => [],
+      onReading: () => () => undefined,
+    },
+    before: (env) => {
+      const state = rucherPaths(env).state;
+      mkdirSync(state, { recursive: true });
+      const note = { declared: 90, level: 86, times: 3, survived: 95 };
+      writeFileSync(join(state, 'sensors.json'), JSON.stringify({ sensors: { board: note } }));
+    },
+  });
+  cleanups.push(() => host.stop());
+  const client = await connectOrSpawn({
+    socketPath: host.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('state.subscribe', {});
+  const page = await client.request('settings.list', {});
+  expect(page.settings.find((row) => row.key === 'machine.sensors')?.value).toEqual([
+    expect.objectContaining({ id: 'z', brake: '95 (learned)' }),
+  ]);
+});
+
+test('a sensor whose twin has dropped out is still written under its id', async () => {
+  const sensor = { id: 'z', name: 'board', temperature: 50, critical: 90 };
+  const sensors = [sensor, { ...sensor, id: 'y' }];
+  const host = await bootHost(undefined, {
+    machine: {
+      start: () => undefined,
+      stop: () => undefined,
+      sample: () => Promise.resolve(),
+      reading: () => ({
+        at: Date.now(),
+        processors: 8,
+        memory: { total: 100, available: 50 },
+        sensors,
+      }),
+      heldFor: () => 0,
+      aboveFor: () => 0,
+      track: () => undefined,
+      trackCommand: () => undefined,
+      usage: () => [],
+      useOf: () => undefined,
+      commands: () => [],
+      onReading: () => () => undefined,
+    },
+  });
+  cleanups.push(() => host.stop());
+  const client = await connectOrSpawn({
+    socketPath: host.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('state.subscribe', {});
+  await client.request('settings.list', {});
+  sensors.pop();
+  const { setting } = await client.request('settings.set', {
+    key: 'machine.sensors',
+    value: [{ sensor: 'board', id: 'z', ignored: true }],
+  });
+  expect(setting.value).toEqual([expect.objectContaining({ id: 'z', ignored: true })]);
+  const config = join(rucherPaths(host.env).config, 'config.json');
+  expect(JSON.parse(readFileSync(config, 'utf8')).machine).toEqual({ ignoredSensors: ['z'] });
 });

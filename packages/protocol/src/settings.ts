@@ -114,6 +114,7 @@ export const HarnessLoginEventSchema = HarnessLoginStatusSchema;
 // Key rows: `{ id, set, variable }`. The id is what keys.set and keys.reveal take.
 // Env rows: `{ id, variable, found }`. Login rows: the HarnessLoginStatus fields.
 // Records rows: an array of objects whose keys are the column ids.
+// Written back to a fixed list, an editable cell left out is unchanged.
 // A key set to "" is removed. A login error is a short sentence, never SDK output.
 export const SettingRowSchema = z.object({
   key,

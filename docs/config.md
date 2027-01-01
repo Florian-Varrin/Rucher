@@ -74,7 +74,7 @@ Every other key is checked, resolved and shown by `rucher config show`, and wait
 
 ## The machine
 
-`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room that agents and heavy commands share, and when the machine is too loaded.
+`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room that agents and heavy commands share, and when the machine is too loaded. The Settings Machine page lists these keys, the sensors found with their current reading, and the defaults of this computer. Saving a sensor writes only what was edited, under the key already in force, or under its id when its name is shared. A name stays shared once two sensors have borne it since the server started. A twin the server has not seen since then cannot be told apart: a write under the name covers it too. `heavy` is listed in General, under `apply.check`.
 
 ```json
 {
