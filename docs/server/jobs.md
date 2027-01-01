@@ -106,6 +106,11 @@ A new Verify never runs while another finding of the former one is still to sett
 
 Skipping a Verify step releases what follows it. The end of the job is not refused for it, and its summary names the step with the findings left open.
 
+The brief of a verify agent, of a kind that extends `verify` included, says what was done before it:
+
+- **Already run on this code**: the [heavy commands](limits.md#heavy-commands) that ended on exactly the code its worktree started from, each with its folder, passed or failed, the agent and the time. Stopped commands are left out, and so is the section when there is none.
+- **Earlier checks of this job**: the report of each earlier verify of the job. The section may also limit the check. It takes the latest earlier verify of the same step that had findings: when that one sent work back and each of its findings is now `fixed` or `ignored`, every `fixed` one is listed, sent back or not, to check these points only.
+
 A Verify step with a `loop` follows that loop instead.
 
 ## A job from the session's own steps

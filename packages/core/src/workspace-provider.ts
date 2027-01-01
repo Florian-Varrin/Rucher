@@ -107,6 +107,10 @@ export interface WorkspaceProvider {
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
   // Whether the agent's space already holds the commit it starts from.
   atBase(agent: Agent): boolean;
+  // The names, as `codeOf` gives them, of what the agent's space started from.
+  baseCodes(agent: Agent): string[];
+  // Where a folder stands in the agent's space; as given when it is not in it.
+  pathInSpace(agent: Agent, folder: string): string;
   // A name for everything the agent's space holds now, the same for the same files; undefined when
   // it has none, when one of the folders is not part of it, or when that cannot be told.
   codeOf(

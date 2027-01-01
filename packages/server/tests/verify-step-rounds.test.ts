@@ -253,3 +253,16 @@ test('a round kept behind a message of yours is sent once, and your words stay',
   await expect.poll(() => s.rows('SELECT * FROM agent_messages').length, soon).toBe(0);
   expect(told().filter((text) => text !== 'findings of')).toHaveLength(2);
 });
+
+test('a verify started again after a fix is told to check only what was sent back', async () => {
+  const s = await verified([implement('s1', 'alpha'), verify('v', ['s1'])], ['alpha']);
+  expect(s.sent('check').join('\n')).not.toContain('## Earlier checks of this job');
+  await s.handIn('check', { findings: [big('send back s1', 'the total is wrong')] });
+  await expect.poll(() => s.told('alpha').length, soon).toBe(1);
+  await s.rework('alpha', 'fixed');
+  const name = await s.again(2);
+  const brief = s.sent(name).join('\n');
+  expect(brief).toContain('## Earlier checks of this job');
+  expect(brief).toContain('- report of check: ');
+  expect(brief).toContain('Check only these points:\n1. [blocking] — the total is wrong');
+});

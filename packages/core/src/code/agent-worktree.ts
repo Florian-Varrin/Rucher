@@ -1,6 +1,6 @@
 import { type DestinationInput, RucherError } from '@rucher/protocol';
 import { createHash } from 'node:crypto';
-import { basename, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type Agent, deliverOf, type ProviderData } from '@rucher/carnet';
 import { baseCommitOf } from '@rucher/render';
 import {
@@ -140,10 +140,44 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
   }
 }
 
+// A base named after HEAD moves with the worktree, so it proves nothing.
+const movesWithHead = (base: string) => /^(HEAD|@)($|[~^@{])/.test(base);
+
+function worktreeBaseCodes(agent: Agent): string[] {
+  return spacesOf(agent).flatMap(({ path, baseCommit }) => {
+    // A name may have moved since the worktree was made.
+    if (!baseCommit || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit)) return [];
+    try {
+      return [git(path, ['rev-parse', '--verify', `${baseCommit}^{tree}`]).trim()];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function repoName(worktree: string): string {
+  try {
+    const common = git(worktree, ['rev-parse', '--git-common-dir']).trim();
+    return basename(dirname(resolve(worktree, common)));
+  } catch {
+    return basename(worktree);
+  }
+}
+
+function pathInWorktree(agent: Agent, folder: string): string {
+  const spaces = spacesOf(agent);
+  for (const { path } of spaces) {
+    const inside = relative(path, folder);
+    if (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)) {
+      return spaces.length > 1 ? join(repoName(path), inside) : inside || '.';
+    }
+  }
+  return folder;
+}
+
 export function worktreeAtBase(agent: Agent): boolean {
   const base = baseCommitOf(agent);
-  // A base named after HEAD moves with the worktree, so it proves nothing.
-  if (!agent.isolatedSpace || !base || /^(HEAD|@)($|[~^@{])/.test(base)) return false;
+  if (!agent.isolatedSpace || !base || movesWithHead(base)) return false;
   try {
     const [head, commit] = git(agent.isolatedSpace, ['rev-parse', 'HEAD', `${base}^{commit}`])
       .trim()
@@ -558,6 +592,8 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
   unapplied: unappliedWork,
   release: releaseAgentWorktree,
   codeOf: worktreeCode,
+  baseCodes: worktreeBaseCodes,
+  pathInSpace: pathInWorktree,
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   atBase: worktreeAtBase,
   unchanged: worktreeUnchanged,

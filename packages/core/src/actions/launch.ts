@@ -485,7 +485,8 @@ export function create(
       chainStart,
       preset,
       isolatedSpace: made?.path ?? (named.isolated || undefined),
-      providerData: providerData(made?.data, named.baseCommit),
+      // A given name may move: what it resolved to is kept.
+      providerData: providerData(made?.data, made ? undefined : named.baseCommit),
       destination: aim?.name,
       server,
       byLead,
@@ -986,7 +987,9 @@ export function promote(
       : undefined;
   return withSpace(aim, provide, (made) => {
     if (givesPlan) carnet.steps.dropPlan(current.id);
-    const placed = made ? { ...input, isolated: made.path, providerData: made.data } : input;
+    const placed = made
+      ? { ...input, isolated: made.path, providerData: made.data, baseCommit: undefined }
+      : input;
     const result = startsNew
       ? promoteAsNew(
           carnet,

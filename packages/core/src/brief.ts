@@ -18,6 +18,9 @@ import {
   isVerify,
   listAgents,
   listJobSteps,
+  formerStepAgents,
+  listCommandsOnCode,
+  stepOfAgent,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -30,6 +33,10 @@ import { builtInKind } from '@rucher/config';
 import type { SpecRefLookup } from './specs.ts';
 import {
   agentTag,
+  ALREADY_RUN_TITLE,
+  alreadyRunText,
+  EARLIER_CHECKS_TITLE,
+  earlierChecksText,
   baseCommitOf,
   BRIEF_WRITING_RULE,
   type PromotedReport,
@@ -53,7 +60,9 @@ export type BriefPartType =
   | 'reference'
   | 'deliverable'
   | 'for_main'
-  | 'findings';
+  | 'findings'
+  | 'already_run'
+  | 'earlier_checks';
 
 // Reading a file costs a turn, dearer than a thousand pasted tokens; the total keeps a brief well under
 // what a harness takes in one tool result.
@@ -345,6 +354,55 @@ function sentBackParts(ctx: Ctx, agent: Agent): BriefPart[] {
     });
 }
 
+function alreadyRunParts(ctx: Ctx, agent: Agent): BriefPart[] {
+  const commands = [...new Set(WORKSPACE_PROVIDER.baseCodes(agent))]
+    .flatMap((code) => listCommandsOnCode(ctx, code))
+    // Without a return code it was stopped: neither passed nor failed.
+    .flatMap(({ command, folder, exitCode, agent: id, agentName, endedAt }) => {
+      if (exitCode === null || endedAt === null) return [];
+      const ran = id === null ? undefined : getAgentById(ctx, id);
+      const place = folder && ran ? WORKSPACE_PROVIDER.pathInSpace(ran, folder) : folder;
+      return [{ command, folder: place, passed: exitCode === 0, agent: agentName, endedAt }];
+    });
+  if (!commands.length) return [];
+  return [{ type: 'already_run', title: ALREADY_RUN_TITLE, text: alreadyRunText(commands) }];
+}
+
+// Of the latest of these verifies that found something, and only when that narrows the check: it
+// sent work back and nothing of it is still unsettled.
+function fixedSinceCheck(ctx: Ctx, checks: readonly Agent[]) {
+  const last = checks
+    .map(({ id, name }) => ({ agent: name, findings: findingsOf(ctx, id) }))
+    .findLast((one) => one.findings.length);
+  if (!last?.findings.some((one) => one.deliveredAt)) return undefined;
+  const { agent, findings } = last;
+  if (!findings.every(({ decision }) => decision === 'fixed' || decision === 'ignored')) {
+    return undefined;
+  }
+  const fixed = findings.filter((one) => one.decision === 'fixed');
+  return fixed.length ? { agent, findings: findingLines(fixed) } : undefined;
+}
+
+function earlierChecksParts(ctx: Ctx, agent: Agent): BriefPart[] {
+  const { job, session } = agent;
+  if (job === null) return [];
+  const earlier = listAgents(ctx, session, { includeClosed: true })
+    .filter((other) => other.job === job && other.id < agent.id && isVerify(other))
+    .toSorted((a, b) => a.id - b.id);
+  const reports = earlier.flatMap(({ name, reportPath }) =>
+    reportPath && exists(reportPath) ? [{ agent: name, path: reportPath }] : [],
+  );
+  const step = stepOfAgent(ctx, agent.id)?.step.id;
+  const former = new Set(step === undefined ? [] : formerStepAgents(ctx, session, job, step));
+  const fixed = fixedSinceCheck(
+    ctx,
+    earlier.filter((other) => former.has(other.id)),
+  );
+  if (!reports.length && !fixed) return [];
+  const text = earlierChecksText(reports, fixed);
+  return [{ type: 'earlier_checks', title: EARLIER_CHECKS_TITLE, text }];
+}
+
 interface Excerpt {
   title: string;
   path: string;
@@ -569,6 +627,9 @@ export function buildBrief(
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment, host));
   }
   parts.push(...sentBackParts(ctx, agent));
+  if (isVerify(agent)) {
+    parts.push(...alreadyRunParts(ctx, agent), ...earlierChecksParts(ctx, agent));
+  }
   return {
     agentId: agent.id,
     name: agent.name,
