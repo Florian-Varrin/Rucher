@@ -2044,7 +2044,7 @@ export class AgentRunners {
     const effort = this.takenEffort(agent);
     this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
-    const { compactAt } = contextSettings(carnet);
+    const { compactAt, harnessMemory } = contextSettings(carnet);
     const owner = { session: agent.session, agent: agent.id };
     const opts: StartOpts = {
       cwd: prepared.cwd,
@@ -2064,6 +2064,7 @@ export class AgentRunners {
       roots: prepared.roots,
       permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
+      ...(harnessMemory ? { harnessMemory: true } : {}),
     };
     let runner: Runner;
     try {

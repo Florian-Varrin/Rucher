@@ -13,7 +13,7 @@ import { shortId, type SessionKind } from '@rucher/carnet';
 import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { withDomainRules } from '../domains.ts';
-import { contextAppend, workspaceContext } from '../context-files.ts';
+import { contextAppend, globalRulesText, workspaceContext } from '../context-files.ts';
 import { levelsRule } from '../levels.ts';
 import { BRIEF_WRITING_RULE, HEAVY_COMMAND_RULE } from '@rucher/render';
 
@@ -61,11 +61,13 @@ export function rulesText(
   mode: Mode = 'interactive',
 ): string {
   const extra = workspaceRules(workspace);
+  const global = globalRulesText(env);
   const levels = mode === 'server' ? `\n\n${levelsRule(env)}` : '';
   const base = `Rucher rules:\n${baseRules(env, mode)}\n\n${BRIEF_WRITING_RULE}${levels}`;
+  const withGlobal = global ? `${base}\n\n${global}` : base;
   return extra && workspace
-    ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}`
-    : base;
+    ? `${withGlobal}\n\nRules of the ${workspace.name} workspace:\n${extra}`
+    : withGlobal;
 }
 
 // The workspace instructions reach the main through the run directory's CLAUDE.md, in both modes.
@@ -75,7 +77,7 @@ export function contextText(workspace: Workspace | null): string {
     nativeFiles: [],
     workspaceText: false,
   });
-  return contextAppend(context, { workspace: false, repoFiles: false });
+  return contextAppend(context, { workspace: false, repoFiles: true });
 }
 
 function instructionsText(

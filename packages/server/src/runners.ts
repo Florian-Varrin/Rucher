@@ -1445,7 +1445,7 @@ export class Runners {
     }
     const token = tokens.mint({ session: session.id, agent: null });
     this.observed.delete(session.id);
-    const { compactAt } = contextSettings(carnet);
+    const { compactAt, harnessMemory } = contextSettings(carnet);
     const suggests =
       harness.capabilities.promptSuggestions === true && promptSuggestionsSetting(carnet);
     const opts = {
@@ -1469,6 +1469,7 @@ export class Runners {
       permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
       ...(suggests ? { suggest: true } : {}),
+      ...(harnessMemory ? { harnessMemory: true } : {}),
     };
     // The conversation gets its whole map with its next message.
     carnet.specs.forgetMapGiven(session.id);

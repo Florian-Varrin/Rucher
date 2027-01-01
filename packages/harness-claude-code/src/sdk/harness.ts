@@ -388,6 +388,7 @@ export function sessionOptions(
       // The server resumes after a usage limit, never the two of them.
       autoContinueAtUsageLimit: false,
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
+      ...(opts.harnessMemory === true ? {} : { autoMemoryEnabled: false }),
       permissions: {
         allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
       },

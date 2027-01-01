@@ -54,7 +54,7 @@ rucher tmp                    # a temporary one (a name is optional: rucher tmp 
 rucher new shop-auth -- --model opus   # arguments after -- go to Claude Code
 ```
 
-`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits.
+`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too. Each repo's instruction file (`AGENTS.md`, else `CLAUDE.md`) is listed by path in the system prompt, for every harness. The session is `running` while Claude Code runs and `idle` once it exits.
 
 Each launch renders the workspace's run directory first (see [workspaces](workspaces.md#rendering-the-run-directory)); accept Claude Code's trust prompt in the first session of a new workspace (see [trust](workspaces.md#trust)).
 
@@ -171,7 +171,7 @@ Each fork the main agent dispatches is an agent of the session: `agent_start` re
 
 ## The rules a session runs with
 
-A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), plus the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`) and one line naming the session. Forks inherit them and get their kind's contract from the `SubagentStart` hook; named sub-agents get short reporting rules from it.
+A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), the global rules of `~/.config/rucher/rules/*.md`, the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`), the path of each repo's instruction file, and one line naming the session. Forks inherit them and get their kind's contract from the `SubagentStart` hook; named sub-agents get short reporting rules from it.
 
 Claude Code keeps a session's system prompt until the conversation is compacted, so:
 

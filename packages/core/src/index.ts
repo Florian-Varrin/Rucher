@@ -166,6 +166,8 @@ export {
 export {
   harnessNotesFile,
   repoInstructionNames,
+  repoInstructionFile,
+  globalRulesText,
   contextAppend,
   type ContextAppendOptions,
   type ContextOptions,
@@ -175,6 +177,13 @@ export {
   type WorkspaceContext,
   workspaceContext,
 } from './context-files.ts';
+export {
+  deleteInstructionFile,
+  listInstructionFiles,
+  renameInstructionFile,
+  saveInstructionFile,
+  showInstructionFile,
+} from './instruction-files.ts';
 export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export {
   handleSessionStart,

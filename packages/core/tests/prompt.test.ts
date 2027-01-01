@@ -81,6 +81,18 @@ test('the version follows the rules, not the session identity', () => {
   expect(rulesVersion(workspace, env)).not.toBe(named.version);
 });
 
+test('global rules follow the Rucher rules, and prompt.md still replaces the core rules', () => {
+  const { env, workspace } = setup();
+  mkdirSync(join(env.RUCHER_HOME, 'config', 'rules'), { recursive: true });
+  writeFileSync(join(env.RUCHER_HOME, 'config', 'rules', 'plan.md'), 'Plan before coding\n');
+  mkdirSync(join(env.RUCHER_HOME, 'config'), { recursive: true });
+  writeFileSync(corePromptPath(env), '- my own rules\n');
+  const { text } = assemblePrompt(workspace, { id: SESSION, name: 'a', kind: 'active' }, env);
+  expect(text).toContain('my own rules');
+  expect(text).toContain('Plan before coding');
+  expect(text.indexOf('Plan before coding')).toBeGreaterThan(text.indexOf('my own rules'));
+});
+
 test('personal repo instructions follow the rules in the prompt and count in its version', () => {
   const { root, env, workspace } = setup();
   const before = rulesVersion(workspace, env);
@@ -92,6 +104,14 @@ test('personal repo instructions follow the rules in the prompt and count in its
   expect(repo).toBeGreaterThan(rules);
   expect(text.indexOf('This is the Rucher session')).toBeGreaterThan(repo);
   expect(rulesVersion(workspace, env)).not.toBe(before);
+});
+
+test('the prompt lists each repo instruction file by path', () => {
+  const { root, env, workspace } = setup();
+  writeFileSync(join(root, 'api', 'AGENTS.md'), 'api rules stay in the repo\n');
+  const { text } = assemblePrompt(workspace, { id: SESSION, name: 'a', kind: 'active' }, env);
+  expect(text).toContain(`- api: ${join(root, 'api', 'AGENTS.md')}`);
+  expect(text).not.toContain('api rules stay in the repo');
 });
 
 test('the append file is written per session in the state directory', () => {

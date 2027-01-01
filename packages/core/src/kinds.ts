@@ -82,11 +82,15 @@ export function contextSettings(carnet: Pick<Carnet, 'env' | 'workspace'>): {
   coldAbove?: number | undefined;
   compactAbove?: number | undefined;
   compactAt?: number | undefined;
+  harnessMemory: boolean;
 } {
   return {
     coldAbove: coldAboveSetting(carnet),
     compactAbove: numberSetting(carnet, 'context.compactAbove'),
     compactAt: numberSetting(carnet, 'context.compactAt'),
+    harnessMemory:
+      lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, 'context.harnessMemory') ===
+      true,
   };
 }
 

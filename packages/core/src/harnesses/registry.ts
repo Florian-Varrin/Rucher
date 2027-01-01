@@ -173,7 +173,7 @@ export interface Interface {
   dialect?: HarnessDialect;
   // The then steps the interface can run; the others never show as a next step.
   thenPrimitives: readonly ThenPrimitive[];
-  renderRunDirectory(workspace: Workspace): RunDirectoryRender;
+  renderRunDirectory(workspace: Workspace, env?: NodeJS.ProcessEnv): RunDirectoryRender;
   // The harness's own files kept per run directory, moved when a workspace is renamed.
   relocateProject?(
     from: string,

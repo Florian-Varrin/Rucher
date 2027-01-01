@@ -41,7 +41,7 @@ import { agentResources } from './resources.ts';
 import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
-import { contextAppend, workspaceContext } from './context-files.ts';
+import { contextAppend, globalRulesText, workspaceContext } from './context-files.ts';
 import { findHarnessDialect, HEAVY_COMMAND_RULE } from '@rucher/render';
 import { withDomainRules } from './domains.ts';
 import type { HeldPush } from './push.ts';
@@ -324,23 +324,35 @@ export interface AgentStart {
   forkOf?: string | undefined;
 }
 
-function agentRules(workspace: Workspace): string {
+function agentRules(workspace: Workspace, env: NodeJS.ProcessEnv): string {
   const extra = workspaceRules(workspace);
+  const global = globalRulesText(env);
   const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}\n${HEAVY_COMMAND_RULE}`;
-  return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
+  const withGlobal = global ? `${base}\n\n${global}` : base;
+  return extra
+    ? `${withGlobal}\n\nRules of the ${workspace.name} workspace:\n${extra}`
+    : withGlobal;
 }
 
-function withRepoContext(append: string, workspace: Workspace, agent: Agent): string {
+function withRepoContext(
+  append: string,
+  workspace: Workspace,
+  agent: Agent,
+  env: NodeJS.ProcessEnv,
+): string {
   const dialect = findHarnessDialect(agent.harness);
-  if (!dialect?.appendsRepoContext) return append;
   const context = workspaceContext(workspace, {
-    nativeFiles: dialect.nativeInstructionFiles,
-    harness: dialect.id,
+    nativeFiles: dialect?.nativeInstructionFiles ?? [],
+    harness: dialect?.id,
     // The run directory's own file brings the workspace's instructions.
     workspaceText: false,
   });
-  const own = contextAppend(context, { workspace: true, repoFiles: true });
-  return own ? `${append}\n\n${own}` : append;
+  const own = contextAppend(context, {
+    workspace: dialect?.appendsRepoContext === true,
+    repoFiles: true,
+  });
+  const global = agent.role === 'orchestrator' ? globalRulesText(env) : '';
+  return [append, global, own].filter(Boolean).join('\n\n');
 }
 
 /** Where the server puts an agent's throwaway folder, and the folder that holds it. */
@@ -423,6 +435,7 @@ export function prepareAgentStart(
             }),
             workspace,
             agent,
+            carnet.env,
           ),
           firstMessage,
         }
@@ -443,10 +456,11 @@ export function prepareAgentStart(
         coldSystemAppend({
           kind: kindWord(agent),
           contract: contractText(agent),
-          rules: agentRules(workspace),
+          rules: agentRules(workspace, carnet.env),
         }),
         workspace,
         agent,
+        carnet.env,
       ),
       firstMessage: (live) =>
         coldLaunchMessage(

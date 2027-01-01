@@ -245,6 +245,16 @@ test('thinking is asked as a summary through the flag settings', () => {
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
 });
 
+test('automatic memory is off unless harnessMemory is on', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
+    autoMemoryEnabled: false,
+  });
+  expect(
+    sessionOptions(harness, startOpts({ harnessMemory: true }), runner).settings,
+  ).not.toHaveProperty('autoMemoryEnabled');
+});
+
 test('prompt suggestions are asked only on request, and come as their event', () => {
   const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('promptSuggestions');

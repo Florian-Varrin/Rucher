@@ -2533,7 +2533,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ]),
         ) as Partial<Record<string, EditorCatalogue>>,
     ),
-    ...instructionHandlers(),
+    ...instructionHandlers(env, (workspace) =>
+      broadcast('instructions.changed', { workspace }, true),
+    ),
     ...harnessLoginHandlers({
       of: (id) => runners.held(id),
       reread: () => runners.readModels(),

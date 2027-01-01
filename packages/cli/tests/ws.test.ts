@@ -138,7 +138,7 @@ test('ws edit --repo opens your instructions for that repo, ws show lists them',
   expect(workspaceShow(show, { workspace: 'shop' })).toBe(0);
   const output = show.output.join('');
   expect(output).toContain('instructions:\n  workspace: AGENTS.md\n');
-  expect(output).toContain(`  ${repo}: yours repos/${repo}.md, the repo's AGENTS.md (imported)`);
+  expect(output).toContain(`  ${repo}: yours repos/${repo}.md, the repo's AGENTS.md (listed)`);
   expect(existsSync(join(api, 'CLAUDE.md'))).toBe(false);
 });
 

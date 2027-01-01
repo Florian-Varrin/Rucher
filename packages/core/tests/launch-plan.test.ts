@@ -1,7 +1,16 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { buildLaunchPlan } from '../src/index.ts';
+import {
+  buildLaunchPlan,
+  createWorkspace,
+  openWorkspaceCarnet,
+  prepareServerNew,
+  registerHarness,
+} from '../src/index.ts';
 import { claudeCode, claudeCodeLaunch } from '../../harness-claude-code/src/index.ts';
 import type { Workspace } from '../src/workspace/workspace.ts';
+import { tempDirectory } from './helpers.ts';
 
 const workspace = { name: 'shop', runDirectory: '/runs/shop', repos: [] } as unknown as Workspace;
 const session = { id: 'abc-123', name: 'shop-auth', promptVersion: 'abcdef012345' };
@@ -114,4 +123,47 @@ test('the claude command adds the model before the passthrough, only when one is
     MCP_CONFIG,
     '-p',
   ]);
+});
+
+test('a Claude session and a Grok session of a two-repo workspace get the same repo list', () => {
+  const env = { RUCHER_HOME: tempDirectory('home-') };
+  const api = tempDirectory('api-');
+  const web = tempDirectory('web-');
+  writeFileSync(join(api, 'AGENTS.md'), 'api\n');
+  writeFileSync(join(web, 'CLAUDE.md'), 'web\n');
+  const workspace = createWorkspace('shop', { env, repos: [api, web] });
+  mkdirSync(join(env.RUCHER_HOME, 'config', 'rules'), { recursive: true });
+  writeFileSync(join(env.RUCHER_HOME, 'config', 'rules', 'plan.md'), 'Plan first\n');
+  registerHarness({
+    id: 'grok-build',
+    displayName: 'Grok Build',
+    toolCall: () => ({ action: 'other' }),
+    temporaryRoots: () => [tempDirectory('grok-')],
+    nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md'],
+    appendsRepoContext: true,
+    hookContextLimit: 1,
+  });
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  const claude = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'claude-main',
+    harness: 'claude-code',
+    env,
+  });
+  const grok = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'grok-main',
+    harness: 'grok-build',
+    env,
+  });
+  const listed = [
+    `- ${workspace.repos[0]!.name}: ${join(api, 'AGENTS.md')}`,
+    `- ${workspace.repos[1]!.name}: ${join(web, 'CLAUDE.md')}`,
+  ];
+  for (const line of listed) {
+    expect(claude.systemAppend).toContain(line);
+    expect(grok.systemAppend).toContain(line);
+  }
+  expect(claude.systemAppend).toContain('Plan first');
+  expect(grok.systemAppend).toContain('Plan first');
 });
