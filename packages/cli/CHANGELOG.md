@@ -1,5 +1,21 @@
 # @rucher/cli
 
+## 0.9.0-beta.2
+
+### Minor Changes
+
+- f7a8f8b: Create and edit agent types and presets in Settings. Customize a built-in one and only what you change is kept, so the rest follows Rucher's updates. When the original of a prompt you changed is updated, Settings shows the differences, and you keep yours or take the new one. Every change can be undone.
+- f7a8f8b: List in `run.allowed` the models that your session, or the orchestrator of a job, may choose from when neither you, the step nor the preset names one. With an empty list, the type's default is used, as before.
+- f7a8f8b: Settings keeps the API keys of Cloudflare and Typesafe in `keys.json`, readable by you alone, never in the config. The file tools of sessions and agents cannot read it. The features that will use these keys come in later versions.
+- f7a8f8b: A mistake in `config.json` or `workspace.json` no longer hides a workspace or puts settings back to their defaults: Rucher goes on with the last valid version and names the error and its line. Settings changes nothing until the file is fixed, then takes it up again without a restart.
+- f7a8f8b: Sign in to Grok Build from the Harnesses page of Settings, in your browser. Grok Build keeps the key itself, and your account's models are offered without a restart. The page also says when a sign-in has expired.
+- f7a8f8b: Claude Code's automatic memory is now off in what Rucher launches. To keep it, set `context.harnessMemory` to `true`, or turn it on in Settings.
+- f7a8f8b: Turn a harness off in Settings, or with `harness.<id>.enabled: false`: it is no longer offered, and a default, a type, a preset or a step that still names it does not start and says why. Agents at work go on. Settings also shows each harness's version, and says when `ANTHROPIC_API_KEY` replaces your Claude subscription.
+- f7a8f8b: Write rules for every session and agent in `~/.config/rucher/rules/*.md`. Settings edits them, as well as each workspace's `AGENTS.md` and your notes by repo, and shows the instruction files found in the repos.
+- f7a8f8b: Every session and agent, on Claude Code or Grok Build, is told the path of each repo's `AGENTS.md`, or `CLAUDE.md` without one, to read it before working there. Rucher no longer loads the text of a repo's `AGENTS.md` into Claude Code at the start.
+- f7a8f8b: Settings shows the sensors of your computer with their current reading and the limits in force. Change the limits of one, or ignore it, without looking up its name.
+- f7a8f8b: Change Rucher's settings in the app: `Ctrl+,` opens Settings, with a Global page and one per workspace. Each setting says what it does and where its value comes from. A change is saved at once in the same config files, with Undo and a way back to the inherited value, and a file changed by hand is read again without a restart.
+
 ## 0.9.0-beta.1
 
 ### Minor Changes

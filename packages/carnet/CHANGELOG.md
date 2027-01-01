@@ -1,5 +1,11 @@
 # @rucher/carnet
 
+## 0.9.0-beta.2
+
+### Minor Changes
+
+- f7a8f8b: A mistake in `config.json` or `workspace.json` no longer hides a workspace or puts settings back to their defaults: Rucher goes on with the last valid version and names the error and its line. Settings changes nothing until the file is fixed, then takes it up again without a restart.
+
 ## 0.9.0-beta.1
 
 ### Minor Changes
