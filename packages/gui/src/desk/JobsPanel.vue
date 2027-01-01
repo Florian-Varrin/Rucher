@@ -14,7 +14,7 @@ import {
 } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
-import type { TreeSession } from '../tree/tree.ts';
+import { type TreeSession, unreadHint } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
 import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
@@ -204,6 +204,10 @@ function foldOf(job: JobGroup) {
     done,
     open: isUnfolded(job.key),
     unread: done.some((one) => one.unread),
+    hint: unreadHint(
+      false,
+      done.filter((one) => one.unread).map((one) => one.name),
+    ),
     selected: !isUnfolded(job.key) && done.some((one) => one.selected),
   };
 }
@@ -595,7 +599,7 @@ function move(event: KeyboardEvent): void {
                   v-if="!folds.get(job.key)!.open && folds.get(job.key)!.unread"
                   class="unread"
                   data-testid="fold-unread"
-                  title="Unread messages"
+                  :title="folds.get(job.key)!.hint"
                   aria-hidden="true"
                 ></span>
               </button>
@@ -621,7 +625,7 @@ function move(event: KeyboardEvent): void {
                     v-if="done.unread"
                     class="unread"
                     data-testid="agent-unread"
-                    title="Unread messages"
+                    title="New reply"
                     aria-hidden="true"
                   ></span>
                 </button>

@@ -7,6 +7,7 @@ import type {
   SessionCan,
   SessionHolder,
 } from '@rucher/protocol';
+import { later } from '../chat/seen.ts';
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 import { entriesOf } from '../desk/jobs.ts';
@@ -145,12 +146,37 @@ export function holderMark(
   return HOLDER_MARKS[session.holder];
 }
 
-// The session's row stands for its main and for its agents.
-export function sessionUnread(
+function listedAgents(session: Pick<TreeSession, 'view'>): string[] {
+  const view = session.view;
+  if (!view) return [];
+  const names = view.agents.map((agent) => agent.name);
+  for (const job of view.jobs) {
+    for (const done of job.finished) {
+      if (!names.includes(done.name)) names.push(done.name);
+    }
+  }
+  return names;
+}
+
+export function unreadHint(own: boolean, agents: readonly string[]): string {
+  const named = agents.length > 0 ? `New in ${agents.join(', ')}` : '';
+  if (own && named) return `New reply · ${named}`;
+  return named || 'New reply';
+}
+
+// The session row: a thread still unread, and newer than the last time this session was opened.
+export function sessionNews(
   session: Pick<TreeSession, 'view'>,
+  arrived: (agent: string | null) => string | undefined,
+  opened: string | undefined,
   unread: (agent: string | null) => boolean,
-): boolean {
-  return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
+): { own: boolean; agents: string[] } {
+  const newer = (agent: string | null) =>
+    unread(agent) && (!opened || later(arrived(agent), opened));
+  return {
+    own: newer(null),
+    agents: listedAgents(session).filter((name) => newer(name)),
+  };
 }
 
 export type SessionAction = 'done' | 'hide' | 'pin' | 'unpin' | 'rename' | 'detach' | 'archive';

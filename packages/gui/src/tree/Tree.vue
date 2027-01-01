@@ -8,6 +8,7 @@ import {
   onUpdated,
   reactive,
   ref,
+  watch,
 } from 'vue';
 import { direction, matchKey } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
@@ -25,8 +26,9 @@ import {
   sessionActions,
   SESSION_FILTERS,
   type SessionFilter,
-  sessionUnread,
+  sessionNews,
   timeLabel,
+  unreadHint,
   treeOf,
   type TreeSession,
   workspaceChoice,
@@ -346,9 +348,72 @@ function isUnread(session: string, agent: string | null): boolean {
   return props.chat.seen.unread(threadKey({ session, agent }));
 }
 
-function rowUnread(session: TreeSession): boolean {
-  return sessionUnread(session, (agent) => isUnread(session.id, agent));
+function arrivedAt(session: string, agent: string | null): string | undefined {
+  return props.chat.seen.last(threadKey({ session, agent }))?.arrived;
 }
+
+function rowNews(session: TreeSession) {
+  return sessionNews(
+    session,
+    (agent) => arrivedAt(session.id, agent),
+    props.chat.seen.sessionOpened(session.id),
+    (agent) => isUnread(session.id, agent),
+  );
+}
+
+function rowUnread(session: TreeSession): boolean {
+  const news = rowNews(session);
+  return news.own || news.agents.length > 0;
+}
+
+function rowUnreadHint(session: TreeSession): string {
+  const news = rowNews(session);
+  return unreadHint(news.own, news.agents);
+}
+
+const windowPresent = () => document.visibilityState === 'visible' && document.hasFocus();
+
+function openSelected(): void {
+  const session = state.selected?.session;
+  if (session) props.chat.seen.openSession(session, new Date().toISOString());
+}
+
+function openSelectedIfPresent(): void {
+  if (windowPresent()) openSelected();
+}
+
+watch(
+  () => state.selected?.session,
+  (session) => {
+    if (session) openSelected();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => {
+    const id = state.selected?.session;
+    if (!id) return '';
+    const session = sessions.value.find((each) => each.id === id);
+    const agents = session?.view
+      ? [
+          ...session.view.agents.map((agent) => agent.name),
+          ...session.view.jobs.flatMap((job) => job.finished.map((done) => done.name)),
+        ]
+      : [];
+    return [null, ...agents].map((agent) => arrivedAt(id, agent) ?? '').join('\n');
+  },
+  () => openSelectedIfPresent(),
+);
+
+onMounted(() => {
+  window.addEventListener('focus', openSelectedIfPresent);
+  document.addEventListener('visibilitychange', openSelectedIfPresent);
+});
+onUnmounted(() => {
+  window.removeEventListener('focus', openSelectedIfPresent);
+  document.removeEventListener('visibilitychange', openSelectedIfPresent);
+});
 
 function isSelected(session: string): boolean {
   return state.selected?.session === session;
@@ -634,7 +699,7 @@ function key(
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
-                  title="Unread messages"
+                  :title="rowUnreadHint(session)"
                   data-testid="tree-unread"
                   aria-hidden="true"
                 ></span>

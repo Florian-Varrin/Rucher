@@ -74,7 +74,7 @@ const tag = computed(() => {
           v-if="unread"
           class="unread"
           data-testid="agent-unread"
-          title="Unread messages"
+          title="New reply"
           aria-hidden="true"
         ></span>
         <span

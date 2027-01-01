@@ -17,7 +17,7 @@ import {
   rowState,
   readGroups,
   sessionActions,
-  sessionUnread,
+  sessionNews,
   timeLabel,
   treeOf,
   type TreeSession,
@@ -353,19 +353,64 @@ test('the session row is unread for its main and for its agents', async () => {
   await desk.start();
   const session = treeOf(desk.state)[0]!.sessions[0]!;
   const agent = session.view!.agents[0]!.name;
-  expect(sessionUnread(session, (name) => name === agent)).toBe(true);
-  expect(sessionUnread(session, (name) => name === null)).toBe(true);
-  expect(sessionUnread({ view: null }, () => false)).toBe(false);
+  expect(
+    sessionNews(
+      session,
+      (name) => (name === agent ? 't' : undefined),
+      undefined,
+      (name) => name === agent,
+    ).agents,
+  ).toEqual([agent]);
+  expect(
+    sessionNews(
+      session,
+      (name) => (name === null ? 't' : undefined),
+      undefined,
+      (name) => name === null,
+    ).own,
+  ).toBe(true);
+  expect(
+    sessionNews(
+      { view: null },
+      () => undefined,
+      undefined,
+      () => false,
+    ),
+  ).toEqual({
+    own: false,
+    agents: [],
+  });
 
   const render = () => renderToString(createSSRApp(TreeView, { desk, chat }));
   const before = await render();
   expect(before).not.toContain('tree-unread');
   const key = `${session.id}/${agent}`;
-  chat.seen.mark(key, { id: null, at: '2026-01-01T10:00:00.000Z' });
-  chat.seen.arrived(key, '2026-01-01T10:01:00.000Z');
+  const openedAt = new Date(Date.now() + 60_000).toISOString();
+  const arrivedAt = new Date(Date.now() + 120_000).toISOString();
+  chat.seen.mark(key, { id: null, at: openedAt });
+  chat.seen.arrived(key, arrivedAt);
   const after = await render();
   expect(after.match(/data-testid="tree-unread"/g)).toHaveLength(1);
   expect(after).toMatch(/aria-label="Session [^"]*, unread"/);
+  expect(after).toContain(`title="New in ${agent}"`);
+  const clearedAt = new Date(Date.now() + 180_000).toISOString();
+  chat.seen.openSession(session.id, clearedAt);
+  const opened = await render();
+  expect(opened).not.toContain('tree-unread');
+  expect(chat.seen.unread(key)).toBe(true);
+  expect(
+    sessionNews(
+      session,
+      (name) => (name === agent ? arrivedAt : undefined),
+      clearedAt,
+      (name) => name === agent,
+    ),
+  ).toEqual({ own: false, agents: [] });
+  const laterAt = new Date(Date.now() + 240_000).toISOString();
+  chat.seen.arrived(key, laterAt);
+  const again = await render();
+  expect(again.match(/data-testid="tree-unread"/g)).toHaveLength(1);
+  expect(again).toContain(`title="New in ${agent}"`);
   const badges = (html: string) => html.match(/data-testid="tree-waiting"[^<]*/g);
   expect(badges(after)).toEqual(badges(before));
   desk.stop();

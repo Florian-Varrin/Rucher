@@ -23,6 +23,7 @@ import {
   markerOf,
   type Sight,
 } from '../src/chat/unread.ts';
+import { sessionNews, unreadHint } from '../src/tree/tree.ts';
 
 type Page = MethodResult<'chat.history'>;
 type Entry = Page['messages'][number];
@@ -85,7 +86,16 @@ function reader(entries: Entry[], page: Partial<Page> = {}) {
       at(minute),
     );
   };
-  return { seen, thread, unread, look, live, read, setClock: (minute: number) => (clock = minute) };
+  return {
+    seen,
+    thread,
+    unread,
+    look,
+    live,
+    read,
+    opened: () => unread.opened(),
+    setClock: (minute: number) => (clock = minute),
+  };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -388,6 +398,10 @@ test('seen threads survive a restart, stay bounded, and a broken or refused stor
   const second = createSeen(localSeenStore(storage));
   expect(second.last('s1')).toEqual({ id: 'a', at: at(1), arrived: at(2) });
   expect(second.unread('s1')).toBe(true);
+  second.open('s1', at(2));
+  const third = createSeen(localSeenStore(storage));
+  expect(third.unread('s1')).toBe(false);
+  expect(third.last('s1')?.id).toBe('a');
 
   for (let index = 0; index < MAX_THREADS; index++) {
     second.mark(`t${index}`, { id: null, at: at(3) });
@@ -498,4 +512,127 @@ test('a line told while the history loads stays', () => {
   ]);
   loadHistory(thread, { messages: [typed(1)], actions: [] });
   expect(thread.items.map((item) => item.id)).toContain('act-1');
+});
+
+test('opening a thread clears its unread mark, even if the window is away', () => {
+  const { seen, unread, opened } = reader([reply(1), reply(2)]);
+  seen.mark('s1', { id: 'h1', at: at(1) });
+  seen.arrived('s1', at(2));
+  expect(seen.unread('s1')).toBe(true);
+  unread.begin();
+  opened();
+  expect(seen.unread('s1')).toBe(false);
+  expect(seen.last('s1')?.id).toBe('h1');
+});
+
+test('the hover names what is new on a session and on an agent', () => {
+  expect(unreadHint(true, [])).toBe('New reply');
+  expect(unreadHint(false, ['plan'])).toBe('New in plan');
+  expect(unreadHint(true, ['plan', 'headers'])).toBe('New reply · New in plan, headers');
+  const session = {
+    view: {
+      agents: [{ name: 'plan' }],
+      jobs: [{ finished: [{ name: 'redis', abbr: 'im' }] }],
+    },
+  } as never;
+  expect(
+    sessionNews(
+      session,
+      (name) => (name === 'redis' ? 't' : undefined),
+      undefined,
+      (name) => name === 'redis',
+    ),
+  ).toEqual({ own: false, agents: ['redis'] });
+  expect(
+    unreadHint(
+      true,
+      sessionNews(
+        session,
+        () => 't',
+        undefined,
+        (name) => name === null || name === 'plan',
+      ).agents,
+    ),
+  ).toBe('New reply · New in plan');
+  expect(
+    sessionNews(
+      { view: null },
+      () => undefined,
+      undefined,
+      () => false,
+    ),
+  ).toEqual({
+    own: false,
+    agents: [],
+  });
+});
+
+test('opening a session clears its row, and a later arrival brings it back', () => {
+  const storage = memoryStorage();
+  const seen = createSeen(localSeenStore(storage));
+  const session = {
+    view: { agents: [{ name: 'plan' }], jobs: [] },
+  } as never;
+  const news = (store: typeof seen, opened: string | undefined) =>
+    sessionNews(
+      session,
+      (name) => store.last(name === null ? 's1' : `s1/${name}`)?.arrived,
+      opened,
+      (name) => store.unread(name === null ? 's1' : `s1/${name}`),
+    );
+
+  seen.mark('s1', { id: null, at: at(1) });
+  seen.arrived('s1', at(2));
+  expect(news(seen, undefined)).toEqual({ own: true, agents: [] });
+  seen.openSession('s1', at(3));
+  expect(news(seen, seen.sessionOpened('s1'))).toEqual({ own: false, agents: [] });
+
+  seen.mark('s1/plan', { id: null, at: at(1) });
+  seen.arrived('s1/plan', at(4));
+  expect(news(seen, seen.sessionOpened('s1'))).toEqual({ own: false, agents: ['plan'] });
+  seen.openSession('s1', at(5));
+  expect(news(seen, seen.sessionOpened('s1'))).toEqual({ own: false, agents: [] });
+  expect(seen.unread('s1/plan')).toBe(true);
+
+  const again = createSeen(localSeenStore(storage));
+  expect(again.sessionOpened('s1')).toBe(at(5));
+  expect(news(again, again.sessionOpened('s1'))).toEqual({ own: false, agents: [] });
+  expect(again.unread('s1/plan')).toBe(true);
+  again.arrived('s1/plan', at(6));
+  expect(news(again, again.sessionOpened('s1'))).toEqual({ own: false, agents: ['plan'] });
+  again.open('s1/plan', at(6));
+  expect(again.unread('s1/plan')).toBe(false);
+  expect(news(again, again.sessionOpened('s1'))).toEqual({ own: false, agents: [] });
+});
+
+test('two windows sharing storage clear a later stamp of the same reply when the thread is in view', () => {
+  let value: string | null = null;
+  const listeners: ((event: StorageEvent) => void)[] = [];
+  const storage = {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+      for (const listener of listeners) {
+        listener({ key: 'rucher.gui.seen', newValue: next } as StorageEvent);
+      }
+    },
+  };
+  const window = {
+    addEventListener: (_type: string, added: unknown) => {
+      listeners.push(added as (event: StorageEvent) => void);
+    },
+  } as unknown as Window;
+  const first = createSeen(localSeenStore(storage, window));
+  const second = createSeen(localSeenStore(storage, window));
+  first.mark('s1', { id: null, at: at(1) });
+  first.arrived('s1', at(2));
+  first.open('s1', at(2));
+  first.openSession('s1', at(2));
+  second.arrived('s1', at(3));
+  expect(first.last('s1')?.arrived).toBe(at(3));
+  expect(first.unread('s1')).toBe(true);
+  first.open('s1', at(4));
+  first.openSession('s1', at(4));
+  expect(first.unread('s1')).toBe(false);
+  expect(first.sessionOpened('s1')).toBe(at(4));
 });

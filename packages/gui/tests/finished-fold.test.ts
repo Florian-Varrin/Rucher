@@ -192,6 +192,7 @@ test('a focused finished row that goes back to work leaves the focus on its live
 test('an unread finished agent shows on the closed line, then on its row', async () => {
   const { find, fold, click } = panel([], ['redis', 'headers'], ['redis']);
   expect(find('fold-unread')).not.toBeNull();
+  expect(find('fold-unread')!.getAttribute('title')).toBe('New in redis');
   expect(fold()!.getAttribute('aria-label')).toBe('2 finished, unread');
   await click(fold());
   expect(find('fold-unread')).toBeNull();

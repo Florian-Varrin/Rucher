@@ -154,6 +154,14 @@ export function createUnread(options: UnreadOptions) {
     return candidates.reduce((a, b) => (later(b?.at, a?.at) ? b : a)) ?? { id: null, at: now() };
   }
 
+  // Opening the thread is enough: the dot does not wait for a scroll. The time is this client's.
+  function opened(): void {
+    const key = options.key();
+    const thread = options.thread();
+    if (!key || thread?.history !== 'loaded') return;
+    options.seen.open(key, now());
+  }
+
   function look(sight: Sight): void {
     const key = options.key();
     const thread = options.thread();
@@ -183,7 +191,7 @@ export function createUnread(options: UnreadOptions) {
     }, FADE_AFTER_MS);
   }
 
-  return { marker, fading, above, begin, look, dispose };
+  return { marker, fading, above, begin, look, opened, dispose };
 }
 
 export interface UnreadView extends UnreadOptions {
@@ -217,13 +225,15 @@ export function useUnread(options: UnreadView) {
     return last < 0 ? last : last + options.skipped();
   }
 
+  const present = () => document.visibilityState === 'visible' && document.hasFocus();
+
   function look(): void {
+    if (present()) unread.opened();
     const element = options.scroller.value;
     if (!element || options.placing()) return;
     const atBottom = options.toEnd() && nearBottom(element);
     unread.look({
-      present:
-        element.clientHeight > 0 && document.visibilityState === 'visible' && document.hasFocus(),
+      present: element.clientHeight > 0 && present(),
       covered: options.covered(),
       atBottom,
       lastRow: atBottom ? -1 : lastOf(element),
@@ -232,6 +242,23 @@ export function useUnread(options: UnreadView) {
   }
 
   watch(options.key, () => unread.begin(), { immediate: true });
+  // Selecting the thread clears its dot at once, even if the window is away.
+  watch(
+    () => [options.key(), options.thread()?.history],
+    () => unread.opened(),
+    { flush: 'post', immediate: true },
+  );
+  // A live arrival, or one merged from another window, clears only while this window is in front.
+  watch(
+    () => {
+      const key = options.key();
+      return [options.items().length, key ? options.seen.last(key)?.arrived : undefined];
+    },
+    () => {
+      if (present()) unread.opened();
+    },
+    { flush: 'post' },
+  );
   watch(options.covered, () => look(), { flush: 'post' });
   // The separator just drawn, or the entries a turn's end read again.
   watch(
