@@ -929,6 +929,46 @@ describe('compaction', () => {
     const events = await until('turn-end');
     expect(of(events, 'compacted')[0]).toMatchObject({ trigger: 'auto' });
   });
+
+  test('retries without a sandbox the computer cannot run, then compact', async () => {
+    const { harness, calls } = setup({
+      runs: [{ steps: [modelCall(9000)] }],
+      summaryNoSandbox: true,
+    });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ text: 'go' });
+    await until('turn-end');
+    await runner.compact!();
+    const events = await until('turn-end', 2);
+    expect(of(events, 'compacted')[0]).toMatchObject({ trigger: 'manual' });
+    expect(calls().filter((one) => one.call === 'summarize')).toHaveLength(2);
+    expect(
+      calls()
+        .filter((one) => one.call === 'resume')
+        .map((one) => !!one.given.options.local.sandboxOptions),
+    ).toEqual([false]);
+  });
+
+  test('does not retry a compact error that is not the sandbox', async () => {
+    const { harness, calls } = setup({
+      runs: [{ steps: [modelCall(9000)] }],
+      summaryError: 'the summary failed',
+    });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ text: 'go' });
+    await until('turn-end');
+    await runner.compact!();
+    const events = await until('turn-end', 2);
+    expect(of(events, 'compacting').at(-1)).toMatchObject({
+      active: false,
+      error: expect.any(String),
+    });
+    expect(of(events, 'compacted')).toEqual([]);
+    expect(calls().filter((one) => one.call === 'summarize')).toHaveLength(1);
+    expect(calls().filter((one) => one.call === 'resume')).toEqual([]);
+  });
 });
 
 describe('a cut turn', () => {
