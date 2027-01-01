@@ -171,6 +171,10 @@ test('a heavy command says whose it is, its state and for how long', () => {
     reason: 'the room is full',
   } as const;
   const { commands } = roomView({ ...EMPTY, commands: [TESTS, waiting] });
+  expect(commands.map(({ wait }) => wait)).toEqual([
+    undefined,
+    'Waiting for room: another heavy command is running.',
+  ]);
   expect(commandLines(commands, NOW, SHOP.id)).toEqual([
     'Heavy commands',
     '  ⏳ pnpm test · cart · heavy · 50% · running · 3 min',

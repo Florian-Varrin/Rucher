@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import type { PendingItem, RoomCommand } from '@rucher/protocol';
+import {
+  computed,
+  nextTick,
+  onBeforeUpdate,
+  onMounted,
+  onUnmounted,
+  onUpdated,
+  ref,
+  watch,
+} from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import { createNotice, type Notice } from '../shell/notice.ts';
 import {
@@ -20,11 +29,11 @@ import AgentRow from './AgentRow.vue';
 import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
+import HeavyCommand from './HeavyCommand.vue';
 import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
-import RoomPanel from './RoomPanel.vue';
-import { pointsOf, waitOf } from './room.ts';
+import { agentRoom } from './room.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -145,10 +154,41 @@ async function startNow(agent: string): Promise<void> {
 
 const startingCommands = ref(new Set<string>());
 
-// Said beside the commands: the panel's own notice is out of view from there.
+// Said beside the command: the panel's own notice is out of view from there.
 const commandNotice = createNotice();
+const toldCommand = ref<string>();
+const toldOf = (id: string) => (toldCommand.value === id ? commandNotice.state.text : null);
+
+const commands = computed(
+  () => state.snapshot?.room?.commands.filter((one) => one.session.id === props.session?.id) ?? [],
+);
+// A commit check is the session's, and a command may outlive its agent's row.
+const commandsByAgent = computed(() => {
+  const rows = new Set(jobs.value.flatMap((job) => job.agents.map((agent) => agent.id)));
+  const byAgent = new Map<number | null, RoomCommand[]>();
+  for (const command of commands.value) {
+    const { agent, check } = command;
+    const key = agent && check !== 'commit' && rows.has(agent.id) ? agent.id : null;
+    byAgent.set(key, [...(byAgent.get(key) ?? []), command]);
+  }
+  return byAgent;
+});
+const looseCommands = computed(() => commandsByAgent.value.get(null) ?? []);
+// Its command may have ended by the time the server answers.
+const toldElsewhere = computed(() =>
+  commands.value.some((one) => one.id === toldCommand.value) ? null : commandNotice.state.text,
+);
+
+const TICK_MS = 15_000;
+const now = ref(Date.now());
+let timer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  timer = setInterval(() => (now.value = Date.now()), TICK_MS);
+});
+onUnmounted(() => clearInterval(timer));
 
 async function startCommand(key: string): Promise<void> {
+  toldCommand.value = key;
   startingCommands.value.add(key);
   try {
     const told = await props.desk.stops.startCommand(key);
@@ -259,8 +299,8 @@ function row(agent: AgentView, job: JobGroup) {
     running: !stopped && agent.status === 'running' && !agent.blocked,
     waits: !stopped && item !== undefined && isMine(item),
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
-    points: pointsOf(state.snapshot?.room, agent.id),
-    wait: waitOf(state.snapshot?.room, agent.id),
+    ...agentRoom(state.snapshot?.room, agent.id),
+    ...(agent.state === 'paused' ? { heavy: undefined } : {}),
     warning: warning ?? null,
     title: [
       agent.kind,
@@ -324,6 +364,20 @@ onUpdated(() => {
   // The latest of a name is the one that just moved.
   const own = [...(group?.querySelectorAll(`[data-agent="${left.name}"]`) ?? [])].at(-1);
   (own ?? group)?.querySelector<HTMLElement>(own ? 'button.row' : 'button.fold')?.focus();
+});
+
+// A command listed apart has no row to leave the focus to.
+let loose: Element | null = null;
+onBeforeUpdate(() => {
+  const from = document.activeElement;
+  loose = from?.closest('.loose') && root.value?.contains(from) ? from : null;
+});
+onUpdated(() => {
+  const from = loose;
+  loose = null;
+  const active = document.activeElement;
+  if (!from || from.isConnected || (active && active !== document.body)) return;
+  (rows().at(-1) ?? root.value)?.focus();
 });
 
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
@@ -399,6 +453,9 @@ function move(event: KeyboardEvent): void {
   >
     <p v-if="notice?.state.text" class="notice" role="status" data-testid="desk-notice">
       {{ notice.state.text }}
+    </p>
+    <p v-if="toldElsewhere" class="notice" role="status" data-testid="command-told">
+      {{ toldElsewhere }}
     </p>
     <template v-if="session || stops">
       <section aria-labelledby="waiting-title">
@@ -563,7 +620,22 @@ function move(event: KeyboardEvent): void {
               :resume="agent.resume"
               @pause="pauseAgent(agent.name)"
               @resume="resumeAgent(agent.name)"
-            />
+            >
+              <template #default="{ home }">
+                <div v-if="commandsByAgent.has(agent.id)" class="commands">
+                  <HeavyCommand
+                    v-for="command in commandsByAgent.get(agent.id)"
+                    :key="command.id"
+                    :command="command"
+                    :now="now"
+                    :starting="startingCommands.has(command.id)"
+                    :told="toldOf(command.id)"
+                    :home="home"
+                    @start="startCommand(command.id)"
+                  />
+                </div>
+              </template>
+            </AgentRow>
             <li v-if="job.leader && (job.leader.resume || leadItem(job.id!))" class="lead">
               <button
                 v-if="job.leader.resume"
@@ -640,14 +712,25 @@ function move(event: KeyboardEvent): void {
           </ul>
         </div>
       </section>
-      <RoomPanel
-        v-if="session && state.snapshot?.room"
-        :room="state.snapshot.room"
-        :session="session.id"
-        :starting="startingCommands"
-        :told="commandNotice.state.text"
-        @start="startCommand"
-      />
+      <section
+        v-if="looseCommands.length > 0"
+        class="loose"
+        aria-labelledby="commands-title"
+        data-testid="commands"
+      >
+        <h2 id="commands-title">Heavy commands</h2>
+        <div class="commands">
+          <HeavyCommand
+            v-for="command in looseCommands"
+            :key="command.id"
+            :command="command"
+            :now="now"
+            :starting="startingCommands.has(command.id)"
+            :told="toldOf(command.id)"
+            @start="startCommand(command.id)"
+          />
+        </div>
+      </section>
       <template v-if="session">
         <ApplyReports
           :key="session.id"
@@ -793,6 +876,23 @@ button.progress:focus-visible {
 }
 .lead button:focus-visible {
   outline: 2px solid var(--focus);
+}
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agents .commands {
+  margin: 2px 8px 4px 34px;
+}
+.loose {
+  padding-top: 20px;
+}
+.loose h2 {
+  color: var(--fg-2);
+}
+.loose .commands {
+  padding: 0 10px;
 }
 .nobody {
   margin: 0;

@@ -14,7 +14,7 @@ import {
 import { ROOM_FULL } from './machine.ts';
 import { formatDuration } from './resources.ts';
 
-type Untold<Told> = Omit<Told, 'text' | 'share' | 'heavy'>;
+type Untold<Told> = Omit<Told, 'text' | 'share' | 'heavy' | 'wait'>;
 
 /** The room as measured and decided, before it is put in words. */
 export interface RoomData extends Omit<
@@ -229,15 +229,18 @@ function whose({ agent, check }: Pick<RoomCommand, 'agent' | 'check'>): string {
   return agent?.name ?? 'the session';
 }
 
-function commandText(data: RoomData, command: RoomData['commands'][number]): string {
+function commandWords(data: RoomData, command: RoomData['commands'][number]) {
   const { points, state, reason, reduced } = command;
-  const { share, heavy } = weight(points, data.computed);
-  const doing =
+  const told = weight(points, data.computed);
+  const wait =
     state === 'waiting' && reason
       ? waitSentence(data, { reason, reduced: reduced === true, command: true })
-      : state;
-  const reserved = share === undefined ? undefined : `${share}%`;
-  return [whose(command), heavy?.word, reserved, doing].filter(Boolean).join(' · ');
+      : undefined;
+  const reserved = told.share === undefined ? undefined : `${told.share}%`;
+  const text = [whose(command), told.heavy?.word, reserved, wait ?? state]
+    .filter(Boolean)
+    .join(' · ');
+  return { ...told, ...(wait ? { wait } : {}), text };
 }
 
 export const START_QUESTION = 'Start it without waiting? The machine may slow down or get hot.';
@@ -264,7 +267,7 @@ export function roomView(data: RoomData): RoomView {
     })),
     commands: data.commands.map((one) => {
       const { reduced: _, ...command } = one;
-      return { ...command, ...weight(one.points, computed), text: commandText(data, one) };
+      return { ...command, ...commandWords(data, one) };
     }),
   };
 }

@@ -97,7 +97,9 @@ const waiting = computed(() => [
       command: true,
       share: command.share,
       heavy: command.heavy,
-      detail: command.text,
+      detail: command.wait
+        ? [nameOf(command.session), command.agent?.name, command.wait].filter(Boolean).join(' · ')
+        : command.text,
       offer: undefined,
       held: command,
     })),

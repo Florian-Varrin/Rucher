@@ -394,8 +394,6 @@ test('a list row is one control that opens, with no action inside it', async () 
   const rows = html.match(/<li[\s>][\s\S]*?<\/li>/g)!;
   for (const row of rows) {
     expect(row.match(/<button/g)?.length ?? 0).toBeLessThanOrEqual(1);
-    // A heavy command opens nothing: its button only starts it.
-    if (row.includes('data-testid="command-')) continue;
     if (row.includes('<button')) expect(row).toMatch(/<button[^>]*class="[^"]*row/);
   }
 });

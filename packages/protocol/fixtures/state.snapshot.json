@@ -348,6 +348,7 @@
             "state": "waiting",
             "since": "2026-12-06T09:59:00.000Z",
             "reason": "the room is full",
+            "wait": "Waiting for room: another heavy command is running.",
             "forceStart": {
               "question": "Start it without waiting? The machine may slow down or get hot."
             },

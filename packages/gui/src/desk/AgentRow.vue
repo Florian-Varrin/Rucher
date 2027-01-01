@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { RoomHeavy } from '@rucher/protocol';
 import { computed, ref } from 'vue';
+import HeavyTag from './HeavyTag.vue';
 import StartNow from './StartNow.vue';
 import type { AgentView } from './status.ts';
 
@@ -14,8 +16,8 @@ const props = defineProps<{
   cause: string | null;
   running: boolean;
   context: string | null;
-  points?: { count: string; text: string } | undefined;
-  // What it needs to start, and why it waits now.
+  heavy?: RoomHeavy | undefined;
+  // Why it waits for room, in one sentence.
   wait?: string | undefined;
   warning: string | null;
   title: string;
@@ -29,6 +31,29 @@ const props = defineProps<{
 const emit = defineEmits<{ open: []; start: []; pause: []; resume: [] }>();
 
 const row = ref<HTMLButtonElement | null>(null);
+
+// The sentence of the wait says it better.
+const said = computed(() => (props.agent.waitingForRoom && props.wait ? '' : props.what));
+const label = computed(() => {
+  const { agent, cause, what, heavy, wait, unread } = props;
+  const state = cause
+    ? `${what}: ${cause}`
+    : agent.waitingForRoom || agent.role
+      ? said.value
+      : agent.status;
+  return [
+    `Agent ${agent.name}`,
+    agent.kind,
+    state,
+    wait,
+    agent.compactionsText,
+    heavy && [heavy.word, heavy.reason].filter(Boolean).join(': '),
+    agent.contextHint,
+    unread && 'unread',
+  ]
+    .filter(Boolean)
+    .join(', ');
+});
 
 // The tag's last part is the effort: a narrow row cuts what comes before it.
 const tag = computed(() => {
@@ -54,13 +79,7 @@ const tag = computed(() => {
         quiet: !running && !waits,
         held: agent.blocked || agent.state === 'paused',
       }"
-      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
-        cause ? `${what}: ${cause}` : agent.waitingForRoom || agent.role ? what : agent.status
-      }${wait ? `, ${wait}` : ''}${
-        agent.compactionsText ? `, ${agent.compactionsText}` : ''
-      }${points ? `, ${points.text}` : ''}${
-        agent.contextHint ? `, ${agent.contextHint}` : ''
-      }${unread ? ', unread' : ''}`"
+      :aria-label="label"
       :title="title"
       @click="emit('open')"
     >
@@ -70,6 +89,7 @@ const tag = computed(() => {
         >
         <span class="kind">[{{ agent.abbr }}]</span>
         <span class="name">{{ agent.name }}</span>
+        <HeavyTag v-if="heavy" :heavy="heavy" :data-testid="`heavy-${agent.name}`" />
         <span
           v-if="unread"
           class="unread"
@@ -81,20 +101,13 @@ const tag = computed(() => {
           class="what"
           :class="{ waits, running, room: agent.waitingForRoom }"
           data-testid="agent-what"
-          >{{ what }}</span
+          >{{ said }}</span
         >
       </span>
       <span class="line second">
         <span class="tag"
           ><span class="head">{{ tag.head }}</span
           ><span class="tail">{{ tag.tail }}</span></span
-        >
-        <span
-          v-if="points"
-          class="points"
-          :data-testid="`points-${agent.name}`"
-          :title="points.text"
-          >{{ points.count }}</span
         >
         <span
           v-if="agent.compactionsText"
@@ -143,6 +156,7 @@ const tag = computed(() => {
         Resume
       </button>
     </p>
+    <slot :home="row" />
   </li>
 </template>
 
@@ -281,7 +295,6 @@ const tag = computed(() => {
 .tail {
   flex: none;
 }
-.points,
 .compactions,
 .context {
   flex: none;

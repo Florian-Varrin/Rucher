@@ -1191,7 +1191,7 @@ export function serveMock(
         const { room } = state;
         const command = room?.commands.find((one) => one.id === params.key && one.forceStart);
         if (!room || !command) return { started: false, reason: 'it does not wait for room' };
-        const { reason: _reason, forceStart: _forceStart, ...kept } = command;
+        const { reason: _reason, wait: _wait, forceStart: _forceStart, ...kept } = command;
         const text = command.text.replace(/waiting.*/, 'running');
         const running = {
           ...kept,

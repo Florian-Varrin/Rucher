@@ -98,6 +98,8 @@ export const RoomCommandSchema = z.object({
   since: z.iso.datetime(),
   // Why it waits now.
   reason: z.string().optional(),
+  // The same in one sentence.
+  wait: z.string().optional(),
   // Set while it may be started without room: what to confirm first.
   forceStart: z.object({ question: z.string() }).optional(),
   // Whose it is, its points and its state, without how long.

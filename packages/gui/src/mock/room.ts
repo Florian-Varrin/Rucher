@@ -49,7 +49,10 @@ export function mockRooms(): RoomView[] {
           since: minutesAgo(0),
           text: 'the session · 20% · running',
         },
-      ].map(({ reason: _reason, forceStart: _forceStart, ...command }) => command as RoomCommand),
+      ].map(
+        ({ reason: _reason, wait: _wait, forceStart: _forceStart, ...command }) =>
+          command as RoomCommand,
+      ),
     },
     {
       used: 4,
@@ -137,6 +140,7 @@ const command = (
   ...(state === 'waiting'
     ? {
         reason: 'the room is full',
+        wait: 'Waiting for room: another heavy command is running.',
         forceStart: { question: 'Start it without waiting? The machine may slow down or get hot.' },
       }
     : {}),
