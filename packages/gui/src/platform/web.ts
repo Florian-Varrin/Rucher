@@ -1,4 +1,5 @@
 import { memoryTransportPair } from '@rucher/protocol';
+import type { SituationName } from '../mock/room.ts';
 import type { MockSecond } from '../mock/server.ts';
 import type { OpenTarget, Platform } from './platform.ts';
 import { webSocketTransport } from './websocket.ts';
@@ -9,6 +10,8 @@ export interface WebOptions {
   mock: boolean;
   // The state of the mock's second harness.
   second?: string | undefined;
+  // The situation of the mock's room.
+  room?: string | undefined;
 }
 
 export function webPlatform(options: WebOptions): Platform {
@@ -23,6 +26,7 @@ export function webPlatform(options: WebOptions): Platform {
           liveJob: true,
           destinations: true,
           ...(options.second ? { second: options.second as MockSecond } : {}),
+          ...(options.room ? { room: options.room as SituationName } : {}),
         });
         return client;
       }

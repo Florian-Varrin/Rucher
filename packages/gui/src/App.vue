@@ -35,6 +35,8 @@ import DataBand from './shell/DataBand.vue';
 import { offered } from './shell/actions.ts';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
+import { createMachine } from './shell/machine.ts';
+import MachineGauge from './shell/MachineGauge.vue';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
@@ -53,6 +55,7 @@ const launcher = createLauncher();
 const references = createReferences();
 const presets = createPresets();
 const specs = createSpecs();
+const machine = createMachine();
 const layout = createLayout();
 const settings = createSettings(
   { vim: vimStore, layout, times },
@@ -66,6 +69,7 @@ const desk = createDesk(currentPlatform(), {
     presets.attach(client);
     specs.attach(client);
     settings.attach(client);
+    machine.attach(client);
   },
 });
 const modal = createModal();
@@ -101,7 +105,7 @@ provide(
     paletteOpen,
     launcher,
     () => chatView.value?.referencesOpen === true || specs.state.shown !== null,
-    () => settings.state.open,
+    () => settings.state.open || machine.state.open,
     (at) => specs.state.shown !== null || specsView.value?.takesDrop(at) === true,
   ),
 );
@@ -229,6 +233,7 @@ const { host, open } = createHost({
   specs: () => specsView.value,
   tree: () => treeView.value,
   jobs: () => jobsView.value,
+  machine,
 });
 const offeredPresets = computed(() =>
   presetsOf(presets.state.listed, COMMANDS, served.value !== null),
@@ -425,6 +430,7 @@ onUnmounted(() => {
       </template>
       <template #actions>
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" :notice="notice" />
+        <MachineGauge :desk="desk" :machine="machine" :settings="settings" />
       </template>
     </TopBar>
     <VersionGate :desk="desk" :save-unsent="saveUnsent" />

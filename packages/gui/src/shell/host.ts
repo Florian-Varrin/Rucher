@@ -35,6 +35,7 @@ import { times } from '../chat/times.ts';
 import type { Workspaces } from '../workspaces/store.ts';
 import type { Value } from './actions.ts';
 import { type CommandHost, step, type SpecsAt } from './commands.ts';
+import type { Machine } from './machine.ts';
 import type { Notice } from './notice.ts';
 
 export interface HostContext {
@@ -67,6 +68,7 @@ export interface HostContext {
   specs: () => { readonly reading: boolean; open(at?: SpecsAt): unknown } | null;
   tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
+  machine: Pick<Machine, 'state' | 'toggle'>;
 }
 
 const bare = (name: string): string => name.trim().replace(/^@/, '');
@@ -220,7 +222,8 @@ export function createHost(context: HostContext) {
         desk.state.jobDone.open !== null ||
         context.chatView()?.referencesOpen === true ||
         context.specs()?.reading === true ||
-        context.settings.isOpen()
+        context.settings.isOpen() ||
+        context.machine.state.open
       );
     },
     get hasThread() {
@@ -329,6 +332,14 @@ export function createHost(context: HostContext) {
     },
     togglePalette: () => context.palette.toggle(),
     toggleSettings: () => context.settings.toggle(),
+    get canShowRoom() {
+      return state.snapshot?.room?.gauge !== undefined;
+    },
+    get roomOpen() {
+      // Under Settings, they are not what a key acts on.
+      return context.machine.state.open && !context.settings.isOpen();
+    },
+    toggleRoom: () => context.machine.toggle(),
     cycleWorkspace: (delta) => workspaces.cycle(delta),
     async launch(args) {
       const target = served();

@@ -39,7 +39,7 @@ import { DESTINATION_APPLIES, PROPOSAL_DESTINATION, withDestinations } from './d
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { createSettingsMock } from './settings.ts';
 import { mockLiveJob } from './live-job.ts';
-import { mockRooms } from './room.ts';
+import { mockRooms, mockSituations, type SituationName } from './room.ts';
 import { entriesOf, withPending } from './pending.ts';
 import { longConversation, pageHistory, withActions, mockCall } from './history.ts';
 
@@ -468,7 +468,12 @@ export function serveMock(
   given?: Snapshot,
   stepMs = 150,
   // Plays a job whose steps go through their states.
-  { liveJob = false, second = 'ready' as MockSecond, destinations = false } = {},
+  {
+    liveJob = false,
+    second = 'ready' as MockSecond,
+    destinations = false,
+    room = undefined as SituationName | undefined,
+  } = {},
 ): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
@@ -523,7 +528,9 @@ export function serveMock(
       playRooms(next);
     }, stepMs * 100);
   }
-  if (liveJob) playRooms(mockRooms());
+  const situation = room === undefined ? undefined : mockSituations()[room];
+  if (situation) showSituation(state, situation.room);
+  else if (liveJob) playRooms(mockRooms());
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
 
@@ -1178,6 +1185,8 @@ export function serveMock(
         }
         return { agents: taken, leftOut: [] };
       }
+      case 'machine.use':
+        return situation?.use ?? mockSituations().calm.use;
       case 'command.start': {
         const { room } = state;
         const command = room?.commands.find((one) => one.id === params.key && one.forceStart);
@@ -1556,6 +1565,21 @@ const MOCK_ASK = {
     { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
   ],
 };
+
+// Who waits for room may be started without it.
+function showSituation(state: Snapshot, room: RoomView): void {
+  state.room = room;
+  const view = state.workspaces[0]!.sessions[0]!;
+  for (const { id, name } of room.waits) {
+    view.agents.push({
+      ...RUNNING_AGENT,
+      id,
+      name: name!,
+      state: 'down',
+      forceStart: { question: `Start ${name} without waiting for room?` },
+    });
+  }
+}
 
 function withAgent(state: Snapshot): Snapshot {
   const view = state.workspaces[0]!.sessions[0]!;

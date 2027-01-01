@@ -11,12 +11,14 @@ import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts
 import { graphScript, seedGraph } from './graph-path.ts';
 import { startRelay } from './relay.ts';
 import { mockupScript } from './mockup.ts';
+import { fakeMachine } from './machine.ts';
 import { seed, seedMockup, seedServerSession } from './seed.ts';
 
 // The Rucher server on a throwaway home, seeded, behind the WebSocket relay. SIGUSR2 restarts the
 // server on the same home; SIGUSR1 cuts every client's connection. --mockup seeds the state of the
 // GUI's mockup instead, --graph the plan `graph-keys.ts` plays. --second missing|offline|ready adds
-// a second harness in that state.
+// a second harness in that state. The machine is made up: edit machine.json in the home to change it,
+// or the file --machine names.
 
 const { values } = parseArgs({
   options: {
@@ -24,6 +26,7 @@ const { values } = parseArgs({
     mockup: { type: 'boolean', default: false },
     graph: { type: 'boolean', default: false },
     second: { type: 'string' },
+    machine: { type: 'string' },
   },
 });
 
@@ -81,9 +84,11 @@ try {
   );
   const transcripts: Transcripts = new Map();
   const script = values.graph ? graphScript(root) : values.mockup ? mockupScript(root) : undefined;
+  const machine = fakeMachine(values.machine ?? join(root, 'machine.json'));
   const start = () =>
     startServer({
       env,
+      machine,
       version: '0.0.0-dev',
       harness: () =>
         scriptedHarness({
