@@ -53,7 +53,9 @@ export function hooks(
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
-      if (agent !== undefined && source !== 'compact') return undefined;
+      if (agent !== undefined && (source !== 'compact' || main.compactingAtStart(agent))) {
+        return undefined;
+      }
       const carnet = store.forSession(id);
       if (agent !== undefined) {
         const row = carnet.agents.byId(agent);

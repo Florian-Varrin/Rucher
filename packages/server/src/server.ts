@@ -285,6 +285,7 @@ export interface MainChannel {
   inThread(agent: number): boolean;
   // Context for an agent to read with the result of a tool call.
   agentToolDone(agent: number): string | undefined;
+  compactingAtStart(agent: number): boolean;
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
   // Being paused, it starts no new tool call.
   agentPausing(agent: number): boolean;
@@ -1890,7 +1891,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
         const page = await threadHistory(
           runners.historyOf(agent.harness),
-          agent.harnessRef,
+          runners.conversationRef(agent),
           agentFence(carnet, agent).cwd,
           carnet.discussions.turns(discussion.id),
           discussion.settledAt,
@@ -1906,7 +1907,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         const none = { messages: [], start: 0, total: 0 };
-        const ref = agent.harnessRef;
+        const ref = runners.conversationRef(agent);
         const { cwd } = ref ? agentFence(carnet, agent) : { cwd: '' };
         const actions =
           agent.role === 'orchestrator' ? actionLines(carnet, session.id, agent.name) : [];
@@ -2874,6 +2875,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
+      compactingAtStart: (agent) => runners.compactingAtStart(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
       noteCommand: (session, agent, command) => commands.note(ownerOf(session, agent), command),
       processStarted: (session, agent, pid, mark) =>

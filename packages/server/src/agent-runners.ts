@@ -7,6 +7,7 @@ import {
   type CarnetStore,
   type AgentLiveResources,
   afterCompactText,
+  compactionBrief,
   compactionBriefText,
   contextSettings,
   contextWarning,
@@ -111,6 +112,8 @@ export const INTERRUPTED_NOTE = 'stopped on request';
 const IDLE_DELAYS = { quietMs: 2 * 60_000, busyMs: 30 * 60_000 };
 export type IdleDelays = typeof IDLE_DELAYS;
 const DEFERRED_REASON = "it starts when the main's turn ends";
+// A mission past it is cut: the agent reads its brief whole right after.
+const FOCUS_MISSION_MAX = 2000;
 // How long a runner at rest is kept for a compaction asked of it.
 const COMPACT_WAIT_MS = 5 * 60_000;
 export const ALREADY_RUNNING = 'already running';
@@ -190,6 +193,11 @@ interface AgentLive extends CompactionState, ProgressState {
   resting?: NodeJS.Timeout | undefined;
   // A new conversation that has received nothing: there is none to resume.
   unsent: boolean;
+  // A fork's compaction ahead of its first message.
+  startCompaction?: boolean;
+  // Its conversation, kept off its row until it works on its brief: a start cut before that,
+  // the server's included, makes a new one.
+  heldRef?: string | undefined;
   // Its last turn was interrupted.
   interrupted?: boolean;
   // Since when it was seen idle, owing its hand-in, and after which turn.
@@ -2190,7 +2198,8 @@ export class AgentRunners {
     void runner.harnessRef.then(
       (ref) => {
         if (ref !== (sessionId ?? agent.harnessRef) && this.live.get(agent.id) === live) {
-          carnet.agents.setHarnessRef(agent.id, ref);
+          if (live.heldRef !== undefined) live.heldRef = ref;
+          else carnet.agents.setHarnessRef(agent.id, ref);
         }
       },
       () => undefined,
@@ -2224,6 +2233,7 @@ export class AgentRunners {
       const ended = this.endedAway.get(agent.id);
       const told = how === 'resume' ? this.telling(carnet, agent, inputs) : inputs;
       if (current) live.toSend = told.filter((input: Input) => input.compact);
+      if (how === 'fork' && current) await this.compactFork(live, agent);
       for (const input of told) {
         await this.compactBefore(live, input);
         if (live.closing || this.live.get(agent.id) !== live) {
@@ -2240,7 +2250,7 @@ export class AgentRunners {
         // The first one of a start is its brief, which a resume never sends.
         if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
-        if (!live.closing) live.unsent = false;
+        if (!live.closing && live.heldRef === undefined) live.unsent = false;
       }
       // Until then, a server that stops leaves an agent that never got to work.
       if (sent && how !== 'resume') {
@@ -2768,9 +2778,10 @@ export class AgentRunners {
   }
 
   private async transcriptEnd(carnet: Carnet, agent: Agent): Promise<string> {
-    if (!agent.harnessRef) return '';
+    const ref = this.conversationRef(agent);
+    if (!ref) return '';
     try {
-      const page = await this.historyOf(agent)(agent.harnessRef, agentFence(carnet, agent).cwd, {
+      const page = await this.historyOf(agent)(ref, agentFence(carnet, agent).cwd, {
         limit: 1,
       });
       return page.messages.at(-1)?.id ?? '';
@@ -3227,9 +3238,10 @@ export class AgentRunners {
       if (running) carnet.agents.waitForRoom(id);
       entry = this.queuedFor(this.locate(id).agent, {
         messages,
-        // One that handed in only has its messages to read.
+        // One that handed in only has its messages to read, and one whose conversation is forgotten
+        // starts again.
         cut:
-          (limit ? agent.pendingStatus : !running) && !threaded
+          live.heldRef !== undefined || ((limit ? agent.pendingStatus : !running) && !threaded)
             ? undefined
             : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
@@ -3801,6 +3813,8 @@ export class AgentRunners {
     live.warned = false;
     // Kept as unknown: the files may still give the size from before.
     this.lastTokens.set(live.id, null);
+    // It had done nothing it could have lost.
+    if (live.startCompaction) return;
     try {
       const agent = carnet.agents.byId(live.id);
       if (agent) carnet.events.compacted(agent, [{ uuid: id, trigger, preTokens, postTokens }]);
@@ -3842,20 +3856,62 @@ export class AgentRunners {
       this.options.log(`agent ${live.name} not compacted: the harness cannot compact`);
       return true;
     }
-    const focus =
-      live.harness.capabilities.compactFocus === false ? undefined : compactionBriefText(compact);
-    live.compaction = 'running';
     // So a pause takes it back.
     if (id !== undefined) {
       this.options.outbox.holdBack({ session: live.session, agent: live.name }, id);
     }
+    await this.askCompaction(live, compactionBriefText(compact));
+    return true;
+  }
+
+  private async compactFork(live: AgentLive, agent: Agent): Promise<void> {
+    const gauge = live.context;
+    if (!gauge) return;
+    const { compactAbove } = contextSettings(this.locate(live.id).carnet);
+    if (!pastSoftCompact(gauge.tokens, compactAbove, gauge)) return;
+    if (!live.runner.compact) {
+      this.options.log(`agent ${live.name} not compacted: the harness cannot compact`);
+      return;
+    }
+    const mission = agent.mission?.trim() || agent.task || '';
+    const cut =
+      mission.length > FOCUS_MISSION_MAX ? `${mission.slice(0, FOCUS_MISSION_MAX)}…` : mission;
+    const { carnet } = this.locate(live.id);
+    live.startCompaction = true;
+    live.heldRef = carnet.agents.byId(live.id)?.harnessRef ?? undefined;
+    carnet.agents.setHarnessRef(live.id, null);
+    const focus = [cut, compactionBrief(agent)].filter(Boolean).join('\n\n');
+    if (await this.askCompaction(live, focus)) return;
+    live.startCompaction = false;
+    this.restoreConversation(carnet, live);
+  }
+
+  private restoreConversation(carnet: Carnet, live: AgentLive): void {
+    if (live.heldRef === undefined) return;
+    carnet.agents.setHarnessRef(live.id, live.heldRef);
+    live.heldRef = undefined;
+  }
+
+  /** The conversation it talks in, its row's or not yet. */
+  conversationRef({ id, harnessRef }: Agent): string | null {
+    return this.live.get(id)?.heldRef ?? harnessRef;
+  }
+
+  private async askCompaction(live: AgentLive, focus: string): Promise<boolean> {
+    live.compaction = 'running';
+    const taken = live.harness.capabilities.compactFocus === false ? undefined : focus;
     try {
-      await live.runner.compact(focus);
+      await live.runner.compact!(taken);
+      return true;
     } catch (error) {
       live.compaction = undefined;
       this.options.log(`agent ${live.name} not compacted: ${(error as Error).message}`);
+      return false;
     }
-    return true;
+  }
+
+  compactingAtStart(id: number): boolean {
+    return this.live.get(id)?.startCompaction === true;
   }
 
   // For a harness that leaves it to the server: before any message goes, so it runs between turns.
@@ -3969,6 +4025,10 @@ export class AgentRunners {
           continue;
         }
         live.answered ||= isWorkSign(event);
+        if (live.heldRef !== undefined && !live.startCompaction && isWorkSign(event)) {
+          this.restoreConversation(carnet, live);
+          live.unsent = false;
+        }
         if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
           live.proved = live.readAt;
           const by = `agent:${live.id}`;
@@ -4006,7 +4066,9 @@ export class AgentRunners {
               }
               log(`agent ${live.name} compacted (${event.trigger})`);
               this.noteCompaction(carnet, live, event);
-              if (!live.harness.givesSessionState) this.restate.add(live.id);
+              if (!live.harness.givesSessionState && !live.startCompaction) {
+                this.restate.add(live.id);
+              }
             } else if (event.error) {
               log(`agent ${live.name} not compacted: ${event.error}`);
             }
@@ -4043,6 +4105,7 @@ export class AgentRunners {
               await this.refuseStart(carnet, live);
               break;
             }
+            live.startCompaction = false;
             if (live.compaction === 'running' || live.compaction === 'followed') {
               this.compactionEnded(live);
               break;

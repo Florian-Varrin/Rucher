@@ -1034,6 +1034,14 @@ export class Runners {
     return this.agents.toolDone(agent);
   }
 
+  conversationRef(agent: Agent): string | null {
+    return this.agents.conversationRef(agent);
+  }
+
+  compactingAtStart(agent: number): boolean {
+    return this.agents.compactingAtStart(agent);
+  }
+
   inThread(agent: number): boolean {
     return this.agents.isAnsweringThread(agent);
   }
@@ -2155,7 +2163,12 @@ export class Runners {
       this.options.log(`agent ${agent.name} directory not read: ${(error as Error).message}`);
     }
     const harness = this.harnessNamed(agent.harness);
-    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd, harness };
+    return {
+      key: conversationKey(agent.session, agent.name),
+      ref: this.agents.conversationRef(agent),
+      cwd,
+      harness,
+    };
   }
 
   private conversations(reference: string, target: ChatTarget): NumberedConversation[] {

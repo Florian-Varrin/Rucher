@@ -34,7 +34,11 @@ test('a compacted agent is told what to reread, the main keeps its digest', () =
   const plan = carnet.agents.start('s1', { name: 'map', task: 't', kind: 'plan' });
   const implement = carnet.agents.start('s1', { name: 'fix', task: 't', kind: 'implement' });
   const store = { forSession: () => carnet } as unknown as CarnetStore;
-  const main = { context: () => undefined } as unknown as MainChannel;
+  let starting = false;
+  const main = {
+    context: () => undefined,
+    compactingAtStart: () => starting,
+  } as unknown as MainChannel;
   const agentHooks = hooks(store, main);
   const notes = join(cwd, 'notes', `map-${plan.id}.md`);
 
@@ -51,6 +55,8 @@ test('a compacted agent is told what to reread, the main keeps its digest', () =
   );
   expect(agentHooks.sessionStart('s1', 'compact', implement.id + 1)).toBeUndefined();
   expect(agentHooks.sessionStart('s1', 'startup', plan.id)).toBeUndefined();
+  starting = true;
+  expect(agentHooks.sessionStart('s1', 'compact', plan.id)).toBeUndefined();
   const digest = agentHooks.sessionStart('s1', 'compact', undefined);
   expect(digest).toContain('Agents: 2 running');
   expect(digest).not.toContain('just compacted');
@@ -65,7 +71,8 @@ function compactedAgent(kind: 'research' | 'plan') {
   carnet.sessions.upsertFromHook({ session_id: 's1', cwd, source: 'startup' });
   const { id } = carnet.agents.start('s1', { name: 'map', task: 't', kind });
   const store = { forSession: () => carnet } as unknown as CarnetStore;
-  const agentHooks = hooks(store, {} as MainChannel);
+  const main = { compactingAtStart: () => false } as unknown as MainChannel;
+  const agentHooks = hooks(store, main);
   const notes = join(cwd, 'notes', `map-${id}.md`);
   mkdirSync(dirname(notes), { recursive: true });
   const reminder = () => agentHooks.sessionStart('s1', 'compact', id);

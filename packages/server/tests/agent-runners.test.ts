@@ -29,6 +29,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { hooks } from '../src/run.ts';
+import type { RunnerInput } from '@rucher/protocol';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy, toggled } from './roomy.ts';
 import { until } from './until.ts';
@@ -3080,4 +3081,257 @@ test('a size held before a compaction is unknown once the runner stops', async (
   await until(() => rounds(woken).length === 1, 'the round');
   expect(woken).not.toBe(first);
   expect(woken.compactions).toBe(0);
+});
+
+async function forking(context: typeof HIGH, prepare?: (runner: FakeRunner) => void) {
+  const booted = await boot();
+  const { client, session, harness, main } = booted;
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  harness.live = { turnTokens: 0, context };
+  const start = harness.fork!.bind(harness);
+  harness.fork = (parent, opts) => {
+    const runner = start(parent, opts) as FakeRunner;
+    prepare?.(runner);
+    return runner;
+  };
+  const fork = async (mission = 'Find where carts expire.') => {
+    const { agent } = await client.request('agent.create', {
+      session: session.id,
+      name: 'look',
+      task: 't',
+      kind: 'research',
+      mode: 'fork',
+      mission,
+    });
+    return agent;
+  };
+  return { ...booted, main, fork };
+}
+
+const RESEARCH_BRIEF = 'Keep what is established, with its source, and what is left to check.';
+const isBrief = (input: RunnerInput) => input.text.includes('`agent_brief`');
+
+test('a fork above the soft threshold is compacted before its first message', async () => {
+  const { env, harness, fork } = await forking(HIGH);
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.compactions).toBe(1);
+  expect(runner.sent[0]?.text).toBe(`/compact Find where carts expire.\n\n${RESEARCH_BRIEF}`);
+  expect(isBrief(runner.sent[1]!)).toBe(true);
+  expect(inCarnet(env, (carnet) => carnet.events.compactions(agent.id))).toBe(0);
+});
+
+test('a mission too long for the focus is cut', async () => {
+  const { harness, fork } = await forking(HIGH);
+  const agent = await fork('x'.repeat(3000));
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.sent[0]?.text).toBe(
+    `/compact ${'x'.repeat(2000)}…\n\n${RESEARCH_BRIEF}`,
+  );
+});
+
+test("a fork's compaction at its start is not one that lost its work", async () => {
+  const { env, client, session, harness, fork } = await forking(
+    HIGH,
+    (runner) => (runner.compactHeld = true),
+  );
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const ref = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef);
+  expect(ref()).toBeNull();
+  const { messages } = await client.request('chat.history', {
+    session: session.id,
+    agent: 'look',
+  });
+  expect(messages.length).toBeGreaterThan(0);
+  await runnerOf(harness, agent.id)!.compactDone();
+  await until(() => runnerOf(harness, agent.id)!.taken.some(isBrief), 'the brief read');
+  expect(ref()).toBe(runnerOf(harness, agent.id)!.id);
+  expect(inCarnet(env, (carnet) => carnet.events.compactions(agent.id))).toBe(0);
+});
+
+test('a fork below the soft threshold is not compacted', async () => {
+  const { harness, fork } = await forking(LOW);
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(0);
+});
+
+test('a cold agent above the soft threshold is not compacted at its start', async () => {
+  const { client, session, harness } = await boot();
+  harness.live = { turnTokens: 0, context: HIGH };
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => (runnerOf(harness, agent.id)?.sent.length ?? 0) > 0, 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(0);
+});
+
+test("a fork waiting for the main's turn to end is compacted when it starts", async () => {
+  const { client, session, harness, main, fork } = await forking(HIGH);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'open' });
+  await until(() => main.sent.some((input) => input.text === 'open'), 'the turn');
+  const agent = await fork();
+  expect(runnerOf(harness, agent.id)).toBeUndefined();
+  await client.request('chat.interrupt', { session: session.id, target: { to: 'main' } });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(1);
+});
+
+test('a fork whose compaction fails is still sent its brief', async () => {
+  const { env, harness, fork } = await forking(HIGH, (runner) => {
+    runner.compact = () => Promise.reject(new Error('refused'));
+  });
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.sent.filter(isBrief)).toHaveLength(1);
+  expect(inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef)).toBe(
+    runnerOf(harness, agent.id)!.id,
+  );
+});
+
+test('a fork stopped during its compaction starts again with its brief', async () => {
+  const { client, session, harness, fork } = await forking(
+    HIGH,
+    (runner) => (runner.compactHeld = true),
+  );
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(harness, agent.id)!;
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => first.closed, 'the runner to close');
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(
+    () => !!runnerOf(harness, agent.id)?.sent.some((input) => input.text === 'go on'),
+    'the message',
+  );
+  const again = runnerOf(harness, agent.id)!;
+  expect(again).not.toBe(first);
+  expect(again.resumed).toBeUndefined();
+  expect(again.sent.some(isBrief)).toBe(true);
+});
+
+async function briefedAgain(
+  booted: Pick<Awaited<ReturnType<typeof boot>>, 'client' | 'session' | 'harness'>,
+  agent: number,
+  first: FakeRunner,
+) {
+  const { client, session, harness } = booted;
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(
+    () => !!runnerOf(harness, agent)?.sent.some((input) => input.text === 'go on'),
+    'the message',
+  );
+  const again = runnerOf(harness, agent)!;
+  expect(again).not.toBe(first);
+  expect(again.resumed).toBeUndefined();
+  // Forked again, or cold when the main has no conversation to fork: briefed either way.
+  const briefs = again.sent.filter((one) => isBrief(one) || one.text.includes('# Brief of look'));
+  expect(briefs).toHaveLength(1);
+}
+
+test('a fork whose server is killed during its compaction is briefed again', async () => {
+  const booted = await forking(HIGH, (runner) => (runner.compactHeld = true));
+  const { env, root, server, client, session, harness, fork } = booted;
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const left = inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef);
+  client.close();
+  await server.stop();
+  // A killed server runs no cleanup: the row stays as it was.
+  inCarnet(env, (carnet) => carnet.agents.setHarnessRef(agent.id, left));
+  const again = await serve(root, env);
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await client2.request('session.resume', { session: session.id });
+  await briefedAgain(
+    { client: client2, session, harness: again.harness },
+    agent.id,
+    runnerOf(harness, agent.id)!,
+  );
+});
+
+test('a fork whose process dies with a failed turn during its compaction is briefed again', async () => {
+  let forks = 0;
+  const booted = await forking(HIGH, (runner) => {
+    if (forks++ === 0) runner.booting = [];
+  });
+  const agent = await booted.fork();
+  await until(() => !!runnerOf(booted.harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(booted.harness, agent.id)!;
+  await first.boot('lost');
+  await pause();
+  await briefedAgain(booted, agent.id, first);
+});
+
+test('a fork stopped before it read its brief is briefed again', async () => {
+  const booted = await forking(HIGH, (runner) => {
+    runner.compactHeld = true;
+    runner.mute = true;
+  });
+  const { client, session, harness, fork } = booted;
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(harness, agent.id)!;
+  await first.compactDone();
+  await pause();
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => first.closed, 'the runner to close');
+  await briefedAgain(booted, agent.id, first);
+});
+
+test('a fork that waits for room is compacted and briefed once when it starts', async () => {
+  const room = toggled();
+  const { client, session, harness, main } = await boot(
+    undefined,
+    undefined,
+    undefined,
+    room.decider,
+  );
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  expect(main.sent).toHaveLength(1);
+  harness.live = { turnTokens: 0, context: HIGH };
+  room.full = true;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'fork',
+    mission: 'Find where carts expire.',
+  });
+  expect(runnerOf(harness, agent.id)).toBeUndefined();
+  room.full = false;
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(1);
+  expect(runnerOf(harness, agent.id)!.sent.filter(isBrief)).toHaveLength(1);
 });
