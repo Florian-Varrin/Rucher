@@ -971,6 +971,71 @@ describe('compaction', () => {
   });
 });
 
+describe('the context size', () => {
+  const keptFor = (id: string) => {
+    const files = conversationFiles('grok-build')!;
+    const [history] = files.transcriptFiles(
+      { id } as Parameters<ConversationFiles['transcriptFiles']>[0],
+      {},
+    );
+    return files.lastContext!(history!);
+  };
+
+  const turn = async (script: Parameters<typeof setup>[0]) => {
+    const first = setup(script);
+    const runner = first.harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ text: 'go' });
+    await until('turn-end');
+    await runner.close();
+    return { ...first, id: await runner.harnessRef };
+  };
+
+  test('is kept for the next process', async () => {
+    const { harness, id } = await turn({
+      runs: [{ steps: [modelCall(1000), modelCall(9000)] }],
+    });
+    expect(keptFor(id)).toBe(9000);
+    const resumed = harness.resume(id, options);
+    const { until } = watch(resumed);
+    expect(await resumed.readUsage!()).toMatchObject({ context: { tokens: 9000 } });
+    await resumed.compact!();
+    const events = await until('turn-end');
+    expect(of(events, 'compacted')[0]).toMatchObject({ preTokens: 9000 });
+  });
+
+  test('is forgotten once compacted, asked for or not', async () => {
+    const asked = await turn({ runs: [{ steps: [modelCall(9000)] }] });
+    const resumed = asked.harness.resume(asked.id, options);
+    const { until } = watch(resumed);
+    await resumed.compact!();
+    await until('turn-end');
+    expect(keptFor(asked.id)).toBeUndefined();
+
+    const alone = await turn({
+      runs: [
+        { steps: [modelCall(9000), { type: 'summary-started' }, { type: 'summary-completed' }] },
+      ],
+    });
+    expect(keptFor(alone.id)).toBeUndefined();
+  });
+
+  test('is unknown to an older history, which still reads', async () => {
+    const { harness, home, id } = await turn({ runs: [{ steps: [modelCall(9000)] }] });
+    const path = join(home, 'grok-build', 'history', `${id}.jsonl`);
+    const older = readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => !line.startsWith('{"context"'));
+    writeFileSync(path, older.join('\n'));
+    expect(keptFor(id)).toBeUndefined();
+    const { messages } = await harness.history(id, home, { limit: 10 });
+    expect(messages.map((message) => message.text)).toContain('go');
+    const resumed = harness.resume(id, options);
+    watch(resumed);
+    expect(await resumed.readUsage!()).not.toHaveProperty('context');
+  });
+});
+
 describe('a cut turn', () => {
   const cut = {
     runs: [
