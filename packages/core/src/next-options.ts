@@ -1,6 +1,7 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
 import {
   type Agent,
+  deliverablesOf,
   isOpen,
   outdatedByAnswers,
   resumesWithAnswers,
@@ -14,6 +15,7 @@ import {
   wholePlanConfirm,
 } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
+import { jobDestinationMark } from './destination-views.ts';
 import { isWholePlan, keptToPromote, nextThen, thenContext } from './next-steps.ts';
 import { waitingApply } from './apply-choices.ts';
 import { heldBy, type RunStep, runStepOf } from './chain-steps.ts';
@@ -221,7 +223,13 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   const later = laterOptions(carnet, session, agent);
   // Waiting for its apply is not a reason to recommend closing it.
   const ordered = recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
-  return settledOrder(carnet, session, agent, ordered).map((item) =>
-    item.label === WHOLE_PLAN_LABEL ? { ...item, recommended: false } : item,
-  );
+  const destination =
+    deliverablesOf(agent).includes('plan') && agent.job !== null
+      ? jobDestinationMark(carnet, session, agent.job)
+      : undefined;
+  return settledOrder(carnet, session, agent, ordered).map((item) => ({
+    ...item,
+    ...(item.label === WHOLE_PLAN_LABEL ? { recommended: false } : {}),
+    ...(item.type === 'promote' && destination ? { destination } : {}),
+  }));
 }

@@ -9,6 +9,8 @@ import {
   type RunSources,
   type ReportSummaryData,
   RucherError,
+  type DestinationInput,
+  type DestinationView,
 } from '@rucher/protocol';
 import type { RunChoice } from '@rucher/config';
 import {
@@ -106,6 +108,14 @@ export function compactionText(agent: {
   if (written) return reread(both ? `${brief} and ${notes}` : notes);
   const first = both ? ` Before going on, reread ${brief}.` : '';
   return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
+}
+
+/** A destination a launch proposal names, not taken yet. */
+export function proposedDestinationView({ name, from, repos }: DestinationInput): DestinationView {
+  const place = [from && `from ${from}`, repos && `in ${repos.join(', ')}`]
+    .filter(Boolean)
+    .join(' · ');
+  return { label: name, ...(place ? { place } : {}) };
 }
 
 export function taskWithoutDestination(deliver: string, name: string): string {

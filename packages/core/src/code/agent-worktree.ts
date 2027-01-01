@@ -1,4 +1,5 @@
-import { RucherError } from '@rucher/protocol';
+import { type DestinationInput, RucherError } from '@rucher/protocol';
+import { createHash } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 import { type Agent, deliverOf, type ProviderData } from '@rucher/carnet';
 import { baseCommitOf } from '@rucher/render';
@@ -11,24 +12,30 @@ import {
   worktreesDirectory,
 } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
-import type { Aim, WorkspaceProvider } from '../workspace-provider.ts';
+import type { Aim, Retargeted, WorkspaceProvider } from '../workspace-provider.ts';
 import { ApplyRefusal } from '../apply-provider.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { Git, integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
 import { resolveFor } from './deliver.ts';
 import {
   destinationFolder,
+  destinationLabel,
   destinationOf,
+  destinationRead,
   destinationTarget,
   destinationText,
   destinationTouches,
+  destinationView,
+  namedRepo,
   readFolders,
+  repoOfFolder,
+  requireAt,
   startProblem,
   takeDestination,
   takeIn,
 } from './destination.ts';
 import { holdsSnapshot, mainBranch } from './git-branches.ts';
-import { listWorktrees, type Worktree } from './git-clean.ts';
+import { listWorktrees, releaseDestination, type Worktree } from './git-clean.ts';
 import {
   sessionLabel,
   branchPrefix,
@@ -387,13 +394,11 @@ function aim(
   const held = job === undefined ? undefined : destinationOf(carnet.jobs.require(session, job));
   if (!held) {
     if (!destination) return undefined;
-    const placed =
-      job !== undefined &&
-      carnet.agents.list(session).find((agent) => agent.job === job && agent.isolatedSpace);
-    if (placed) {
+    const locked = job === undefined ? undefined : aimLock(carnet, session, job);
+    if (locked) {
       throw new RucherError(
         'INVALID_INPUT',
-        `${placed.name} already works for the main checkout in this job: launch in a new job to give it a destination`,
+        `${locked}: launch in a new job to give it a destination`,
       );
     }
   }
@@ -409,6 +414,96 @@ function aim(
     },
     discard: () => taken.discard(),
   };
+}
+
+// Why the destination of a job can no longer change.
+function aimLock(carnet: Carnet, session: string, job: number): string | undefined {
+  const placed = carnet.agents
+    .list(session, { includeClosed: true })
+    .find((agent) => agent.job === job && agent.isolatedSpace);
+  if (placed) {
+    return destinationOf(carnet.jobs.require(session, job))
+      ? `${placed.name} already has a worktree in this job`
+      : `${placed.name} already works for the main checkout in this job`;
+  }
+  return carnet.steps.list(job).length ? `Job ${job} has approved steps` : undefined;
+}
+
+function retarget(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  input: DestinationInput | undefined,
+): Retargeted {
+  const held = destinationOf(carnet.jobs.require(session, job));
+  const same =
+    !!held &&
+    input?.name === held.name &&
+    (input.from === undefined || held.from === undefined || input.from === held.from);
+  const taken = Object.keys(held?.starts ?? {});
+  const repos = input?.repos?.map((repo) => namedRepo(carnet.workspace!, repo));
+  const dropped = taken.filter((repo) => !same || (repos && !repos.includes(repo)));
+  const unchanged = same
+    ? !dropped.length && (repos ?? []).every((repo) => held.starts[repo])
+    : !held && !input;
+  // A branch taken as it was is only said to start there when it does.
+  if (same && held.from === undefined && input.from !== undefined) {
+    for (const repo of taken.filter((one) => !dropped.includes(one))) {
+      requireAt(carnet, repo, held.name, input.from);
+    }
+  }
+  if (unchanged) return { destination: held, changed: false, kept: [] };
+  const locked = aimLock(carnet, session, job);
+  if (locked) {
+    const where = held ? `delivers to ${held.name}` : 'works in the main folder';
+    throw new RucherError('INVALID_INPUT', `${locked}: it ${where} to its end`);
+  }
+  // Cleared first: the job itself must not count as using what it leaves.
+  carnet.jobs.update(session, job, { destination: null });
+  const readers = carnet.agents
+    .list(session)
+    .filter((agent) => agent.job === job && agent.status === 'running')
+    .map((agent) => agent.name);
+  const released = held
+    ? releaseDestination(carnet, held, dropped, readers)
+    : { kept: [], restore: () => {} };
+  let next: ReturnType<typeof takeDestination> | undefined;
+  try {
+    const left = (repo: string) => !dropped.includes(repo);
+    const made = held?.made?.filter(left);
+    const keeps = same
+      ? {
+          ...held,
+          starts: Object.fromEntries(Object.entries(held.starts).filter(([repo]) => left(repo))),
+          ...(made ? { made } : {}),
+        }
+      : undefined;
+    next =
+      input &&
+      takeDestination(carnet, keeps, {
+        ...input,
+        ...(input.repos || !taken.length ? {} : { repos: taken }),
+      });
+    const destination = next?.destination;
+    if (destination) carnet.jobs.update(session, job, { destination });
+    return { destination, changed: true, kept: released.kept };
+  } catch (error) {
+    next?.discard();
+    released.restore();
+    // A caller may catch this inside its own transaction.
+    if (held) carnet.jobs.update(session, job, { destination: held });
+    throw error;
+  }
+}
+
+function aimFolder(carnet: Carnet, aim: ProviderData, space: string): string {
+  const destination = destinationOf({ destination: aim })!;
+  const repo = repoOfFolder(carnet.workspace, space) ?? carnet.workspace!.repos[0]!;
+  const { folder } = destinationRead(repo.path, destination);
+  return (
+    folder ??
+    `a folder of ${repo.name} with ${destination.name} checked out (none has it: make one with git worktree add)`
+  );
 }
 
 // The destination's folder in this repo, which takes the branch first when it is new to the job.
@@ -434,6 +529,17 @@ const parsed = (aim: ProviderData) => destinationOf({ destination: aim })!;
 
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   aim,
+  retarget,
+  aimMark: (aim) => {
+    const { name, from, starts } = destinationOf({ destination: aim })!;
+    return createHash('sha256')
+      .update(JSON.stringify([name, from, Object.keys(starts).sort()]))
+      .digest('hex')
+      .slice(0, 16);
+  },
+  aimView: (workspace, aim) => destinationView(workspace, destinationOf({ destination: aim })!),
+  aimLabel: destinationLabel,
+  aimFolder,
   aimProblem: (carnet, repo, aim) => {
     const destination = parsed(aim);
     const message = startProblem(carnet, repo, destination);

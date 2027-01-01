@@ -10,6 +10,7 @@ import {
   type AgentStopKind,
   type Handover,
   type SpecHolder,
+  type DestinationInput,
 } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -417,7 +418,7 @@ import {
 } from './plans.ts';
 import type { StepLiveHost } from './plan-live.ts';
 import type { StepRunHost } from './step-run.ts';
-import { type JobStartRequest, startJob } from './job-start.ts';
+import { type JobStartRequest, setJobDestination, startJob } from './job-start.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -920,6 +921,8 @@ export class Carnet {
       this.write(() => noteHandover(this.ctx, session, id, handover)),
     start: (session: string, request: JobStartRequest) =>
       this.write(() => startJob(this, session, request)),
+    setDestination: (session: string, id: number, destination: DestinationInput | undefined) =>
+      this.write(() => setJobDestination(this, session, id, destination)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
     move: (session: string, move: JobMove) => this.write(() => logJobMove(this.ctx, session, move)),
     moves: (session: string) => listJobMoves(this.ctx, session),

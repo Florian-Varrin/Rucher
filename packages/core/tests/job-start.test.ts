@@ -1,8 +1,20 @@
+import { stringify } from 'yaml';
 import { globalConfigPath } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { rucherPaths, worktreesDirectory } from '@rucher/system';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
+import {
+  jobDestinationView,
+  labelledRepo,
+  proposalDestinationMark,
+} from '../src/destination-views.ts';
+import { enrichStatusView } from '../src/status/view.ts';
+import { destinationOf, readFolders } from '../src/code/destination.ts';
+import { toolsFor } from '../src/mcp/tools.ts';
+import { nextOptions } from '../src/next-options.ts';
+import { nextSteps } from '../src/next-steps.ts';
+import { pendingItems } from '../src/pending.ts';
 import { type Fixture, git, makeFixture, put, SESSION as SERVED } from './apply-fixture.ts';
 import {
   baselineJobMoves,
@@ -375,6 +387,343 @@ describe('a job with a destination', () => {
     locks.mockReturnValue([]);
     startReadySteps(carnet, SERVED, host);
     expect(started()).toContain(aimed);
+  });
+});
+
+describe('the destination the session gives a job', () => {
+  function served(names = ['api']) {
+    const f = makeFixture(names, undefined, true);
+    fixtures.push(f);
+    git(f.repo, 'branch', 'develop');
+    const carnet = f.store.workspace('shop');
+    const call = (name: string, args: Record<string, unknown>) => {
+      const tool = toolsFor('server').find((one) => one.name === name)!;
+      return tool.run(carnet, SERVED, tool.schema.parse(args)).text;
+    };
+    const branches = (repo = f.repo) =>
+      git(repo, 'branch', '--format=%(refname:short)').trim().split('\n');
+    const destination = (job: number) => carnet.jobs.require(SERVED, job).destination;
+    return { f, carnet, call, branches, destination };
+  }
+  const proposal = {
+    name: 'cart',
+    task: 'Plan the cart',
+    kind: 'plan',
+    mission: 'Plan.',
+    destination: { name: 'feature/cart', from: 'develop' },
+  };
+  const launch = { ...proposal, task: 't' };
+  const steps = [{ ...step('s1', 'alpha'), kind: 'implement' }];
+  const start = {
+    title: 'Export',
+    steps,
+    words: 'do it on a new branch',
+    destination: proposal.destination,
+  };
+
+  test('job_start records it on the job and takes the branch', () => {
+    const { carnet, call, branches, destination } = served();
+    const text = call('job_start', start);
+    expect(text).toContain('Destination: feature/cart · api · no folder yet');
+    expect(destination(1)).toMatchObject({ name: 'feature/cart', from: 'develop' });
+    expect(branches()).toContain('feature/cart');
+    expect(call('job_start', start)).toContain('open with these steps already');
+    expect(() =>
+      call('job_start', { ...start, destination: { name: 'other', from: 'develop' } }),
+    ).toThrow('already delivers to feature/cart');
+    expect(() => call('job_destination', { job: 1 })).toThrow(
+      'Job 1 has approved steps: it delivers to feature/cart to its end',
+    );
+    expect(carnet.jobs.list(SERVED)).toHaveLength(1);
+  });
+
+  test('a refused destination or step opens no job and makes no branch', () => {
+    const { carnet, call, branches } = served(['api', 'web']);
+    const placed = [{ ...steps[0], repos: ['api'] }];
+    expect(() => call('job_start', { ...start, steps: placed })).toThrow(
+      'name those of the destination',
+    );
+    const wrong = { ...start, steps: [{ ...placed[0], deps: ['x'] }] };
+    expect(() => call('job_start', wrong)).toThrow('there is no step x');
+    expect(carnet.jobs.list(SERVED)).toEqual([]);
+    expect(branches()).not.toContain('feature/cart');
+  });
+
+  test('before approval it changes, and what was made for the former one goes', () => {
+    const { f, call, branches, destination } = served();
+    call('agent_create', launch);
+    const text = call('job_destination', {
+      job: 1,
+      destination: { name: 'feature/basket', from: 'develop' },
+    });
+    expect(text).toContain('Destination: feature/basket');
+    expect(text).toContain('Tell cart: started with the former one');
+    expect(branches()).toContain('feature/basket');
+    expect(branches()).not.toContain('feature/cart');
+
+    git(f.repo, 'checkout', '-q', 'feature/basket');
+    put(f.repo, 'new.txt', 'new\n');
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-q', '-m', 'work');
+    git(f.repo, 'checkout', '-q', 'main');
+    const back = call('job_destination', { job: 1 });
+    expect(back).toContain('Destination: none, the main folder');
+    expect(back).toContain('kept feature/basket in api: it holds commits');
+    expect(branches()).toContain('feature/basket');
+    expect(destination(1)).toBeNull();
+  });
+
+  test("a branch of the user's stays, and a refused change keeps the former one", () => {
+    const { call, branches, destination } = served();
+    call('agent_create', launch);
+    expect(() => call('job_destination', { job: 1, destination: { name: 'gone' } })).toThrow(
+      'has no branch gone',
+    );
+    expect(destination(1)).toMatchObject({ name: 'feature/cart' });
+    expect(branches()).toContain('feature/cart');
+    call('job_destination', { job: 1, destination: { name: 'develop' } });
+    call('job_destination', { job: 1 });
+    expect(branches()).toContain('develop');
+    expect(branches()).not.toContain('feature/cart');
+  });
+
+  test('a folder an agent at work reads stays, with its branch', () => {
+    const { carnet, call, branches, destination } = served();
+    call('agent_create', launch);
+    const held = destinationOf({ destination: destination(1)! })!;
+    const [read] = readFolders(carnet, SERVED, 1, held);
+    const text = call('job_destination', { job: 1 });
+    expect(text).toContain(`kept feature/cart in api and ${read!.path}: cart at work there`);
+    expect(branches()).toContain('feature/cart');
+    expect(existsSync(read!.path)).toBe(true);
+  });
+
+  test('a folder left in a bisect of the branch stays, with its branch', () => {
+    const { carnet, call, branches, destination } = served();
+    call('agent_create', launch);
+    const held = destinationOf({ destination: destination(1)! })!;
+    const folder = readFolders(carnet, SERVED, 1, held)[0]!.path;
+    git(folder, 'bisect', 'start');
+    git(folder, 'checkout', '-q', '--detach');
+    carnet.db.prepare("UPDATE agents SET status = 'review'").run();
+    expect(call('job_destination', { job: 1 })).toContain(
+      `kept feature/cart in api and ${folder}: a bisect under way`,
+    );
+    expect(branches()).toContain('feature/cart');
+    expect(existsSync(folder)).toBe(true);
+  });
+
+  test('the note says where a branch is already checked out', () => {
+    const { f, carnet, call } = served();
+    const folder = join(f.root, 'cart');
+    git(f.repo, 'worktree', 'add', '-q', '-b', 'feature/cart', folder, 'develop');
+    call('agent_create', { ...launch, destination: { name: 'feature/cart' } });
+    expect(jobDestinationView(carnet, SERVED, 1)).toEqual({
+      label: 'feature/cart',
+      place: `api · ${folder}`,
+      note: `feature/cart is already checked out in ${folder}: the work lands there`,
+    });
+    expect(call('job_destination', { job: 1, destination: { name: 'main' } })).toContain(
+      'main is already checked out in the main folder of api',
+    );
+    expect(git(f.repo, 'branch', '--list', 'feature/cart')).toContain('feature/cart');
+  });
+
+  test('a proposal takes the branch at launch, and it and a plan show it while waiting', () => {
+    const { f, carnet, call, branches } = served();
+    call('launch_propose', proposal);
+    expect(branches()).not.toContain('feature/cart');
+    const waiting = () => pendingItems(carnet, SERVED, []);
+    expect(waiting()).toMatchObject([
+      { type: 'proposal', destination: { label: 'feature/cart', place: 'from develop' } },
+    ]);
+    const { agent } = carnet.agents.create(SERVED, {
+      name: 'cart',
+      task: 't',
+      kind: 'plan',
+      mission: 'm',
+      proposal: 1,
+    });
+    expect(branches()).toContain('feature/cart');
+    const report = join(f.root, 'plan.md');
+    writeFileSync(report, '## Plan\n\n1. Add it.\n');
+    carnet.agents.finishWith(SERVED, agent.name, { reportPath: report });
+    expect(waiting()).toMatchObject([
+      { type: 'plan', destination: { label: 'feature/cart', place: 'api · no folder yet' } },
+    ]);
+  });
+
+  test('a worktree in the job locks it', () => {
+    const { call } = served();
+    call('agent_create', {
+      name: 'builder',
+      task: 't',
+      kind: 'implement',
+      mission: 'm',
+    });
+    expect(() => call('job_destination', { job: 1, destination: proposal.destination })).toThrow(
+      'builder already works for the main checkout in this job',
+    );
+  });
+
+  test("a job's view and a queued apply's repo show it", async () => {
+    const { f, carnet, call } = served();
+    call('agent_create', { ...launch, name: 'builder', kind: 'implement' });
+    const { sessions } = enrichStatusView(carnet.status.view({ all: true }), {
+      compact: false,
+      destination: (session, job) => jobDestinationView(carnet, session, job),
+    });
+    expect(sessions[0]!.jobs).toMatchObject([
+      { destination: { label: 'feature/cart', place: 'api · its own worktree' } },
+    ]);
+    put(carnet.agents.require(SERVED, 'builder').isolatedSpace!, 'built.txt', 'built\n');
+    await f.queue('builder');
+    const [repo] = carnet.applies.status();
+    expect(repo!.queue).toHaveLength(1);
+    expect(labelledRepo(carnet, repo!).label).toBe('api on feature/cart');
+  });
+
+  test('handed over to the terminal, its apply steps name the folder', () => {
+    const { f, carnet, call } = served();
+    call('agent_create', { ...launch, name: 'builder', kind: 'implement' });
+    const report = join(f.root, 'builder.md');
+    writeFileSync(report, '## Done\n\n- built\n\n## Commit message\n\nBuild it\n');
+    put(carnet.agents.require(SERVED, 'builder').isolatedSpace!, 'built.txt', 'built\n');
+    carnet.agents.finishWith(SERVED, 'builder', { reportPath: report });
+    const row = carnet.sessions.require(SERVED);
+    vi.spyOn(carnet.sessions, 'get').mockReturnValue({ ...row, mode: 'interactive' });
+    const text = nextSteps(carnet, SERVED, carnet.agents.require(SERVED, 'builder'))!;
+    const folder = join(worktreesDirectory(carnet.workspace!), 'branches', 'api-feature-cart-');
+    expect(text).toContain('This job delivers to branch feature/cart: apply, test and commit in ');
+    expect(text).toContain(folder);
+    expect(text).not.toContain('into the main repo');
+  });
+
+  const HOST = { forkUnavailable: null, permissions: [] };
+
+  test('an approval of a card whose destination has changed since is refused', () => {
+    const { f, carnet, call } = served();
+    call('agent_create', launch);
+    const report = join(f.root, 'plan.md');
+    const block = stringify({ steps });
+    writeFileSync(report, `## Plan\n\n\`\`\`yaml\n${block}\`\`\`\n`);
+    carnet.agents.finishWith(SERVED, 'cart', { reportPath: report });
+    const card = () => pendingItems(carnet, SERVED, [], HOST)[0]!;
+    const approve = () => card().options.find(({ id }) => id.startsWith('approve:'))!.id;
+    const item = card().id;
+    const shown = approve();
+    const answer = (option: string) => carnet.supervisor.reply(SERVED, { item, option }, HOST);
+
+    call('job_destination', { job: 1 });
+    expect(() => answer(shown)).toThrow('Where the job delivers changed');
+    const main = approve();
+    call('job_destination', { job: 1, destination: proposal.destination });
+    expect(() => answer(main)).toThrow('Where the job delivers changed');
+    expect(carnet.steps.list(1)).toEqual([]);
+
+    answer(approve());
+    expect(carnet.steps.list(1)).toHaveLength(1);
+  });
+
+  test('a plan without steps approved from a stale card is refused', () => {
+    const { f, carnet, call } = served();
+    call('agent_create', launch);
+    const report = join(f.root, 'plan.md');
+    writeFileSync(report, '## Plan\n\n1. Add it.\n');
+    carnet.agents.finishWith(SERVED, 'cart', { reportPath: report });
+    const card = () => pendingItems(carnet, SERVED, [], HOST)[0]!;
+    const promote = () => card().options.find(({ id }) => id.startsWith('next:promote:'))!.id;
+    const item = card().id;
+    const answer = (option: string) => carnet.supervisor.reply(SERVED, { item, option }, HOST);
+    const shown = promote();
+    const picked = nextOptions(carnet, SERVED, carnet.agents.require(SERVED, 'cart')).find(
+      ({ type }) => type === 'promote',
+    )!;
+
+    call('job_destination', { job: 1 });
+    expect(() => answer(shown)).toThrow('Where the job delivers changed');
+    expect(() => carnet.agents.next(SERVED, 'cart', picked, undefined, HOST)).toThrow(
+      'Where the job delivers changed',
+    );
+    expect(carnet.agents.require(SERVED, 'cart').kind).toBe('plan');
+
+    answer(promote());
+    expect(carnet.agents.require(SERVED, 'cart').kind).toBe('implement');
+  });
+
+  test('a proposal into a job shows its destination, and one that changed since is refused', () => {
+    const { carnet, call } = served();
+    call('agent_create', launch);
+    call('launch_propose', {
+      name: 'notes',
+      task: 'Read the notes',
+      kind: 'research',
+      mission: 'Read.',
+      job: 1,
+    });
+    const card = () => pendingItems(carnet, SERVED, []).find(({ type }) => type === 'proposal')!;
+    expect(card().destination).toMatchObject({ label: 'feature/cart' });
+    const version = () =>
+      enrichStatusView(carnet.status.view({ all: true }), {
+        compact: false,
+        destinationMark: (session, fields) => proposalDestinationMark(carnet, session, fields),
+      }).sessions[0]!.proposals[0]!.version;
+    const read = version();
+    const start = (proposalVersion: string | undefined) =>
+      carnet.agents.create(SERVED, { name: 'notes', task: 't', proposal: 1, proposalVersion });
+
+    call('job_destination', { job: 1 });
+    expect(card().destination).toBeUndefined();
+    expect(() => start(read)).toThrow('or where its job delivers');
+    start(version());
+    expect(carnet.agents.get(SERVED, 'notes')?.job).toBe(1);
+  });
+
+  test('a start it was not at is refused, whether the job took the branch or not', () => {
+    const { f, carnet, call, destination } = served();
+    git(f.repo, 'checkout', '-q', '-b', 'feat');
+    put(f.repo, 'feat.txt', 'feat\n');
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-q', '-m', 'feat');
+    git(f.repo, 'checkout', '-q', 'main');
+    call('agent_create', { ...launch, destination: { name: 'feat' } });
+    const at = (from: string) => () =>
+      call('job_destination', { job: 1, destination: { name: 'feat', from } });
+    expect(at('develop')).toThrow('already has a branch feat, which is not at develop');
+    expect(at('nowhere')).toThrow('has no commit named nowhere');
+    expect(at('feat')).not.toThrow();
+    expect(destination(1)).not.toHaveProperty('from');
+    expect(carnet.jobs.list(SERVED)).toHaveLength(1);
+  });
+
+  test('a job that fails to open leaves no branch', () => {
+    const { carnet, call, branches } = served();
+    vi.spyOn(carnet.steps, 'setPlan').mockImplementation(() => {
+      throw new Error('no room left');
+    });
+    expect(() => call('job_start', start)).toThrow('no room left');
+    expect(carnet.jobs.list(SERVED)).toEqual([]);
+    expect(branches()).not.toContain('feature/cart');
+  });
+
+  test('a revision that leaves the destination out keeps it, and null drops it', () => {
+    const { carnet, call } = served();
+    call('launch_propose', proposal);
+    const { destination: _, ...plain } = proposal;
+    const stored = () => carnet.launchProposals.require(SERVED, 1).fields?.destination;
+    call('launch_prepare', { ...plain, task: 'Plan it better', proposal: 1 });
+    expect(stored()).toEqual(proposal.destination);
+    call('launch_prepare', { ...plain, destination: null, proposal: 1 });
+    expect(stored()).toBeUndefined();
+  });
+
+  test('launch_prepare keeps it on the proposal', () => {
+    const { carnet, call } = served();
+    carnet.launchProposals.request(SERVED, { instruction: 'Plan the cart' });
+    call('launch_prepare', { ...proposal, proposal: 1 });
+    expect(carnet.launchProposals.require(SERVED, 1).fields?.destination).toEqual(
+      proposal.destination,
+    );
   });
 });
 

@@ -7,6 +7,8 @@ import {
   type SessionState,
 } from '@rucher/carnet';
 import type {
+  DestinationView,
+  LaunchProposalFields,
   JobView,
   Attachable,
   PendingEntry,
@@ -47,6 +49,10 @@ export interface ViewCapabilities {
   inTurn?: (agent: number) => boolean;
   // What declaring a job done offers; absent where it cannot be.
   jobDone?: (session: string, job: number) => JobDoneOffer | undefined;
+  // Read from the code, which the view's rows do not hold.
+  destination?: (session: string, job: number) => DestinationView | undefined;
+  // Of the job a launch proposal would join.
+  destinationMark?: (session: string, fields: LaunchProposalFields) => string | undefined;
 }
 
 const doneOffer = (done: JobDoneOffer | undefined) => (done ? { done } : {});
@@ -202,7 +208,10 @@ export function attachableOf(reported: readonly { name: string; plan: boolean }[
   ]);
 }
 
-export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalView {
+export function enrichProposal(
+  proposal: LaunchProposalView,
+  versionOf: (fields: LaunchProposalFields) => string = proposalVersion,
+): EnrichedProposalView {
   const { tokens, timeout } = proposal.fields?.budget ?? {};
   const budget = [
     tokens !== undefined && `${formatTokens(tokens)} tokens`,
@@ -214,7 +223,7 @@ export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalVi
     ...proposal,
     label: taskLabel(proposal.request.instruction),
     ...(budget ? { budgetText: budget } : {}),
-    ...(proposal.fields ? { version: proposalVersion(proposal.fields) } : {}),
+    ...(proposal.fields ? { version: versionOf(proposal.fields) } : {}),
   };
 }
 
@@ -359,7 +368,13 @@ export function enrichStatusView(
         doneBlockers(session, asked ?? [], capabilities.inTurn),
       );
       const { inTurn } = capabilities;
-      const led = session.jobs.map((job) => withLeader(job, session.agents, inTurn));
+      const led = session.jobs.map((job) => {
+        const destination = capabilities.destination?.(session.id, job.id);
+        return {
+          ...withLeader(job, session.agents, inTurn),
+          ...(destination ? { destination } : {}),
+        };
+      });
       const jobs = inTurn
         ? led.map((job) => ({
             ...job,
@@ -387,7 +402,11 @@ export function enrichStatusView(
         aside: list?.aside ?? [],
         waitingCount: list?.entries.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
-        proposals: session.proposals.map(enrichProposal),
+        proposals: session.proposals.map((proposal) =>
+          enrichProposal(proposal, (fields) =>
+            proposalVersion(fields, capabilities.destinationMark?.(session.id, fields)),
+          ),
+        ),
         agents: pick(session.agents),
         waiting: pick(session.waiting),
         blocked: pick(session.blocked),

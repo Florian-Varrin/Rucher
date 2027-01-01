@@ -1,5 +1,11 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import type { Deliver, DeliverInput, DestinationInput, KindDefinition } from '@rucher/protocol';
+import type {
+  Deliver,
+  DeliverInput,
+  DestinationInput,
+  DestinationView,
+  KindDefinition,
+} from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 import type { Workspace } from './workspace/workspace.ts';
 
@@ -37,6 +43,13 @@ export interface ProvidedWorkspace {
 }
 
 // How a domain makes the isolated space a server-launched agent works in.
+export interface Retargeted {
+  destination: ProviderData | undefined;
+  changed: boolean;
+  // What stays of the former one, and why.
+  kept: string[];
+}
+
 export interface WorkspaceProvider {
   needed(definition: KindDefinition): boolean;
   // How far the space of an agent launched now would go; undefined without one.
@@ -48,6 +61,20 @@ export interface WorkspaceProvider {
     session: string,
     input: { job?: number | undefined; destination?: DestinationInput | undefined },
   ): Aim | undefined;
+  // Changes where a job delivers, none for the main checkout; refused once work is under way there.
+  retarget(
+    carnet: Carnet,
+    session: string,
+    job: number,
+    destination: DestinationInput | undefined,
+  ): Retargeted;
+  // Changes whenever the branch, its start or its repos do.
+  aimMark(aim: ProviderData): string;
+  aimView(workspace: Workspace | null | undefined, aim: ProviderData): DestinationView;
+  // What to show in place of a folder these applies write such work in.
+  aimLabel(carnet: Carnet, folder: string, applies: readonly number[]): string | undefined;
+  // The folder the work of an agent of such a job goes into, in words.
+  aimFolder(carnet: Carnet, aim: ProviderData, space: string): string;
   // Why a job delivering there cannot take this repo.
   aimProblem(
     carnet: Carnet,

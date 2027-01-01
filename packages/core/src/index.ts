@@ -427,6 +427,12 @@ export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
 export { waitingRows } from './status/waiting.ts';
 export {
+  currentProposalVersion,
+  jobDestinationView,
+  labelledRepo,
+  proposalDestinationMark,
+} from './destination-views.ts';
+export {
   attachableOf,
   enrichAgent,
   enrichProposal,

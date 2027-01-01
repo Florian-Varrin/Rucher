@@ -93,6 +93,7 @@ test('a new destination gets its branch, its folder and agents that start from i
     name: 'feature/cart',
     from: 'config',
     starts: { [f.repo]: start },
+    made: [f.repo],
   });
   expect(f.head(f.repo, 'main')).not.toBe(start);
   expect(git(f.repo, 'branch', '--show-current').trim()).toBe('main');

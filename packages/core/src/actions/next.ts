@@ -32,7 +32,7 @@ import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
 export type NextPick = Pick<NextOptionData, 'type'> &
-  Partial<Pick<NextOptionData, 'kind' | 'target' | 'after'>> & {
+  Partial<Pick<NextOptionData, 'kind' | 'target' | 'after' | 'destination'>> & {
     mode?: AgentMode | undefined;
     mission?: string | undefined;
     repo?: string | undefined;
@@ -64,6 +64,12 @@ const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome =>
   contexts: [],
   ...extra,
 });
+
+export const destinationMoved = (): RucherError =>
+  new RucherError(
+    'PLAN_CHANGED',
+    'Where the job delivers changed since the plan was shown: check it, then approve again',
+  );
 
 function offered(options: readonly NextOptionData[], pick: NextPick): NextOptionData {
   const found = options.find(
@@ -331,6 +337,9 @@ export function nextAction(
 ): NextOutcome {
   const agent = requireOpenAgent(carnet, session, name);
   const option = offered(nextOptions(carnet, session, agent), pick);
+  if (option.type === 'promote' && option.destination !== pick.destination) {
+    throw destinationMoved();
+  }
   switch (option.type) {
     case 'answer':
       return outcome(`${name} has questions for you.`, { open: 'questions' });

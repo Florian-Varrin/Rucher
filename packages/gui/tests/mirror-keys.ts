@@ -16,6 +16,7 @@ export const NO_SCENARIO: Record<string, string> = {
   'server.stop': 'Ends the connection, after which the app reads all again',
   'state.snapshot': READS,
   'state.subscribe': READS,
+  job_destination: 'Writes the job row job_rename writes; its view is read from a git branch',
   'workspace.list': READS,
   'session.list': READS,
   'session.choices': READS,

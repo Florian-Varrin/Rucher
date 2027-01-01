@@ -1,5 +1,8 @@
 import { isAbsolute } from 'node:path';
 import {
+  type DestinationInput,
+  DestinationInputSchema,
+  type DestinationView,
   type Effort,
   type LaunchBrief,
   LaunchBriefSchema,
@@ -54,6 +57,7 @@ import {
 } from '@rucher/render';
 import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
+import { jobDestinationView } from '../destination-views.ts';
 import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
 import { givePermission } from '../permissions.ts';
@@ -380,6 +384,25 @@ const repo = z.string().min(1).optional().describe('When several repos');
 
 const preset = z.string().min(1).optional().describe('Preset, instead of kind');
 
+// Checked at the call: a full schema would not fit the tools' budget.
+const destination = z.unknown().optional().describe('{name,from?,repos?[]}');
+
+function destinationInput(value: unknown): DestinationInput | undefined {
+  if (value === undefined || value === null) return undefined;
+  const parsed = DestinationInputSchema.strict().safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new RucherError(
+    'INVALID_INPUT',
+    'destination is { name, from?, repos? }: name a branch, repos a list',
+  );
+}
+
+function destinationLine(view: DestinationView | undefined): string {
+  if (!view) return '';
+  const place = view.place ? ` · ${view.place}` : '';
+  return [`Destination: ${view.label}${place}`, ...(view.note ? [view.note] : [])].join('\n');
+}
+
 const agentCreate = defineTool({
   name: 'agent_create',
   gesture: { action: 'start', asked: namedAgent },
@@ -388,12 +411,13 @@ const agentCreate = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    "Main only: launch supervisor asked (triage route counts) or job's next step; else launch_propose. Server-run (fork: after your turn).",
+    "Main only: asked launch (triage route counts) or job's next step; else launch_propose. Fork starts after turn.",
   schema: launchSchema.extend({
     isolated: z.literal(false).optional().describe('Isolated kinds: false, no worktree'),
     repo,
     preset,
     sandbox: z.literal(true).optional().describe('Read-only: own writable folder'),
+    destination,
   }),
   run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     const result = carnet.agents.create(
@@ -404,6 +428,7 @@ const agentCreate = defineTool({
         repo: args.repo,
         sandbox: args.sandbox,
         preset: args.preset,
+        destination: destinationInput(args.destination),
         forkUnavailable: runtime?.forkUnavailable?.(sessionId),
         models: runtime?.models?.(sessionId),
         ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
@@ -411,7 +436,12 @@ const agentCreate = defineTool({
       ledBy(carnet, caller) !== undefined,
     );
     const asked = `${args.task}\n${args.mission ?? ''}`;
-    return { text: createAgentText(carnet, sessionId, result, asked), effects: result.effects };
+    let text = createAgentText(carnet, sessionId, result, asked);
+    const { job } = result.agent;
+    if (args.destination && job !== null) {
+      text += `\n${destinationLine(jobDestinationView(carnet, sessionId, job))}`;
+    }
+    return { text, effects: result.effects };
   },
 });
 
@@ -435,6 +465,7 @@ const proposalSchema = z.object({
   budget,
   attachments: launchFields.attachments,
   deliver,
+  destination,
 });
 
 function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFields {
@@ -459,6 +490,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     budget: budgetInput(args.budget),
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
+    destination: destinationInput(args.destination),
   };
 }
 
@@ -484,7 +516,7 @@ const launchPrepare = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'For launch request, or revising open proposal. Only supervisor launches or dismisses it.',
+    'For launch request, or revising a proposal. Supervisor decides. destination null drops.',
   schema: proposalSchema.extend({
     proposal: z.number().int().min(1).describe('Launch request number'),
   }),
@@ -492,7 +524,16 @@ const launchPrepare = defineTool({
     const proposal = carnet.launchProposals.prepare(
       sessionId,
       args.proposal,
-      proposalFields(args),
+      {
+        ...proposalFields(args),
+        // Left out of a revision, it stays; null drops it.
+        ...(args.destination === undefined
+          ? {
+              destination: carnet.launchProposals.require(sessionId, args.proposal).fields
+                ?.destination,
+            }
+          : {}),
+      },
       launchHost(sessionId, runtime),
     );
     return { text: proposalReadyText(proposal.id) };
@@ -505,8 +546,7 @@ const launchPropose = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description:
-    "Launch nobody asked for: your idea, report's Spawn, or unclear. If asked: agent_create.",
+  description: "Unasked launch: your idea, report's Spawn, unclear. If asked: agent_create.",
   schema: proposalSchema.extend({
     kind: z.string().min(1).optional().describe('Required unless preset'),
   }),
@@ -527,7 +567,7 @@ const agentModify = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: "Main only. Send open agent message or human's changes; it works again.",
+  description: "Main only. Send agent a message or human's changes.",
   schema: z.object({
     name: agentName,
     text: z.string().min(1).describe('As agent should read it'),
@@ -595,7 +635,7 @@ const agentUpdate = defineTool({
   caller: 'any',
   readsResources: true,
   description:
-    "Set agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on.",
+    'Set status and note. Forks: running at progress. Main: moves agent_step lacks, blocked_on.',
   schema: z.object({
     name: agentName,
     status: z
@@ -701,7 +741,7 @@ const agentDone = defineTool({
   access: 'write',
   caller: 'agent',
   description:
-    'Forks: last tool action, then one-line reply without results. Copies report, adds questions or findings.',
+    'Forks: last tool action, then one line, no results. Copies report, adds questions, findings.',
   schema: z.object({
     name: agentName,
     report_path: z.string().min(1).describe('Markdown report, absolute path'),
@@ -761,7 +801,7 @@ const discussionPropose = defineTool({
   caller: 'agent',
   modes: SERVER_ONLY,
   description:
-    'Discussion thread only: propose agreed outcome, supervisor confirms. Question: answer; finding: decision (ignored needs a reason).',
+    'Discussion thread: propose outcome to confirm. Question: answer; finding: decision (ignored needs reason).',
   schema: z.object({
     name: agentName,
     item: z.enum(DISCUSSION_ITEMS),
@@ -803,7 +843,7 @@ const agentDrop = defineTool({
   act: counted(on('closed', 'closing', 'an agent', 'closed {n} agents')),
   access: 'write',
   caller: 'main',
-  description: 'Main only. Close agent whose work is committed or abandoned.',
+  description: 'Main only. Close committed or abandoned agent.',
   schema: z.object({
     name: agentName,
     reason: z.string().optional().describe('Why closed, for journal'),
@@ -854,7 +894,7 @@ const agentQuestions = defineTool({
   ),
   access: 'read',
   caller: 'main',
-  description: "Agent's open questions with recommendations and alternatives.",
+  description: "Agent's open questions, with recommendations.",
   schema: z.object({ name: agentName, session }),
   run: (carnet, sessionId, args) => ({
     text: openQuestionsText(carnet, sessionId, args.name),
@@ -891,8 +931,7 @@ const agentInject = defineTool({
   ),
   access: 'write',
   caller: 'main',
-  description:
-    "When asked. Report section for your context ('For the main', plan outline); agent stays open.",
+  description: "When asked. Report section for you ('For the main', plan outline); agent stays.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Another heading to extract'),
@@ -938,8 +977,7 @@ const agentReport = defineTool({
 const agentReportServer = defineTool({
   ...agentReport,
   modes: SERVER_ONLY,
-  description:
-    "When human asks for agent's next action: report summary, to show as is, and steps to follow.",
+  description: "Human asks agent's next action: report summary (show as is), steps.",
 });
 
 const promoteSchema = z.object({
@@ -1015,7 +1053,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue agent as kind in its then; server resumes it, cold too. Review to implement: takes reviewed worktree.',
+    'Main only, when asked. Continue agent as kind in its then. Review to implement keeps worktree.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });
@@ -1027,8 +1065,7 @@ const reviewFindings = defineTool({
   ),
   access: 'read',
   caller: 'main',
-  description:
-    "Review's open findings with routes (reviewer's when given): to decide (deferred last), then to route; last line names next pass.",
+  description: "Review's open findings with routes: to decide (deferred last), then to route.",
   schema: z.object({
     name: agentName,
     all: z.boolean().optional().describe('Also decided ones'),
@@ -1050,7 +1087,7 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (stays open) or ignored (with reason). Pass 2: sent, fixed (in main), promoted (reviewer fixes once promoted), spawned (agent and kind) or ignored. discuss keeps it open. With none open review closes; override leaving one reopens it.',
+    'Main only. Decide findings. Pass 1: fix, deferred or ignored (reason). Pass 2: sent, fixed (in main), promoted (reviewer fixes), spawned (agent, kind), ignored. discuss keeps open. None open closes review; override to open reopens.',
   schema: z.object({
     name: agentName,
     decisions: z
@@ -1205,8 +1242,7 @@ const queueReorder = defineTool({
   act: said('reordered the queue', 'reordering the queue'),
   access: 'write',
   caller: 'main',
-  description:
-    'Main only, when asked. Pin agents first in Waiting on the user, until status changes.',
+  description: 'Main only, when asked. Pin agents first in Waiting on user.',
   schema: z.object({
     names: z.array(agentName).min(1).describe('In handling order'),
   }),
@@ -1225,7 +1261,7 @@ const tableSet = defineTool({
   act: said('set the Main line', 'setting the Main line'),
   access: 'write',
   caller: 'main',
-  description: 'Set Main line: what you handle, and next human action once turn ends.',
+  description: 'Set Main line: your work, next human action after turn.',
   schema: z.object({
     text: z.string().min(1).describe('Under 60 chars, no paths or backticks'),
     status: z.enum(USER_ACTION_STATUSES).optional().describe('Default discussing'),
@@ -1243,7 +1279,7 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Fork's step: answered → apply or review (running if blocked), applying, applied → test, tested, committed (needs commit) → closed (apply for a PR), pushed, pr (link) → closed, dropped (note = reason) → closed, sent_back (loop round back to previous agent; note = additions), later (queue end), later_after (until `after` hands in or closes, then first).",
+    "Fork's step: answered → apply or review (running if blocked), applying, applied → test, tested, committed (needs commit) → closed (apply for PR), pushed, pr (link) → closed, dropped (note: reason) → closed, sent_back (loop to previous agent; note: additions), later (queue end), later_after (waits for `after`, then first).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
@@ -1368,7 +1404,7 @@ const logEvent = defineTool({
   act: said('wrote to the journal', 'writing to the journal', 'wrote {n} journal events'),
   access: 'write',
   caller: 'any',
-  description: 'Journal event outside agent tools, which log their own.',
+  description: 'Journal event no agent tool logs.',
   schema: z.object({
     type: z.enum(LOGGABLE_EVENT_TYPES),
     agent: z.string().optional(),
@@ -1419,8 +1455,7 @@ const sessionList = defineTool({
   act: said('listed the sessions', 'listing the sessions'),
   access: 'read',
   caller: 'any',
-  description:
-    'Workspace sessions, latest first, with activity (running, waiting, idle) and age (recent, past, dormant, archived).',
+  description: 'Workspace sessions, latest first, with activity and age.',
   schema: z.object({
     include_temp: z.boolean().optional(),
     include_archived: z.boolean().optional(),
@@ -1466,8 +1501,7 @@ const sessionResumeInfo = defineTool({
   act: said("read the session's state", "reading the session's state"),
   access: 'read',
   caller: 'main',
-  description:
-    'Full state of session (default this one): status view, last events, resume command.',
+  description: 'Session state (default this one): status, last events, resume command.',
   schema: z.object({
     name: z.string().trim().min(1).optional().describe('Name, id or id prefix'),
   }),
@@ -1545,7 +1579,7 @@ const jobStart = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: 'Main only: steps the human spelled out. Else a plan agent.',
+  description: 'Main only: steps human spelled out. Else plan agent.',
   schema: z.object({
     title: z.string().min(1).describe(`${JOB_TITLE_MAX} chars max`),
     steps: z
@@ -1556,6 +1590,7 @@ const jobStart = defineTool({
       ),
     words: z.string().min(1).describe('Their request, verbatim'),
     brief: z.string().optional(),
+    destination,
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const { text, result, effects } = carnet.jobs.start(sessionId, {
@@ -1563,6 +1598,7 @@ const jobStart = defineTool({
       title: args.title,
       steps: args.steps,
       handover: { words: args.words, source: 'message' },
+      destination: destinationInput(args.destination),
       host: {
         models: runtime?.models?.(sessionId),
         forkUnavailable: runtime?.forkUnavailable?.(sessionId),
@@ -1574,7 +1610,10 @@ const jobStart = defineTool({
     if ('problems' in result) {
       throw new RucherError('INVALID_INPUT', jobRefusedText(result.problems));
     }
-    return { text: text!, effects };
+    const line = args.destination
+      ? `\n${destinationLine(jobDestinationView(carnet, sessionId, result.job))}`
+      : '';
+    return { text: text! + line, effects };
   },
 });
 
@@ -1610,6 +1649,33 @@ const jobRename = defineTool({
   run: (carnet, sessionId, args) => {
     const job = carnet.jobs.rename(sessionId, findJob(carnet, sessionId, args.job), args.title);
     return { text: `Job ${job.id} is now "${job.title}"` };
+  },
+});
+
+const jobDestination = defineTool({
+  name: 'job_destination',
+  act: said('set a destination', 'setting a destination', 'set {n} destinations'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: "Main only, asked. Job's branch; none: main folder.",
+  schema: z.object({ job: jobRef, destination }),
+  run: (carnet, sessionId, args) => {
+    const job = findJob(carnet, sessionId, args.job);
+    const result = carnet.jobs.setDestination(sessionId, job, destinationInput(args.destination));
+    const open = result.changed
+      ? carnet.agents.list(sessionId).filter((agent) => agent.job === job)
+      : [];
+    const where = result.view ? destinationLine(result.view) : 'Destination: none, the main folder';
+    const lines = [
+      `Job ${job} "${result.title}"`,
+      where,
+      ...result.kept,
+      ...(open.length
+        ? [`Tell ${open.map((agent) => agent.name).join(', ')}: started with the former one`]
+        : []),
+    ];
+    return { text: lines.join('\n') };
   },
 });
 
@@ -1806,7 +1872,7 @@ const refAdd = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: "Add reference document to session or open agent's brief.",
+  description: "Add reference doc to session or agent's brief.",
   schema: z.object({
     path: z.string().min(1).describe('Absolute path'),
     name: agentName.optional().describe('Agent: its brief only'),
@@ -1943,6 +2009,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   jobStart,
   jobAllow,
   jobRename,
+  jobDestination,
   jobDone,
   agentInterrupt,
   agentResume,

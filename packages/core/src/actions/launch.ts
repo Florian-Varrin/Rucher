@@ -61,7 +61,7 @@ import {
   reportsDirectory,
 } from '@rucher/system';
 import { withMission } from '../brief.ts';
-import { proposalVersion } from '../proposal-version.ts';
+import { currentProposalVersion } from '../destination-views.ts';
 import { keptReportPath } from '../report.ts';
 import { freeSandbox } from '../sandbox.ts';
 import { type StepChain } from '@rucher/carnet';
@@ -344,10 +344,11 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
   if (!(input.kind ?? input.preset ?? kept.kind ?? kept.preset) && problem) {
     throw new RucherError('INVALID_INPUT', problem);
   }
-  if (input.proposalVersion !== undefined && input.proposalVersion !== proposalVersion(kept)) {
+  const read = input.proposalVersion;
+  if (read !== undefined && read !== currentProposalVersion(carnet, session, kept)) {
     throw new RucherError(
       'LAUNCH_PROPOSAL_CHANGED',
-      `The session changed launch proposal ${input.proposal} since it was read: check it, then launch again`,
+      `The session changed launch proposal ${input.proposal}, or where its job delivers, since it was read: check it, then launch again`,
     );
   }
   const stored = { ...kept };

@@ -10,7 +10,7 @@ import {
 } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import { outsideCopy } from '../data-home.ts';
-import { destinationFolders, destinationOf } from './destination.ts';
+import { type Destination, destinationFolders, destinationOf } from './destination.ts';
 import { dropRecord, goneKept, present, type UnderWay, underWays } from './under-way.ts';
 import { guarded, holdsOnlyCopy } from './work-in.ts';
 import { branchPrefix } from './worktree-name.ts';
@@ -190,26 +190,27 @@ function ignoredIn(folder: string): string[] {
     .filter((entry) => entry && !entry.slice(0, -1).includes('/'));
 }
 
-// Only the folder goes: the branch is the job's delivery.
-function cleanDestinationFolder(
+interface FolderRemoval {
+  // What needs the folder, which then stays.
+  reasons: string[];
+  // What goes with it unseen.
+  ignored: string[];
+}
+
+// Removes a destination's folder unless something needs it.
+function removeFolderUnlessNeeded(
   carnet: Carnet,
-  report: (line: string) => void,
   repo: string,
   worktree: Worktree,
   held: Destinations,
   dryRun: boolean | undefined,
-): void {
-  const branch = worktree.branch ?? worktree.underWay?.branch;
-  const what = `the folder ${worktree.path}${branch ? ` of ${branch}` : ''}`;
+): FolderRemoval {
   const path = realPath(worktree.path);
+  const foreign =
+    outsideCopy(carnet, 'the repo', repo) ?? outsideCopy(carnet, 'the folder', worktree.path);
+  if (foreign) return { reasons: [foreign], ignored: [] };
   let taken = false;
   try {
-    const foreign =
-      outsideCopy(carnet, 'the repo', repo) ?? outsideCopy(carnet, 'the folder', worktree.path);
-    if (foreign) {
-      report(`kept ${what}: ${foreign}`);
-      return;
-    }
     // Held from the checks to the removal, so no apply starts writing in between.
     if (!dryRun) {
       taken = carnet.applies.lock({
@@ -221,24 +222,99 @@ function cleanDestinationFolder(
     const busy = dryRun ? carnet.applies.repo(path).lock : !taken;
     const reasons = folderKeepReasons(carnet, repo, worktree, held);
     if (busy) reasons.push('an apply holds its lock');
-    if (reasons.length) {
-      report(`kept ${what}: ${reasons.join(', ')}`);
-      return;
-    }
+    if (reasons.length) return { reasons, ignored: [] };
     const ignored = ignoredIn(worktree.path);
-    const also = ignored.length ? `; also removed: ${ignored.join(', ')}` : '';
-    if (dryRun) {
-      report(`would remove ${what}, the branch stays${also}`);
-      return;
+    if (!dryRun) {
+      if (worktree.underWay) dropRecord(repo, worktree.path);
+      else removeWorktree(repo, worktree, false);
     }
-    if (worktree.underWay) dropRecord(repo, worktree.path);
-    else removeWorktree(repo, worktree, false);
-    report(`removed ${what}, the branch stays${also}`);
-  } catch (error) {
-    report(`could not remove ${what}: ${(error as Error).message}`);
+    return { reasons, ignored };
   } finally {
     if (taken) carnet.applies.release([path]);
   }
+}
+
+// Only the folder goes: the branch is the job's delivery.
+function cleanDestinationFolder(
+  carnet: Carnet,
+  report: (line: string) => void,
+  repo: string,
+  worktree: Worktree,
+  held: Destinations,
+  dryRun: boolean | undefined,
+): void {
+  const branch = worktree.branch ?? worktree.underWay?.branch;
+  const what = `the folder ${worktree.path}${branch ? ` of ${branch}` : ''}`;
+  try {
+    const { reasons, ignored } = removeFolderUnlessNeeded(carnet, repo, worktree, held, dryRun);
+    const also = ignored.length ? `; also removed: ${ignored.join(', ')}` : '';
+    if (reasons.length) report(`kept ${what}: ${reasons.join(', ')}`);
+    else report(`${dryRun ? 'would remove' : 'removed'} ${what}, the branch stays${also}`);
+  } catch (error) {
+    report(`could not remove ${what}: ${(error as Error).message}`);
+  }
+}
+
+export interface Released {
+  // Why a former branch or folder stays.
+  kept: string[];
+  // Makes the removed branches again.
+  restore(): void;
+}
+
+/**
+ * Takes back, in each of these repos, the folder and the branch made for a destination, when they
+ * hold nothing and nothing else uses them.
+ */
+export function releaseDestination(
+  carnet: Carnet,
+  destination: Destination,
+  repos: readonly string[],
+  // Those at work that were told to read its folders.
+  readers: readonly string[],
+): Released {
+  const workspace = carnet.workspace!;
+  const { name } = destination;
+  const kept: string[] = [];
+  const removed: (() => void)[] = [];
+  const held = destinations(carnet);
+  const others = carnet.jobs.destinations().map((job) => destinationOf(job)!);
+  for (const repo of repos) {
+    const start = destination.starts[repo]!;
+    const leaf = basename(repo);
+    try {
+      const ref = `refs/heads/${name}`;
+      const tip = git(repo, ['for-each-ref', '--format=%(objectname)', ref]).trim();
+      if (!tip) continue;
+      if (tip !== start) {
+        kept.push(`kept ${name} in ${leaf}: it holds commits`);
+        continue;
+      }
+      const holder = listWorktrees(repo).find(
+        (tree) => tree.branch === name || tree.underWay?.branch === name,
+      );
+      if (holder) {
+        const ours = strictlyInside(realPath(holder.path), realPath(destinationFolders(workspace)));
+        const reasons = !ours
+          ? ['it is checked out in a folder Rucher did not make']
+          : readers.length
+            ? [`${readers.join(', ')} at work there`]
+            : removeFolderUnlessNeeded(carnet, repo, holder, held, false).reasons;
+        if (reasons.length) {
+          kept.push(`kept ${name} in ${leaf} and ${holder.path}: ${reasons.join(', ')}`);
+          continue;
+        }
+      }
+      const shared = others.some((other) => other.name === name && other.starts[repo]);
+      const made = destination.made?.includes(repo);
+      if (!made || shared || outsideCopy(carnet, 'the repo', repo)) continue;
+      git(repo, ['update-ref', '-d', ref, start]);
+      removed.push(() => git(repo, ['branch', '--no-track', name, start]));
+    } catch (error) {
+      kept.push(`kept ${name} in ${leaf}: ${(error as Error).message}`);
+    }
+  }
+  return { kept, restore: () => removed.splice(0).forEach((undo) => undo()) };
 }
 
 export function gitCleanup(

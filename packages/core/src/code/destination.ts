@@ -1,6 +1,14 @@
-import { type DestinationInput, RucherError } from '@rucher/protocol';
-import type { ProviderData } from '@rucher/carnet';
-import { exists, git, realPath, rm, SystemError, worktreesDirectory } from '@rucher/system';
+import { type DestinationInput, type DestinationView, RucherError } from '@rucher/protocol';
+import { deliverOf, type ProviderData } from '@rucher/carnet';
+import {
+  exists,
+  git,
+  realPath,
+  rm,
+  strictlyInside,
+  SystemError,
+  worktreesDirectory,
+} from '@rucher/system';
 import { basename, join, resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
@@ -15,6 +23,8 @@ const DestinationSchema = z.object({
   from: z.string().optional(),
   // By repo path, the commit the branch held when the job took it.
   starts: z.record(z.string(), z.string()).default({}),
+  // The repos where the branch was created for the job.
+  made: z.array(z.string()).optional(),
 });
 export type Destination = z.infer<typeof DestinationSchema>;
 
@@ -88,6 +98,11 @@ function inspect(
   return { repo, commit: start, missing: !held };
 }
 
+/** Refused when the repo's branch is not at `from`. */
+export function requireAt(carnet: Carnet, repo: string, name: string, from: string): void {
+  inspect(carnet, repo, { name, from });
+}
+
 export type Aimed = Pick<Destination, 'name' | 'from'> & { starts?: Destination['starts'] };
 
 /** Why the job cannot take its destination in this repo; undefined when it has or can. */
@@ -156,6 +171,65 @@ export function destinationText(
     `The job works on branch ${name}: read each repo in the folder given here, and never write in it.`,
     ...folderLines(workspace, destination),
   ].join('\n');
+}
+
+/** The job's destination as a client shows it: where the work of each repo it took lands. */
+export function destinationView(
+  workspace: Workspace | null | undefined,
+  destination: Destination,
+): DestinationView {
+  const { name } = destination;
+  const places: string[] = [];
+  const notes: string[] = [];
+  for (const repo of workspace?.repos ?? []) {
+    if (!destination.starts[repo.path]) continue;
+    try {
+      const { folder } = destinationRead(repo.path, destination);
+      if (!folder) {
+        places.push(`${repo.name} · no folder yet`);
+      } else if (folder === topLevel(repo.path)) {
+        places.push(`${repo.name} · main folder`);
+        notes.push(
+          `${name} is already checked out in the main folder of ${repo.name}: the work lands there`,
+        );
+      } else if (strictlyInside(folder, realPath(destinationFolders(workspace!)))) {
+        places.push(`${repo.name} · its own worktree`);
+      } else {
+        places.push(`${repo.name} · ${folder}`);
+        notes.push(`${name} is already checked out in ${folder}: the work lands there`);
+      }
+    } catch {
+      places.push(`${repo.name} · not readable`);
+    }
+  }
+  return {
+    label: name,
+    ...(places.length ? { place: places.join(', ') } : {}),
+    ...(notes.length ? { note: notes.join('. ') } : {}),
+  };
+}
+
+// An apply not prepared yet has no ref of its own.
+function branchAimed(carnet: Carnet, apply: number): string | undefined {
+  const agent = carnet.agents.byId(carnet.applies.agentId(apply)!);
+  if (agent?.job == null || deliverOf(agent)?.target !== 'task') return undefined;
+  return destinationOf(carnet.jobs.require(agent.session, agent.job))?.name;
+}
+
+/** What to show in place of a folder the work of a destination is applied in. */
+export function destinationLabel(
+  carnet: Carnet,
+  folder: string,
+  applies: readonly number[],
+): string | undefined {
+  for (const id of applies) {
+    const data = carnet.applies.providerData(id, folder) as { ref?: string } | undefined;
+    const branch = data?.ref?.replace('refs/heads/', '') ?? branchAimed(carnet, id);
+    if (!branch) continue;
+    const repo = repoOfFolder(carnet.workspace, folder)?.name ?? basename(folder);
+    return `${repo} on ${branch}`;
+  }
+  return undefined;
 }
 
 /** What a target on the session's own code means for a job with a destination. */
@@ -235,7 +309,7 @@ function createBranch(repo: string, name: string, commit: string): () => void {
   };
 }
 
-function named(workspace: Workspace, repo: string): string {
+export function namedRepo(workspace: Workspace, repo: string): string {
   const found = workspace.repos.find(
     (candidate) => candidate.name === repo || candidate.path === resolve(repo),
   );
@@ -284,7 +358,7 @@ export function takeDestination(
     );
   }
   const repos = input.repos
-    ? input.repos.map((repo) => named(workspace, repo))
+    ? input.repos.map((repo) => namedRepo(workspace, repo))
     : held
       ? []
       : [workspace.repos[0]!.path];
@@ -307,11 +381,16 @@ export function takeIn(carnet: Carnet, held: Destination, repos: readonly string
     failed(error);
   }
   const starts = Object.fromEntries(found.map(({ repo, commit }) => [repo, commit]));
+  const created = [
+    ...(held.made ?? []),
+    ...found.filter((one) => one.missing).map((one) => one.repo),
+  ];
   return {
     destination: {
       name: held.name,
       ...(held.from === undefined ? {} : { from: held.from }),
       starts: { ...held.starts, ...starts },
+      ...(created.length ? { made: created } : {}),
     },
     discard,
   };

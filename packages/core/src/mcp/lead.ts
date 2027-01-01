@@ -139,6 +139,11 @@ const inJob = (args: Args, bound: Bound) => {
   args.job ??= bound.job;
 };
 
+// Where a job delivers is the session's to set.
+const sessionOnly: Rule = (_value, bound) => {
+  bound.refuse(sessionGesture(bound.lead.name, bound.job, 'setting a destination'));
+};
+
 const launched: Record<string, Rule> = {
   name: newName,
   task: free,
@@ -160,6 +165,7 @@ const launched: Record<string, Rule> = {
   load: free,
   level: free,
   repo: free,
+  destination: sessionOnly,
 };
 
 const onAgent = (params: Record<string, Rule> = {}): ToolRules => ({

@@ -55,7 +55,11 @@ import {
   jobCommittedAnswer,
   jobDoneAnswer,
   JOB_DONE_UNSAID,
+  currentProposalVersion,
+  jobDestinationView,
+  proposalDestinationMark,
   jobDoneOffer,
+  labelledRepo,
   readingAgentsOnce,
   jobEndedAlready,
   blockedCauses,
@@ -181,6 +185,7 @@ import {
   type PendingItem,
   type RoomView,
   type SpecHolder,
+  type LaunchProposalFields,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import {
@@ -955,7 +960,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         owner: carnet.applies.agentId(entry.id)!,
       };
     });
-    return { ...repo, queue, stack };
+    return labelledRepo(carnet, { ...repo, queue, stack });
   }
 
   function onItsOwn(carnet: Carnet, entry: ApplyEntry): { onItsOwn?: string } {
@@ -1649,9 +1654,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             applies && runsAgents(carnet, session)
               ? jobDoneOffer(carnet, session, job, endJobs.underWay(session, job))
               : undefined;
+          const destination = (session: string, job: number) =>
+            jobDestinationView(carnet, session, job);
+          const destinationMark = (session: string, fields: LaunchProposalFields) =>
+            proposalDestinationMark(carnet, session, fields);
           return enrichStatusView(
             carnet.status.view({ all: true, overlays }),
-            { ...capabilities, jobDone },
+            { ...capabilities, jobDone, destination, destinationMark },
             (id) => runners.waiting(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
@@ -2417,7 +2426,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(models.length ? { models } : {}),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { proposal: enrichProposal(launchProposalView(prepared)) };
+      const versionOf = (stored: LaunchProposalFields) =>
+        currentProposalVersion(carnet, session.id, stored);
+      return { proposal: enrichProposal(launchProposalView(prepared), versionOf) };
     },
     'launch.dismiss': (params: MethodParams<'launch.dismiss'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);

@@ -31,6 +31,8 @@ The server never takes back by itself what the history already holds some of: it
 
 ## What an apply writes
 
+For a job with a [destination](jobs.md#a-jobs-destination), everything below happens in the folder that has its branch, which `apply.status` names by `label`. Nothing is merged or pushed. A session handed over to the terminal applies by hand: its next steps name that folder.
+
 An apply writes in your checkout, uncommitted, beside your own uncommitted work, without touching your index or staged changes:
 
 - An agent applied again brings only what changed in its worktree since its last apply.

@@ -212,6 +212,8 @@ export const NextOptionSchema = z.object({
   round: z.object({ used: count, rounds: count }).optional(),
   // What the supervisor confirms before it starts.
   confirm: z.string().optional(),
+  // promote from a plan: where its job delivers as offered, handed back with the option.
+  destination: z.string().optional(),
 });
 export type NextOptionData = z.infer<typeof NextOptionSchema>;
 

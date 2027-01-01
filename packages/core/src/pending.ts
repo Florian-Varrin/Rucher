@@ -16,6 +16,7 @@ import {
   type PendingOption,
   type PendingPermission,
   type ApplyEntry,
+  type LaunchProposalFields,
 } from '@rucher/protocol';
 import {
   APPLY_LABELS,
@@ -76,6 +77,7 @@ import {
   PENDING_WHAT,
   PERMISSION_CAUSES,
   proposalTitle,
+  proposedDestinationView,
   proposedOutcome,
   routeLabel,
   SESSION_SPEAKER,
@@ -95,6 +97,7 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
+import { aimedJobOfProposal, jobDestinationMark, jobDestinationView } from './destination-views.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import {
   applyChoices,
@@ -355,8 +358,8 @@ function findingEntries(scope: Scope, agent: Agent): Entry[] {
     });
 }
 
-export const nextOptionId = ({ type, kind, after, target }: NextOptionData): string =>
-  ['next', type, kind ?? after ?? target].filter(Boolean).join(':');
+export const nextOptionId = ({ type, kind, after, target, destination }: NextOptionData): string =>
+  ['next', type, kind ?? after ?? target, destination].filter(Boolean).join(':');
 
 function promotionAsk(scope: Scope, agent: Agent, next: NextOptionData): PendingOption['ask'] {
   let needs: ReturnType<typeof promotionNeeds>;
@@ -482,14 +485,16 @@ function planOption(
   agent: Agent,
   plan: PlanChoice,
   offered: readonly PendingOption[],
+  destination: string | undefined,
 ): PendingOption | undefined {
+  const approve = `${APPROVE_OPTION}${destination ? `${destination}:` : ''}${plan.version}`;
   if (plan.approvable?.noRepo) {
-    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+    return option(approve, approveStepsLabel(plan.approvable.steps), {
       unavailable: true,
     });
   }
   if (plan.approvable) {
-    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+    return option(approve, approveStepsLabel(plan.approvable.steps), {
       recommended: plan.several || !offered.some((entry) => entry.recommended),
     });
   }
@@ -516,6 +521,10 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   if (scope.judging) {
     return { ...head, title: '', text: '', note: null, options: [], freeText: null, detail: null };
   }
+  const destination =
+    type === 'plan' && agent.job !== null
+      ? jobDestinationView(scope.carnet, scope.session, agent.job)
+      : undefined;
   const promotions = options.filter((item) => item.type === 'promote');
   const plan =
     type === 'plan' ? planChoice(scope.carnet, scope.session, agent, scope.host) : undefined;
@@ -535,7 +544,11 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
       option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: !plan?.several }),
     );
   }
-  const steps = plan && planOption(agent, plan, offered);
+  const mark =
+    plan && agent.job !== null
+      ? jobDestinationMark(scope.carnet, scope.session, agent.job)
+      : undefined;
+  const steps = plan && planOption(agent, plan, offered, mark);
   const spec =
     agent.status === 'review' && isSpecAgent(agent) ? scope.carnet.specs.pending(agent) : undefined;
   if (spec) {
@@ -562,6 +575,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     (stuck && noRepoPromoteText(stuck.kind!, scope.carnet.workspace!.name));
   return {
     ...head,
+    ...(destination ? { destination } : {}),
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
     text: spec
       ? spec.text
@@ -779,6 +793,19 @@ function agentEntries(scope: Scope, agent: Agent): Entry[] {
   return later ? entries.map((entry) => ({ ...entry, later })) : entries;
 }
 
+// A job that delivers to a branch takes the launch there, whatever the proposal says.
+function proposalDestination(
+  { carnet, session }: Scope,
+  fields: LaunchProposalFields,
+): Pick<PendingItem, 'destination'> {
+  const job = aimedJobOfProposal(carnet, session, fields);
+  const destination =
+    job === undefined
+      ? fields.destination && proposedDestinationView(fields.destination)
+      : jobDestinationView(carnet, session, job);
+  return destination ? { destination } : {};
+}
+
 function proposalEntries(scope: Scope): Entry[] {
   return scope.carnet.launchProposals
     .open(scope.session)
@@ -794,6 +821,7 @@ function proposalEntries(scope: Scope): Entry[] {
           author: 'session',
           agent: null,
           job: jobOf(scope, fields.job),
+          ...proposalDestination(scope, fields),
           title: proposalTitle(fields.name),
           text: taskLabel(fields.task),
           note: proposal.problem,

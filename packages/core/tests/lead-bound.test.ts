@@ -64,6 +64,7 @@ function setup() {
 
 // The tools that are the session's, or an agent's, to call.
 const REFUSED = [
+  'job_destination',
   'job_start',
   'job_allow',
   'launch_prepare',
@@ -137,6 +138,8 @@ function outside(other: number): [tool: string, param: string, args: object][] {
       { name: 'n', attachments: [{ type: 'for_main', agent: 'apart' }] },
     ],
     ['agent_promote', 'new_name', { name: 'alpha', new_name: 'apart' }],
+    ['agent_create', 'destination', { ...launch, name: 'x', destination: { name: 'b' } }],
+    ['launch_propose', 'destination', { ...launch, name: 'x', destination: { name: 'b' } }],
     ['agent_promote', 'target', { name: 'alpha', target: 'apart' }],
     ['agent_promote', 'isolated', { name: 'alpha', isolated: '/elsewhere' }],
     ['agent_step', 'after', { name: 'alpha', step: 'later_after', after: 'apart' }],
