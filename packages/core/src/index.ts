@@ -522,6 +522,14 @@ export {
   globalConfig,
   resolvedConfig,
 } from './config.ts';
+export { globalConfigProblem } from './config-store.ts';
+export {
+  inspectSettingsFile,
+  settingsList,
+  settingsReset,
+  settingsSet,
+  settingsUndo,
+} from './settings.ts';
 export {
   effectiveRun,
   followedSensors,

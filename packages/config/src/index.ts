@@ -102,11 +102,17 @@ export * from './spec-sections.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,
+  type GlobalConfigRead,
+  inspectGlobalConfig,
   loadGlobalConfig,
+  parseGlobalText,
   obsoleteFileWarnings,
   readJson,
   workspaceConfig,
 } from './load.ts';
+export { jsonErrorLine, jsonProblem, type JsonProblem } from './json.ts';
+export { lastValidGlobalPath, lastValidWorkspacePath, readLastValid } from './last-valid.ts';
+export { editJsonKey, readJsonKey, REMOVE } from './edit.ts';
 export {
   CONFIG_LEVELS,
   type ConfigLevel,

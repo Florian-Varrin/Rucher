@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, rmSync, watch } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  watch,
+} from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type AgentEffect,
@@ -2518,7 +2527,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     ...definitionHandlers(env),
-    ...settingsHandlers(),
+    ...settingsHandlers(env, (workspace) => {
+      broadcast('settings.changed', { workspace }, true);
+    }),
     ...presetHandlers(
       env,
       () =>
@@ -2962,15 +2973,54 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let settling: NodeJS.Timeout | undefined;
   const { config } = rucherPaths(env);
   let settings: ReturnType<typeof watch> | undefined;
+  const linked: ReturnType<typeof watch>[] = [];
+  const touched = new Set<string | null>();
   const unwatched = (error: Error) => log.write(`settings not watched: ${error.message}`);
+  const note = (filename: string) => {
+    if (!filename || filename === 'config.json' || filename.endsWith('/config.json')) {
+      touched.add(null);
+    }
+    const workspace = /(?:^|\/)workspaces\/([^/]+)\/workspace\.json$/.exec(filename)?.[1];
+    if (workspace) touched.add(workspace);
+  };
+  const announce = () => {
+    settingsChanged();
+    const pages = touched.size ? [...touched] : [null];
+    touched.clear();
+    for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+  };
+  const watchLinked = (path: string, workspace: string | null) => {
+    try {
+      if (!lstatSync(path).isSymbolicLink()) return;
+      const real = realpathSync(path);
+      const watcher = watch(dirname(real), { persistent: false }, () => {
+        touched.add(workspace);
+        clearTimeout(settling);
+        settling = setTimeout(announce, 100);
+        settling.unref();
+      });
+      watcher.on('error', unwatched);
+      linked.push(watcher);
+    } catch {
+      // A dangling or unreadable link is left to the next write.
+    }
+  };
   try {
     mkdirSync(config, { recursive: true });
-    settings = watch(config, { recursive: true, persistent: false }, () => {
+    settings = watch(config, { recursive: true, persistent: false }, (_event, filename) => {
+      note(filename ? String(filename) : '');
       clearTimeout(settling);
-      settling = setTimeout(settingsChanged, 100);
+      settling = setTimeout(announce, 100);
       settling.unref();
     });
     settings.on('error', unwatched);
+    watchLinked(join(config, 'config.json'), null);
+    const workspaces = join(config, 'workspaces');
+    if (existsSync(workspaces)) {
+      for (const name of readdirSync(workspaces)) {
+        watchLinked(join(workspaces, name, 'workspace.json'), name);
+      }
+    }
   } catch (error) {
     unwatched(error as Error);
   }
@@ -3204,6 +3254,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(presetPoll);
       clearInterval(applyPoll);
       settings?.close();
+      for (const watcher of linked) watcher.close();
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);

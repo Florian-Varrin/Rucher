@@ -18,6 +18,7 @@ import {
   resolveWorkspace,
   sessionWorkspaceName,
 } from '../src/index.ts';
+import { writeWorkspaceSpecs } from '../src/workspace/workspace.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
 function setup() {
@@ -125,6 +126,131 @@ test('addWorkspaceRepo and removeWorkspaceRepo keep the other fields of workspac
   expect(codeOf(() => removeWorkspaceRepo('shop', api, env))).toBe('REPO_NOT_FOUND');
 });
 
+test('adding or removing a repo leaves a workspace with an unknown profile alone', () => {
+  const { api, web, env } = setup();
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  const file = join(workspace.definition, 'workspace.json');
+  const live = `${JSON.stringify(
+    {
+      ...JSON.parse(readFileSync(file, 'utf8')),
+      autonomy: 'nope',
+      repos: [
+        { path: web, name: 'web' },
+        { path: api, name: 'api' },
+      ],
+    },
+    null,
+    2,
+  )}\n`;
+  writeFileSync(file, live);
+  expect(loadWorkspace('shop', env).configHeld).toBe(true);
+  expect(codeOf(() => addWorkspaceRepo('shop', web, env))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(live);
+  expect(codeOf(() => removeWorkspaceRepo('shop', api, env))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(live);
+});
+
+test('attaching or detaching a spec folder leaves a workspace with an unknown profile alone', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), specs: ['/s1', '/s2'] }, null, 2)}\n`,
+  );
+  loadWorkspace('shop', env);
+  const live = `${JSON.stringify(
+    { ...JSON.parse(readFileSync(file, 'utf8')), autonomy: 'nope', specs: ['/s1', '/s2', '/s3'] },
+    null,
+    2,
+  )}\n`;
+  writeFileSync(file, live);
+  const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
+  try {
+    expect(codeOf(() => carnet.specs.attachToWorkspace({ path: '/s4' }))).toBe('CONFIG_INVALID');
+    expect(readFileSync(file, 'utf8')).toBe(live);
+    expect(codeOf(() => carnet.specs.detachFromWorkspace({ path: '/s1' }))).toBe('CONFIG_INVALID');
+    expect(readFileSync(file, 'utf8')).toBe(live);
+  } finally {
+    carnet.close();
+  }
+});
+
+test('adding or removing a repo leaves a broken workspace.json alone', () => {
+  const { api, web, env } = setup();
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  const file = join(workspace.definition, 'workspace.json');
+  const broken = `${JSON.stringify(
+    { ...JSON.parse(readFileSync(file, 'utf8')), branches: { prefix: 'hand/' } },
+    null,
+    2,
+  ).replace(/\n}\s*$/, ',\n}\n')}`;
+  writeFileSync(file, broken);
+  expect(codeOf(() => addWorkspaceRepo('shop', web, env))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(broken);
+  expect(codeOf(() => removeWorkspaceRepo('shop', api, env))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(broken);
+});
+
+test('writeWorkspaceSpecs refuses a broken workspace.json', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), specs: ['/hand'] }, null, 2)}\n`,
+  );
+  loadWorkspace('shop', env);
+  const trailing = readFileSync(file, 'utf8').replace(/\n}\s*$/, ',\n}\n');
+  writeFileSync(file, trailing);
+  expect(codeOf(() => writeWorkspaceSpecs(workspace.definition, ['/new']))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(trailing);
+  const open = '{ "apply": { "check": "x" }, "specs": ["/hand"]';
+  writeFileSync(file, open);
+  expect(codeOf(() => writeWorkspaceSpecs(workspace.definition, []))).toBe('CONFIG_INVALID');
+  expect(readFileSync(file, 'utf8')).toBe(open);
+});
+
+test('a repaired profile is read again without touching workspace.json', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), autonomy: 'mine' }),
+  );
+  expect(loadWorkspace('shop', env).configProblem).toContain('no profile named mine');
+  mkdirSync(join(workspace.definition, 'profiles'), { recursive: true });
+  writeFileSync(join(workspace.definition, 'profiles', 'mine.md'), '---\nname: mine\n---\n');
+  const repaired = loadWorkspace('shop', env);
+  expect(repaired.configProblem).toBeUndefined();
+  expect(repaired.config.get('autonomy.profile')).toBe('mine');
+});
+
+test('a repaired global profile does not keep a healthy workspace broken', () => {
+  const { env } = setup();
+  createWorkspace('shop', { env });
+  const global = join(rucherPaths(env).config, 'config.json');
+  mkdirSync(rucherPaths(env).config, { recursive: true });
+  writeFileSync(global, JSON.stringify({ autonomy: 'nope' }));
+  expect(loadWorkspace('shop', env).configProblem).toBeUndefined();
+  writeFileSync(global, JSON.stringify({ autonomy: 'off' }));
+  expect(loadWorkspace('shop', env).configProblem).toBeUndefined();
+});
+
+test('a repos entry without a path keeps the last valid copy', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), repos: [{ pth: 'x' }] }),
+  );
+  const loaded = loadWorkspace('shop', env);
+  expect(loaded.configHeld).toBe(true);
+  expect(loaded.repos).toEqual(workspace.repos);
+});
+
 test('workspace.json carries config keys, validated when the workspace loads', () => {
   const { env } = setup();
   const workspace = createWorkspace('shop', { env });
@@ -137,14 +263,21 @@ test('workspace.json carries config keys, validated when the workspace loads', (
   });
   writeFileSync(file, JSON.stringify({ ...current, atonomy: 'auto' }));
   const unknownKey = loadWorkspace('shop', env);
-  expect(unknownKey.config.size).toBe(0);
+  expect(unknownKey.configHeld).toBe(true);
   expect(unknownKey.configProblem).toContain('atonomy');
-  expect(codeOf(() => usableWorkspaceConfig(unknownKey))).toBe('CONFIG_INVALID');
+  expect(usableWorkspaceConfig(unknownKey)?.get('run.kinds.review')).toEqual({
+    harness: 'claude-code',
+    model: 'opus',
+  });
   writeFileSync(file, JSON.stringify({ ...current, waves: { launch: 'later' } }));
   const invalid = loadWorkspace('shop', env);
   expect(invalid.repos).toEqual(workspace.repos);
+  expect(invalid.configHeld).toBe(true);
   expect(invalid.configProblem).toContain(`${file}: waves.launch`);
-  expect(() => usableWorkspaceConfig(invalid)).toThrow(`${file}: waves.launch`);
+  expect(usableWorkspaceConfig(invalid)?.get('run.kinds.review')).toEqual({
+    harness: 'claude-code',
+    model: 'opus',
+  });
 });
 
 test('an unreadable or misconfigured workspace never hides the others', () => {
@@ -159,7 +292,8 @@ test('an unreadable or misconfigured workspace never hides the others', () => {
     mailFile,
     JSON.stringify({ ...JSON.parse(readFileSync(mailFile, 'utf8')), atonomy: 'auto' }),
   );
-  expect(listWorkspaces(env).map((workspace) => workspace.name)).toEqual(['mail', 'shop']);
+  expect(listWorkspaces(env).map((workspace) => workspace.name)).toEqual(['blog', 'mail', 'shop']);
+  expect(loadWorkspace('blog', env).configProblem).toContain('invalid JSON');
   expect(resolveWorkspace({ cwd: join(shop.runDirectory, 'reports'), env }).workspace?.name).toBe(
     'shop',
   );
@@ -175,10 +309,9 @@ test('a session whose workspace file is unreadable resolves to no workspace inst
     const valid = readFileSync(file, 'utf8');
     for (const broken of ['{ "repos": [', JSON.stringify({ ...JSON.parse(valid), repos: 'api' })]) {
       writeFileSync(file, broken);
-      expect(resolveWorkspace({ db: carnet.db, sessionId: 'session-1', env })).toEqual({
-        workspace: null,
-        origin: 'session',
-      });
+      expect(resolveWorkspace({ db: carnet.db, sessionId: 'session-1', env }).workspace?.name).toBe(
+        'shop',
+      );
     }
   } finally {
     carnet.close();
@@ -189,15 +322,11 @@ test('a named workspace whose file is unreadable resolves to null only when tole
   const { env } = setup();
   const shop = createWorkspace('shop', { env });
   writeFileSync(join(shop.definition, 'workspace.json'), '{ "repos": [');
-  expect(resolveWorkspace({ workspace: 'shop', env, tolerant: true })).toEqual({
-    workspace: null,
-    origin: 'option',
-  });
-  expect(resolveWorkspace({ env: { ...env, RUCHER_WS: 'shop' }, tolerant: true })).toEqual({
-    workspace: null,
-    origin: 'env',
-  });
-  expect(() => resolveWorkspace({ workspace: 'shop', env })).toThrow();
+  expect(resolveWorkspace({ workspace: 'shop', env, tolerant: true }).workspace?.name).toBe('shop');
+  expect(
+    resolveWorkspace({ env: { ...env, RUCHER_WS: 'shop' }, tolerant: true }).workspace?.name,
+  ).toBe('shop');
+  expect(resolveWorkspace({ workspace: 'shop', env }).workspace?.name).toBe('shop');
 });
 
 test('dropWorkspace removes the definition, and the run directory with purge', () => {

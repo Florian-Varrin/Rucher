@@ -2,7 +2,6 @@ import {
   type ConfigLevels,
   type KindRegistry,
   type Layered,
-  loadGlobalConfig,
   loadKinds,
   loadPresets,
   loadProfiles,
@@ -15,6 +14,7 @@ import {
   type WorkspaceConfigOwner,
 } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
+import { heldGlobalConfig } from './config-store.ts';
 import { type CommandDirectories, takenCommandNames } from './preset-commands.ts';
 
 export interface ConfigLevelsOptions {
@@ -27,7 +27,7 @@ export interface ConfigLevelsOptions {
 }
 
 export function globalConfig(env: NodeJS.ProcessEnv): Source {
-  return loadGlobalConfig(rucherPaths(env).config);
+  return heldGlobalConfig(env);
 }
 
 export function configLevels(

@@ -7,7 +7,8 @@ import {
   type Layered,
   loadLayered,
 } from './layers.ts';
-import { loadGlobalConfig } from './load.ts';
+import { loadGlobalConfig, parseGlobalText, workspaceConfig } from './load.ts';
+import { lastValidGlobalPath, lastValidWorkspacePath, readLastValid } from './last-valid.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
 import { deliverProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
 import {
@@ -135,34 +136,88 @@ export function profileSource(
   return profileLookup(loadProfiles(userFolder, workspace))(name);
 }
 
-/** One resolved setting from defaults, global and workspace config; undefined when a file is broken. */
+/** One resolved setting from defaults, global and workspace config; last valid files stand in when one is broken. */
+function resolveLenient(
+  userFolder: string,
+  workspace: WorkspaceConfigOwner | null,
+  key: string,
+  global: ReturnType<typeof loadGlobalConfig>,
+  stateFolder?: string,
+): unknown {
+  return resolveConfig({
+    global,
+    workspace: lenientWorkspaceConfig(workspace, stateFolder),
+    profiles: profileLookup(loadProfiles(userFolder, workspace)),
+  }).values.get(key);
+}
+
 export function lenientSetting(
   userFolder: string,
   workspace: WorkspaceConfigOwner | null,
   key: string,
+  stateFolder?: string,
 ): unknown {
   try {
-    return resolveConfig({
-      global: loadGlobalConfig(userFolder),
-      workspace: usableWorkspaceConfig(workspace),
-      profiles: profileLookup(loadProfiles(userFolder, workspace)),
-    }).values.get(key);
+    return resolveLenient(
+      userFolder,
+      workspace,
+      key,
+      loadGlobalConfig(userFolder, stateFolder),
+      stateFolder,
+    );
   } catch {
-    return undefined;
+    if (!stateFolder) return undefined;
+    const kept = readLastValid(lastValidGlobalPath(stateFolder));
+    if (kept === undefined) return undefined;
+    try {
+      return resolveLenient(
+        userFolder,
+        workspace,
+        key,
+        parseGlobalText(kept, lastValidGlobalPath(stateFolder)),
+        stateFolder,
+      );
+    } catch {
+      return undefined;
+    }
   }
+}
+
+function lenientWorkspaceConfig(
+  workspace: WorkspaceConfigOwner | null,
+  stateFolder?: string,
+): Source | undefined {
+  if (!workspace) return undefined;
+  if (!workspace.configProblem || workspace.configHeld) return workspace.config;
+  if (stateFolder && workspace.name) {
+    const kept = readLastValid(lastValidWorkspacePath(stateFolder, workspace.name));
+    if (kept !== undefined) {
+      try {
+        return workspaceConfig(JSON.parse(kept) as Record<string, unknown>, 'last valid');
+      } catch {
+        // Fall through: a broken copy is the same as none.
+      }
+    }
+  }
+  return undefined;
 }
 
 /** A workspace's definition folder and the config keys of its workspace.json. */
 export interface WorkspaceConfigOwner extends DefinitionOwner {
   config: Source;
-  /** Why the config keys of workspace.json were ignored; they are then empty. */
+  /** Why the live file cannot be used as written. */
   configProblem?: string | undefined;
+  /** The last valid file is in use while the live one is broken. */
+  configHeld?: boolean | undefined;
+  name?: string | undefined;
 }
 
 /** The workspace config where it decides something: an ignored invalid config is refused there. */
 export function usableWorkspaceConfig(
   workspace: WorkspaceConfigOwner | null | undefined,
 ): Source | undefined {
-  if (workspace?.configProblem) throw new RucherError('CONFIG_INVALID', workspace.configProblem);
+  if (workspace?.configProblem && !workspace.configHeld) {
+    throw new RucherError('CONFIG_INVALID', workspace.configProblem);
+  }
   return workspace?.config;
 }

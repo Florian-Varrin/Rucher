@@ -30,10 +30,12 @@ export function loopRounds(
   step: { loop?: { rounds?: number | undefined } | undefined },
 ): number {
   if (step.loop?.rounds !== undefined) return step.loop.rounds;
+  const paths = rucherPaths(carnet.env);
   const value = lenientSetting(
-    rucherPaths(carnet.env).config,
+    paths.config,
     carnet.workspace,
     'autonomy.budget.reviewRounds',
+    paths.state,
   );
   return typeof value === 'number' ? value : DEFAULT_REVIEW_ROUNDS;
 }

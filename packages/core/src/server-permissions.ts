@@ -115,8 +115,12 @@ function otherAgentZone(
 
 /** The commands that reserve their points in this workspace. */
 export function heavyList(carnet: Pick<Carnet, 'env' | 'workspace'>): readonly HeavyEntry[] {
-  const { config } = rucherPaths(carnet.env);
-  return (lenientSetting(config, carnet.workspace, 'heavy') as HeavyEntry[] | undefined) ?? [];
+  const paths = rucherPaths(carnet.env);
+  return (
+    (lenientSetting(paths.config, carnet.workspace, 'heavy', paths.state) as
+      | HeavyEntry[]
+      | undefined) ?? []
+  );
 }
 
 function judge(

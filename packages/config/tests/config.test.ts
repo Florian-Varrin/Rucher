@@ -382,6 +382,12 @@ test('the global file lives in the user config folder and may be missing', () =>
   });
   writeFileSync(globalConfigPath(env), '{');
   expect(() => loadGlobalConfig(env)).toThrow(`${globalConfigPath(env)}: invalid JSON`);
+  writeFileSync(globalConfigPath(env), '{\n  "run": { "default": "claude-code/opus" },\n}\n');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 3');
+  writeFileSync(globalConfigPath(env), '{ "a": x }\n');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
+  writeFileSync(globalConfigPath(env), '');
+  expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
 });
 
 test('sessions.age thresholds must grow, whichever level overrides one of them', () => {

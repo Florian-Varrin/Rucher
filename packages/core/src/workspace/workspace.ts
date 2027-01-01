@@ -1,8 +1,9 @@
 import { DEFAULT_HARNESS, RucherError } from '@rucher/protocol';
 import { basename, dirname, join, resolve } from 'node:path';
 import { harnessNotesFile } from '../context-files.ts';
-import { workspaceConfig } from '@rucher/config';
+import { jsonProblem, workspaceConfig } from '@rucher/config';
 import { dropWorkspaceOriginals } from '../definition-files.ts';
+import { keepValidWorkspace, lastValidWorkspaceText, profileProblem } from '../config-store.ts';
 import type { ConfigFile } from '@rucher/config';
 import type { Workspace, WorkspaceRepo } from '@rucher/carnet';
 import { type Interface, interfacesOfHarness } from '../harnesses/registry.ts';
@@ -60,7 +61,51 @@ export function workspaceExists(name: string, env?: NodeJS.ProcessEnv): boolean 
   return isWorkspaceName(name) && exists(workspaceFilePath(name, env));
 }
 
-function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile {
+function parseWorkspaceText(path: string, text: string): WorkspaceFile & OlderKeys {
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('workspace.json must be an object');
+    }
+    const file = value as WorkspaceFile & OlderKeys;
+    if (file.repos !== undefined && !Array.isArray(file.repos)) {
+      throw new Error('repos must be a list');
+    }
+    for (const repo of file.repos ?? []) {
+      if (repo === null || typeof repo !== 'object' || Array.isArray(repo)) {
+        throw new Error('repos: each entry needs a path');
+      }
+      if (typeof repo.path !== 'string') throw new Error('repos: each entry needs a path');
+      if (repo.name !== undefined && typeof repo.name !== 'string') {
+        throw new Error('repos: name must be a string');
+      }
+    }
+    return file;
+  } catch (error) {
+    if (error instanceof RucherError) throw error;
+    const problem =
+      error instanceof SyntaxError
+        ? jsonProblem(path, text, error)
+        : {
+            message: `${path}: ${error instanceof Error ? error.message : String(error)}`,
+            line: null,
+          };
+    throw new RucherError('CONFIG_INVALID', problem.message);
+  }
+}
+
+interface LoadedWorkspaceFile extends WorkspaceFile {
+  liveProblem?: string | undefined;
+  held?: boolean | undefined;
+  liveText?: string | undefined;
+}
+
+function fileKeys(file: LoadedWorkspaceFile): WorkspaceFile & OlderKeys {
+  const { liveProblem: _problem, held: _held, liveText: _text, ...rest } = file;
+  return rest;
+}
+
+function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): LoadedWorkspaceFile {
   if (!workspaceExists(name, env)) {
     throw new RucherError(
       'WORKSPACE_NOT_FOUND',
@@ -68,13 +113,45 @@ function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile
     );
   }
   const path = workspaceFilePath(name, env);
-  const file = JSON.parse(readFile(path)) as WorkspaceFile & OlderKeys;
+  const text = readFile(path);
+  let liveText = text;
+  let file: WorkspaceFile & OlderKeys;
+  let liveProblem: string | undefined;
+  let held = false;
+  const kept = env ? lastValidWorkspaceText(env, name) : undefined;
+  try {
+    file = parseWorkspaceText(path, text);
+    const older = 'hosts' in file || 'backends' in file;
+    const migrated = older ? migrateWorkspaceFile(file) : file;
+    try {
+      workspaceConfig({ ...migrated }, path);
+      if (older) {
+        liveText = serializeWorkspaceFile(migrated);
+        writeFile(path, liveText);
+        file = migrated;
+      } else {
+        file = migrated;
+      }
+    } catch (error) {
+      if (!(error instanceof RucherError)) throw error;
+      liveProblem = error.message;
+      if (kept !== undefined) {
+        file = parseWorkspaceText(path, kept);
+        held = true;
+      } else {
+        file = migrated;
+      }
+    }
+  } catch (error) {
+    liveProblem = error instanceof Error ? error.message : String(error);
+    if (kept === undefined) throw error;
+    file = parseWorkspaceText(path, kept);
+    held = true;
+  }
   // Checked on every load, so a load stopped between the two moves still finishes the notes.
   migrateHarnessNotes(workspaceDefinition(name, env), defaultRunDirectory(name, env));
-  if (!('hosts' in file) && !('backends' in file)) return file;
-  const migrated = migrateWorkspaceFile(file);
-  writeFile(path, serializeWorkspaceFile(migrated));
-  return migrated;
+  if (!('hosts' in file) && !('backends' in file)) return { ...file, liveProblem, held, liveText };
+  return { ...migrateWorkspaceFile(file), liveProblem, held, liveText };
 }
 
 interface OlderKeys {
@@ -119,7 +196,7 @@ export function workspaceFileHarnesses(file: WorkspaceFile): Workspace['harnesse
 }
 
 export function serializeWorkspaceFile(file: WorkspaceFile): string {
-  return `${JSON.stringify({ ...file, harnesses: workspaceFileHarnesses(file) }, null, 2)}\n`;
+  return `${JSON.stringify({ ...fileKeys(file), harnesses: workspaceFileHarnesses(file) }, null, 2)}\n`;
 }
 
 function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.ProcessEnv): void {
@@ -162,11 +239,25 @@ function withKey(source: string, key: string, value: unknown): string {
   return `${body}${added}${source.slice(end)}`;
 }
 
+function liveWorkspaceProblem(path: string, text: string): string | undefined {
+  try {
+    const file = parseWorkspaceText(path, text);
+    const migrated = 'hosts' in file || 'backends' in file ? migrateWorkspaceFile(file) : file;
+    workspaceConfig({ ...migrated }, path);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /** Writes the `specs` key of a workspace.json alone. */
 export function writeWorkspaceSpecs(definition: string, specs: readonly unknown[]): void {
   // A linked file is written where it points to, and stays a link.
   const path = realPath(join(definition, WORKSPACE_FILE));
-  writeFileAtomic(path, withKey(readFile(path), 'specs', specs));
+  const text = readFile(path);
+  const problem = liveWorkspaceProblem(path, text);
+  if (problem) throw new RucherError('CONFIG_INVALID', problem);
+  writeFileAtomic(path, withKey(text, 'specs', specs));
 }
 
 // Hooks of every session load workspaces, so a bad config key must not take the workspace down.
@@ -183,7 +274,7 @@ function tolerantConfig(
 }
 
 const LOADED_SIZE = 64;
-const loaded = new Map<string, { stamp: string; workspace: Workspace }>();
+const loaded = new Map<string, { stamp: string; workspace: Workspace; text: string }>();
 
 /** Kept until workspace.json changes. */
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
@@ -195,27 +286,70 @@ export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env
   loaded.delete(key);
   if (stat && cached?.stamp === stamp) {
     loaded.set(key, cached);
-    return cached.workspace;
+    return withOwnProfile(cached.workspace, env, cached.text);
   }
-  const workspace = readWorkspace(name, env);
-  loaded.set(key, { stamp, workspace });
+  const { workspace, text } = readWorkspace(name, env);
+  loaded.set(key, { stamp, workspace, text });
   if (loaded.size > LOADED_SIZE) loaded.delete(loaded.keys().next().value!);
-  return workspace;
+  return withOwnProfile(workspace, env, text);
 }
 
-function readWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace {
-  const file = readWorkspaceFile(name, env);
+function withOwnProfile(workspace: Workspace, env: NodeJS.ProcessEnv, text: string): Workspace {
+  if (workspace.configProblem && !workspace.configHeld) return workspace;
+  const profile = profileProblem(env, new Map(), workspace.config, workspace);
+  if (!profile) {
+    if (!workspace.configProblem) keepValidWorkspace(env, workspace.name, text);
+    return workspace;
+  }
+  const kept = lastValidWorkspaceText(env, workspace.name);
+  if (kept !== undefined) {
+    try {
+      const path = workspaceFilePath(workspace.name, env);
+      const file = parseWorkspaceText(path, kept);
+      const migrated = 'hosts' in file || 'backends' in file ? migrateWorkspaceFile(file) : file;
+      return {
+        ...workspace,
+        repos: (migrated.repos ?? []).map((repo) => {
+          const repoPath = resolve(expandHome(repo.path, env));
+          return { path: repoPath, name: repo.name ?? basename(repoPath) };
+        }),
+        harnesses: workspaceFileHarnesses(migrated),
+        specs: migrated.specs,
+        config: workspaceConfig({ ...migrated }, path),
+        configHeld: true,
+        configProblem: profile,
+      };
+    } catch {
+      // The live problem stands when the copy cannot be used.
+    }
+  }
+  return { ...workspace, configProblem: profile };
+}
+
+function readWorkspace(
+  name: string,
+  env: NodeJS.ProcessEnv,
+): { workspace: Workspace; text: string } {
+  const loaded = readWorkspaceFile(name, env);
+  const file = fileKeys(loaded);
+  const config = loaded.held
+    ? { config: workspaceConfig({ ...file }, workspaceFilePath(name, env)), configHeld: true }
+    : tolerantConfig(file, workspaceFilePath(name, env));
   return {
-    name,
-    definition: workspaceDefinition(name, env),
-    runDirectory: defaultRunDirectory(name, env),
-    repos: (file.repos ?? []).map((repo) => {
-      const path = resolve(expandHome(repo.path, env));
-      return { path, name: repo.name ?? basename(path) };
-    }),
-    harnesses: workspaceFileHarnesses(file),
-    specs: file.specs,
-    ...tolerantConfig(file, workspaceFilePath(name, env)),
+    workspace: {
+      name,
+      definition: workspaceDefinition(name, env),
+      runDirectory: defaultRunDirectory(name, env),
+      repos: (file.repos ?? []).map((repo) => {
+        const path = resolve(expandHome(repo.path, env));
+        return { path, name: repo.name ?? basename(path) };
+      }),
+      harnesses: workspaceFileHarnesses(file),
+      specs: file.specs,
+      ...config,
+      ...(loaded.liveProblem ? { configProblem: loaded.liveProblem } : {}),
+    },
+    text: loaded.liveText ?? '',
   };
 }
 
@@ -332,9 +466,16 @@ export function repoInstructionFiles(workspace: Workspace): RepoInstructionsFile
     .sort((a, b) => a.repo.localeCompare(b.repo));
 }
 
+function refuseHeld(workspace: Workspace): void {
+  if (workspace.configHeld) {
+    throw new RucherError('CONFIG_INVALID', workspace.configProblem ?? 'workspace.json is broken');
+  }
+}
+
 export function addWorkspaceRepo(name: string, repo: string, env?: NodeJS.ProcessEnv): Workspace {
-  const file = readWorkspaceFile(name, env);
   const workspace = loadWorkspace(name, env);
+  refuseHeld(workspace);
+  const file = readWorkspaceFile(name, env);
   const path = checkedRepo(repo, env);
   if (workspace.repos.some((existing) => existing.path === path)) return workspace;
   requireDistinctNames(name, [...workspace.repos, { path, name: basename(path) }]);
@@ -351,8 +492,9 @@ export function removeWorkspaceRepo(
   repo: string,
   env?: NodeJS.ProcessEnv,
 ): Workspace {
-  const file = readWorkspaceFile(name, env);
   const workspace = loadWorkspace(name, env);
+  refuseHeld(workspace);
+  const file = readWorkspaceFile(name, env);
   const path = resolve(expandHome(repo, env));
   const index = workspace.repos.findIndex(
     (existing) => existing.path === path || existing.name === repo,

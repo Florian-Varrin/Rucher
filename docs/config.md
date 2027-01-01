@@ -8,7 +8,9 @@ Which harness, model and effort each agent runs on, and the autonomy settings th
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
 - **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or the `run` of a step [fixed at launch](agents.md#steps-fixed-at-launch).
 
-Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
+Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. A JSON error names the line. While a file is broken, Rucher keeps the last valid version in its state folder (`config/config.json` and `config/workspaces/<name>/workspace.json` under the state directory) and every reader uses that copy, including after a restart. The copy is written by Rucher and is not edited by hand. The settings screen shows the error, refuses every write, and reloads a file changed by hand without a restart. Once the file is valid again, it is the source. A `workspace.json` that has never loaded stays out of the workspace list.
+
+A write from the settings screen changes only its key and keeps the rest of the file. Reset removes the key. Undo puts the previous value back unless the file changed since.
 
 ## The three visible settings
 
@@ -108,7 +110,7 @@ Every temperature sensor the computer offers, thermal zone or chip, is read. By 
 - `brake` must be above `close`, both given or one of them from the declared limit. Both given in the wrong order is a config error. When only the declared limit shows the wrong order, the error is logged and shown, and each limit is the lower of the given and the declared one.
 - A name no sensor has is said once in the server's log, as for `ignoredSensors`.
 
-While the global config cannot be loaded, whatever is wrong in it, the server keeps the `machine` settings that last loaded and shows the error until it is fixed. A server that starts on a broken config has none: it runs on the defaults, applies no [learned limit](server/limits.md#sensors-that-read-high) and shows the error.
+While the global config cannot be loaded, whatever is wrong in it, the server keeps the last valid `machine` settings, including after a restart, and shows the error until it is fixed. A server that starts on a broken config with no last valid copy runs on the defaults, applies no [learned limit](server/limits.md#sensors-that-read-high) and shows the error.
 
 ## Resolution
 
