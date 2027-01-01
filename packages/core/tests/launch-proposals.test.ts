@@ -303,28 +303,33 @@ test('a proposal the checks refuse leaves no row', () => {
   expect(carnet.launchProposals.open(SESSION)).toEqual([]);
 });
 
-test('an owner pick is refused when the preset names the run and run.allowed is set', () => {
-  const { carnet } = withSession();
-  const config = rucherPaths(carnet.env).config;
-  mkdirSync(join(config, 'presets'), { recursive: true });
-  writeFileSync(
-    join(config, 'presets', 'quick.md'),
-    '---\nname: quick\nkind: review\nmode: cold\nrun: claude-code/haiku\n---\nLook.\n',
-  );
-  const path = globalConfigPath(config);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
-  const fields = {
-    name: 'look',
-    task: 't',
-    preset: 'quick',
-    mode: 'cold' as const,
-    mission: 'Check it',
-    target: 'main',
-    model: 'opus',
-  };
-  expect(() => carnet.launchProposals.propose(SESSION, fields)).toThrow(/The preset names the run/);
-  expect(carnet.launchProposals.open(SESSION)).toEqual([]);
-  const said = carnet.launchProposals.propose(SESSION, { ...fields, person: true });
-  expect(said.fields).toMatchObject({ model: 'opus', person: true });
-});
+test.each(['claude-code/haiku', 'claude-code'])(
+  'an owner pick is refused when the preset names %s and run.allowed is set',
+  (run) => {
+    const { carnet } = withSession();
+    const config = rucherPaths(carnet.env).config;
+    mkdirSync(join(config, 'presets'), { recursive: true });
+    writeFileSync(
+      join(config, 'presets', 'quick.md'),
+      `---\nname: quick\nkind: review\nmode: cold\nrun: ${run}\n---\nLook.\n`,
+    );
+    const path = globalConfigPath(config);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
+    const fields = {
+      name: 'look',
+      task: 't',
+      preset: 'quick',
+      mode: 'cold' as const,
+      mission: 'Check it',
+      target: 'main',
+      model: 'opus',
+    };
+    expect(() => carnet.launchProposals.propose(SESSION, fields)).toThrow(
+      /The preset names the run/,
+    );
+    expect(carnet.launchProposals.open(SESSION)).toEqual([]);
+    const said = carnet.launchProposals.propose(SESSION, { ...fields, person: true });
+    expect(said.fields).toMatchObject({ model: 'opus', person: true });
+  },
+);

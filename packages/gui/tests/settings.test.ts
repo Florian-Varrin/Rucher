@@ -673,7 +673,7 @@ test('a refusal keeps the page of the edit that was sent', async () => {
   const settings = createSettings(device());
   settings.attach(client);
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   holdSet = new Promise((resolve) => {
     releaseSet = resolve;
   });

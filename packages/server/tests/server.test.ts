@@ -486,6 +486,7 @@ test('the editors check, save and customize kinds in their layers', async () => 
     problems: [],
     resolved: null,
     sources: null,
+    preview: '',
   });
   const valid = await client.request('kinds.check', {
     workspace: 'shop',

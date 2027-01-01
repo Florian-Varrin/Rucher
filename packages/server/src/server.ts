@@ -425,39 +425,37 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     login: {},
   };
   const loginGen: Record<string, number> = {};
+  const lastSignIn: typeof lastHarnessLive.login = {};
   const keepLogin = (status: Awaited<ReturnType<typeof harnessPageStatus>>) => {
     loginGen[status.harness] = (loginGen[status.harness] ?? 0) + 1;
     lastHarnessLive = { login: { ...lastHarnessLive.login, [status.harness]: status } };
   };
   const readHarnessLive = async () => {
     const wait = options.harnessReadTimeoutMs ?? 5_000;
-    const started = { ...loginGen };
-    const found: typeof lastHarnessLive.login = {};
     await Promise.all(
       (['claude-code', 'grok-build'] as const).map(async (id) => {
         const harness = runners.held(id);
         if (!harness) return;
-        try {
-          found[id] = await Promise.race([
-            harnessPageStatus(harness),
-            new Promise<never>((_, reject) => {
-              const timer = setTimeout(() => reject(new Error('timeout')), wait);
-              timer.unref();
-            }),
-          ]);
-        } catch {
-          // Keep the last known status.
-        }
+        const started = loginGen[id];
+        const read = harnessPageStatus(harness).then(
+          (read) => {
+            if (loginGen[id] !== started) return;
+            const signIn = lastSignIn[id];
+            // A read does not know why the last sign-in failed.
+            const status =
+              !read.error && signIn?.state === read.state ? { ...read, error: signIn.error } : read;
+            if (JSON.stringify(lastHarnessLive.login[id]) === JSON.stringify(status)) return;
+            keepLogin(status);
+            broadcast('harness.login', status, true);
+          },
+          () => {
+            // Keep the last known status.
+          },
+        );
+        // A read past the limit still tells its status once it ends.
+        await Promise.race([read, new Promise((done) => setTimeout(done, wait).unref())]);
       }),
     );
-    for (const id of ['claude-code', 'grok-build'] as const) {
-      const status = found[id];
-      if (!status || (loginGen[id] ?? 0) !== (started[id] ?? 0)) continue;
-      const previous = lastHarnessLive.login[id];
-      if (previous && JSON.stringify(previous) === JSON.stringify(status)) continue;
-      keepLogin(status);
-      if (previous) broadcast('harness.login', status, true);
-    }
   };
   let scheduler: Scheduler | undefined;
   const boot = { boot: machineBootTime(), bootId: machineBootId() };
@@ -2603,6 +2601,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       of: (id) => runners.held(id),
       reread: () => runners.readModels(),
       emit: (status) => {
+        lastSignIn[status.harness] = status;
         keepLogin(status);
         broadcast('harness.login', status, true);
       },

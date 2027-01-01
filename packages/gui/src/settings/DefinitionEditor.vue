@@ -13,6 +13,7 @@ const file = computed(() => shown.value?.file ?? null);
 const chain = computed(() => shown.value?.chain ?? []);
 const own = computed(() => props.settings.editable());
 const layered = computed(() => Boolean(own.value && chain.value.length > 1));
+const masks = computed(() => layered.value && chain.value[1]!.name === chain.value[0]!.name);
 const below = computed(() => chain.value[1]?.layer ?? 'built-in');
 const pageLayer = computed(() => (state.page ? 'workspace' : 'user'));
 const canCustomize = computed(
@@ -54,7 +55,7 @@ watch(
 );
 
 const stateLine = computed(() => {
-  if (layered.value) {
+  if (masks.value) {
     const page = state.page ?? 'Global';
     return `Your version of the ${layerWord(below.value)} one, on the ${page} page.`;
   }
@@ -70,7 +71,7 @@ const stateLine = computed(() => {
 
 const customizeLabel = computed(() => (state.page ? `Customize for ${state.page}` : 'Customize'));
 const deleteLabel = computed(() =>
-  layered.value ? `Go back to ${layerWord(below.value)}` : 'Delete',
+  masks.value ? `Go back to ${layerWord(below.value)}` : 'Delete',
 );
 const follow = computed(() => {
   if (!layered.value || !file.value) return '';
@@ -175,7 +176,11 @@ const presetFields = computed(() => {
       kind: 'select' as const,
       options: [
         { value: '', label: choices?.empty.harness ?? 'Default' },
-        ...(choices?.harnesses ?? []).map((item) => ({ value: item.id, label: item.label })),
+        ...(choices?.harnesses ?? []).map((item) => ({
+          value: item.id,
+          label: item.off ? `${item.label} (off)` : item.label,
+          disabled: item.off,
+        })),
       ],
       value: run.harness ?? '',
     },
@@ -363,7 +368,7 @@ function diffLines(): { text: string; add: boolean }[] {
         <div class="name">{{ name }}</div>
         <div class="state">{{ stateLine }}</div>
         <input
-          v-if="own && !layered"
+          v-if="own && !masks"
           v-model="renameTo"
           class="rename"
           aria-label="Name"
@@ -429,7 +434,12 @@ function diffLines(): { text: string; add: boolean }[] {
           :value="field.value"
           @change="changeField(field.key, ($event.target as HTMLSelectElement).value)"
         >
-          <option v-for="option in field.options" :key="option.value" :value="option.value">
+          <option
+            v-for="option in field.options"
+            :key="option.value"
+            :value="option.value"
+            :disabled="'disabled' in option && option.disabled === true"
+          >
             {{ option.label }}
           </option>
         </select>
@@ -600,6 +610,7 @@ function diffLines(): { text: string; add: boolean }[] {
 .field select,
 .field input,
 .prompt textarea {
+  box-sizing: border-box;
   width: 100%;
   min-height: 44px;
   border: 1px solid var(--border-strong);

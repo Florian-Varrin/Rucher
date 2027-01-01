@@ -693,6 +693,49 @@ test('signing in to Grok Build offers its models without a restart, and leaks no
   expect(text).not.toContain('someone@example.com');
 });
 
+test('a first sign-in read past its time limit is told once it ends', async () => {
+  let answer: (info: object) => void = () => {};
+  const info = new Promise<object>((resolve) => (answer = resolve));
+  const s = await boot((other) => {
+    Object.assign(other, {
+      binary: { name: 'grok', path: '/grok', version: '1.0.0', source: 'sdk', minimum: null },
+      loginStatus: () => info,
+    });
+  });
+  const told: unknown[] = [];
+  s.client.on('harness.login', (status) => told.push(status));
+  const login = async () =>
+    (await s.client.request('settings.list', {})).settings.find(
+      (row) => row.key === 'harness.grok-build.login',
+    )?.value;
+  expect(await login()).toMatchObject({ action: null });
+  answer({ state: 'out', variable: null, error: null });
+  await expect
+    .poll(() => told)
+    .toContainEqual(expect.objectContaining({ harness: 'grok-build', state: 'out' }));
+  expect(await login()).toMatchObject({ action: { id: 'login', label: 'Sign in' } });
+});
+
+test('why a sign-in failed stays after the page reads the status again', async () => {
+  const failed = { state: 'out', variable: null, error: 'Sign-in failed' };
+  const s = await boot((other) => {
+    Object.assign(other, {
+      binary: { name: 'grok', path: '/grok', version: '1.0.0', source: 'sdk', minimum: null },
+      loginStatus: () => Promise.resolve({ ...failed, error: null }),
+      login: () => Promise.resolve(failed),
+    });
+  });
+  const login = async () =>
+    (await s.client.request('settings.list', {})).settings.find(
+      (row) => row.key === 'harness.grok-build.login',
+    )?.value;
+  expect(await login()).toMatchObject({ error: null });
+  await s.client.request('harness.login', { harness: 'grok-build' });
+  await login();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(await login()).toMatchObject({ state: 'out', error: 'Sign-in failed' });
+});
+
 test('an agent that handed in leaves running though its Grok worker never ends', async () => {
   const home = mkdtempSync(join(tmpdir(), 'grok-stuck-'));
   const script = join(home, 'script.json');

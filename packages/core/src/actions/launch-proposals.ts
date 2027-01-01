@@ -86,12 +86,14 @@ function checkProposal(
     !fields.person,
   );
   const found = [...problems, ...suggestion.problems];
-  const named = suggestion.sources?.model ?? suggestion.sources?.harness ?? suggestion.runSource;
+  const named = [suggestion.sources?.model, suggestion.sources?.harness].find(
+    (source) => source === 'step' || source?.startsWith('preset '),
+  );
   if (
     !fields.person &&
     (fields.harness || fields.model) &&
     allowedOfSession(carnet.env, carnet.workspace).length &&
-    (named === 'step' || named?.startsWith('preset '))
+    named
   ) {
     found.push(
       named === 'step'

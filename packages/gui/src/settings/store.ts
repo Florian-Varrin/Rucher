@@ -27,6 +27,7 @@ interface HeldDraft {
   text: string;
   revision: string;
   draft: string;
+  refusal: string | null;
 }
 
 interface InstructionUndo {
@@ -191,7 +192,6 @@ export function createSettings(
   const instructionUndos = new Map<string, InstructionUndo>();
   let undoSeq = 0;
   let saveLock = Promise.resolve();
-  let heldReason: string | null = null;
 
   const params = (workspace: string | null = state.page) => (workspace ? { workspace } : {});
   const instructionKey = (workspace: string | null, id: string) => `${workspace ?? ''}\n${id}`;
@@ -200,7 +200,7 @@ export function createSettings(
     return Boolean(state.instruction && state.draft !== state.instruction.text);
   }
 
-  function rememberDraft(): void {
+  function rememberDraft(refusal?: string | null): void {
     const file = state.instruction;
     if (!file) return;
     const key = instructionKey(state.instructionPage, file.id);
@@ -212,8 +212,16 @@ export function createSettings(
         text: file.text,
         revision: file.revision,
         draft: state.draft,
+        refusal: refusal ?? instructionDrafts.get(key)?.refusal ?? null,
       });
     }
+  }
+
+  function heldRefusal(): string | null {
+    for (const held of instructionDrafts.values()) {
+      if (held.workspace === state.page && held.refusal) return held.refusal;
+    }
+    return null;
   }
 
   function apply(row: SettingRow): void {
@@ -700,8 +708,7 @@ export function createSettings(
         state.error = locked()
           ? 'The settings file is broken, so the draft cannot be saved.'
           : 'The draft could not be saved.';
-        heldReason = state.error;
-        rememberDraft();
+        rememberDraft(state.error);
       }
       return !dirty();
     }
@@ -732,15 +739,13 @@ export function createSettings(
       });
       state.message = `Saved to ${saved.path}.`;
       state.error = null;
-      heldReason = null;
       if (state.page === workspace) await loadFrames();
       if (state.draft !== sent && state.instruction?.id === file.id) return writeInstruction();
       return true;
     } catch (error) {
       state.message = '';
       state.error = (error as Error).message;
-      heldReason = state.error;
-      rememberDraft();
+      rememberDraft(state.error);
       await showInstruction();
       return false;
     }
@@ -803,10 +808,10 @@ export function createSettings(
       state.query = '';
       state.message = '';
       state.undo = null;
-      state.error = heldReason;
+      state.error = heldRefusal();
       epoch += 1;
       await load();
-      if (heldReason) state.error = heldReason;
+      state.error = heldRefusal() ?? state.error;
       const shown = categories();
       if (!shown.some((category) => category.id === state.category)) {
         state.category = shown[0]?.id ?? 'general';
@@ -823,8 +828,7 @@ export function createSettings(
               ? 'The settings file is broken, so the draft cannot be saved.'
               : 'The draft could not be saved.';
           }
-          heldReason = state.error;
-          rememberDraft();
+          rememberDraft(state.error);
         }
       }
       state.open = false;
@@ -948,7 +952,6 @@ export function createSettings(
       };
       state.draft = state.disk.text;
       state.disk = null;
-      heldReason = null;
       state.error = null;
       rememberDraft();
     },
@@ -956,7 +959,6 @@ export function createSettings(
       const file = state.instruction;
       if (!file) return;
       instructionDrafts.delete(instructionKey(state.instructionPage, file.id));
-      heldReason = null;
       state.error = null;
       state.disk = null;
       if (state.instructions.some((item) => item.id === file.id)) {

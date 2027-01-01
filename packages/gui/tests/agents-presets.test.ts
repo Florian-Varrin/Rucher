@@ -410,7 +410,9 @@ test(
         }
         if (method === 'instructions.list') return { files: [] };
         if (method === 'kinds.show') {
-          return ownKind(renamed, 'Mine.', 'user');
+          const own = ownKind(renamed, 'Mine.', 'user');
+          own.chain.push({ name: 'review', layer: 'built-in', path: null });
+          return own;
         }
         if (method === 'kinds.rename') {
           if (refuseRename) throw new Error('Cannot rename kind mine: used by preset notes');
@@ -450,6 +452,7 @@ test(
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="settings-rename"]')).toBeTruthy();
     }, LONG);
+    expect(host.querySelector('[data-testid="settings-delete"]')?.textContent).toContain('Delete');
     const rename = host.querySelector<HTMLInputElement>('[data-testid="settings-rename"]')!;
     refuseRename = true;
     rename.value = 'taken';

@@ -824,3 +824,20 @@ test('dropping a workspace removes its stored originals', () => {
   dropWorkspace('shop', { env });
   expect(existsSync(originals)).toBe(false);
 });
+
+test('a preset on a harness that is off says so', () => {
+  const { env, workspace, user } = setup();
+  const draft = {
+    layer: 'user' as const,
+    name: 'quick',
+    fields: { kind: 'research', mode: 'cold', run: { harness: 'grok-build' } },
+    body: 'Look.',
+  };
+  expect(checkPresetDraft(env, workspace, draft).warnings).toEqual([]);
+  mkdirSync(user, { recursive: true });
+  const off = { harness: { 'grok-build': { enabled: false } } };
+  writeFileSync(join(user, 'config.json'), JSON.stringify(off));
+  expect(checkPresetDraft(env, workspace, draft).warnings).toEqual([
+    'grok-build is off in Harnesses. Choose another one, or turn it on.',
+  ]);
+});

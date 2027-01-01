@@ -22,6 +22,8 @@ import {
   requireKind,
   type Source,
   workspaceConfig,
+  harnessIsOff,
+  harnessOffText,
 } from '@rucher/config';
 import {
   type DefinitionLayer,
@@ -29,6 +31,7 @@ import {
   type OriginalChoiceSchema,
   RucherError,
 } from '@rucher/protocol';
+import { configLevels } from './config.ts';
 import { kindSources, presetRow, presetSources } from './catalog-data.ts';
 import { type CommandDirectories, takenCommandNames } from './preset-commands.ts';
 import {
@@ -947,6 +950,16 @@ export function choosePresetOriginal(
   chooseFamily(env, workspace, name, choice, 'presets');
 }
 
+function offWarning(env: NodeJS.ProcessEnv, harness: string): string[] {
+  try {
+    const config = configLevels(env);
+    return harnessIsOff(config, harness) ? [harnessOffText(harness)] : [];
+  } catch {
+    // The banner of the broken config says it.
+    return [];
+  }
+}
+
 export function presetWarnings(
   env: NodeJS.ProcessEnv,
   workspace: Owner,
@@ -966,6 +979,7 @@ export function presetWarnings(
     if (mode === 'fork' && run && (run.harness || run.model)) {
       warnings.push("A fork keeps the session's harness and model");
     }
+    if (run?.harness) warnings.push(...offWarning(env, run.harness));
     return warnings;
   });
 }

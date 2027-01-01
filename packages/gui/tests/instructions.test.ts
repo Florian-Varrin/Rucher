@@ -499,3 +499,26 @@ test('Settings closes when the draft cannot be saved, and Discard drops it', asy
   await settings.setCategory('general');
   expect(settings.state.category).toBe('general');
 });
+
+test('the reason a draft was refused goes with the draft, and stays on its page', async () => {
+  const { client, settings } = await openInstructions();
+  const refuse = async () => {
+    settings.setDraft('Mine\n');
+    client.handEdit(undefined, 'rules/plan.md', 'Theirs\n');
+    expect(await settings.saveInstruction()).toBe(false);
+    await settings.hide();
+  };
+  await refuse();
+  await settings.show('shop');
+  expect(settings.state.error).toBeNull();
+  await settings.hide();
+  await settings.show(null);
+  expect(settings.state.error).toBeTruthy();
+  await settings.setCategory('instructions');
+  settings.takeFile();
+  settings.setDraft('Again\n');
+  settings.setDraft('Theirs\n');
+  await settings.hide();
+  await settings.show();
+  expect(settings.state.error).toBeNull();
+});
