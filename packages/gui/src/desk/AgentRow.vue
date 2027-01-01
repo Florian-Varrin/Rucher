@@ -23,8 +23,10 @@ const props = defineProps<{
   selected: boolean;
   // A forced start is under way.
   starting?: boolean | undefined;
+  pause?: boolean | undefined;
+  resume?: boolean | undefined;
 }>();
-const emit = defineEmits<{ open: []; start: [] }>();
+const emit = defineEmits<{ open: []; start: []; pause: []; resume: [] }>();
 
 const row = ref<HTMLButtonElement | null>(null);
 
@@ -47,7 +49,11 @@ const tag = computed(() => {
       ref="row"
       type="button"
       class="row agent"
-      :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
+      :class="{
+        selected,
+        quiet: !running && !waits,
+        held: agent.blocked || agent.state === 'paused',
+      }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
         cause ? `${what}: ${cause}` : agent.waitingForRoom || agent.role ? what : agent.status
       }${wait ? `, ${wait}` : ''}${
@@ -117,6 +123,26 @@ const tag = computed(() => {
       :home="row"
       @start="emit('start')"
     />
+    <p v-if="pause || resume" class="hold">
+      <button
+        v-if="pause"
+        type="button"
+        data-testid="pause-agent"
+        :aria-label="`Pause ${agent.name}`"
+        @click="emit('pause')"
+      >
+        Pause
+      </button>
+      <button
+        v-if="resume"
+        type="button"
+        data-testid="resume-agent"
+        :aria-label="`Resume ${agent.name}`"
+        @click="emit('resume')"
+      >
+        Resume
+      </button>
+    </p>
   </li>
 </template>
 
@@ -143,6 +169,18 @@ const tag = computed(() => {
 }
 .force {
   padding: 2px 8px 4px 34px;
+}
+.hold {
+  margin: 0;
+  padding: 0 8px 4px 34px;
+}
+.hold button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 .quiet,
 .held {

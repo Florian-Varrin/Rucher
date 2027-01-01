@@ -68,6 +68,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'agent.inject',
     'agent.modify',
     'agent.close',
+    'agent.pause',
     'agent.resume',
     'agent.later',
     'agent.next',

@@ -42,6 +42,8 @@ import {
   specNews,
   type SpecNews,
   PAUSED_NOTE,
+  PAUSED_ON_REQUEST,
+  pausedOnRequest,
   type TokenLimit,
   WAITING_NOTE,
   servedHarness,
@@ -209,6 +211,8 @@ interface AgentLive extends CompactionState, ProgressState {
   // The pause is an emergency's: it takes what a hand in left too.
   urgent?: boolean;
   toolsDone?: (() => void) | undefined;
+  // A person's pause joined it: nothing waits for the call.
+  hurried?: boolean | undefined;
   // Its turn is being cut: what it says of it is not the agent's end.
   cutting?: boolean;
   // Those sent with an id it has not said it read.
@@ -438,6 +442,7 @@ export function stopRunningAgents(
     } else if (agent.status !== 'running' || (keepWaiting && agent.waitingForRoomSince)) continue;
     // Stopped for a person to lift: a close of the session does not change why.
     else if (agent.role === 'orchestrator' && leadStays(agent)) continue;
+    else if (pausedOnRequest(agent)) continue;
     else {
       const { stopped, deferred } = agent;
       if (cause === SESSION_CLOSED_CAUSE && stopped?.kind === 'down' && stopped.cause !== cause) {
@@ -455,7 +460,7 @@ export function stopRunningAgents(
   return ended;
 }
 
-const PAUSED_OPENING = 'You were paused because';
+const PAUSED_OPENING = 'You were paused';
 const ENDED_TEXT =
   'What you had left running was ended for the computer, such as background commands or a dev server: start again what you need.';
 
@@ -468,10 +473,10 @@ function resumeText(cause: string, cut: boolean, asked: string | undefined): str
     asked === undefined
       ? ''
       : `\n\nYou were answering this message of a thread, answer it now:\n\n${asked}`;
-  const why = cause.startsWith(OUT_OF_TOKENS)
-    ? `the account was ${cause}`
-    : `the computer was reaching its limits (${cause})`;
-  return `${PAUSED_OPENING} ${why}, and can now go on with your task. What you had left running, such as background commands or a dev server, was ended: start again what you need.${half}${then}`;
+  let why = ` because the computer was reaching its limits (${cause})`;
+  if (cause.startsWith(OUT_OF_TOKENS)) why = ` because the account was ${cause}`;
+  else if (cause === PAUSED_ON_REQUEST) why = '';
+  return `${PAUSED_OPENING}${why}, and can now go on with your task. What you had left running, such as background commands or a dev server, was ended: start again what you need.${half}${then}`;
 }
 
 // The agents of the sessions this server drives: one runner per agent while it works.
@@ -500,6 +505,8 @@ export class AgentRunners {
   private readonly recovered = new Set<string>();
   // Those that wait for the end of the turn under way.
   private readonly later = new Map<number, Row[]>();
+  // The pauses by hand not over yet.
+  private readonly pauses = new Map<number, Promise<void>>();
   private readonly delivering = new Set<number>();
   // Commands of an earlier server that ended before their agent was back.
   private readonly endedAway = new Map<number, EndedCommand[]>();
@@ -651,7 +658,12 @@ export class AgentRunners {
   }
 
   get waitingForRoom(): number {
-    return this.queued.size;
+    return this.waiting().length;
+  }
+
+  // One paused by a person waits for no room, and starts nothing by itself.
+  private waiting(): Queued[] {
+    return [...this.queued.values()].filter(({ paused }) => paused !== PAUSED_ON_REQUEST);
   }
 
   get size(): number {
@@ -665,7 +677,7 @@ export class AgentRunners {
   // The sessions with an agent running, or waiting for its main's turn to end.
   sessions(): Set<string> {
     return new Set(
-      [...this.live.values(), ...this.deferred.values(), ...this.queued.values()].map(
+      [...this.live.values(), ...this.deferred.values(), ...this.waiting()].map(
         (runner) => runner.session,
       ),
     );
@@ -1111,8 +1123,10 @@ export class AgentRunners {
     const closes = this.closes.get(session);
     const recovery = this.recovering.get(id);
     if (recovery) await recovery;
-    for (let live = this.live.get(id); live?.closing || live?.pausing; live = this.live.get(id)) {
-      await (live.pausing ?? live.closing);
+    for (let under; (under = this.underWay(id));) await under;
+    // A close of its session took its place in the queue.
+    if (!this.live.has(id) && !this.queued.has(id) && pausedOnRequest(this.locate(id).agent)) {
+      this.holdOnRequest(id);
     }
     // Held for a token limit, it may have handed in or be in a thread.
     const parked = this.queued.get(id);
@@ -1166,7 +1180,14 @@ export class AgentRunners {
     const { agent } = this.locate(id);
     // One never started has no conversation to go on with, one that handed in no task.
     const atTask = agent.status === 'running' && !agent.pendingStatus;
-    if (agent.harnessRef && (atTask || held.messages.length === 0)) held.cut ??= cut();
+    if (agent.harnessRef && (atTask || held.messages.length === 0)) {
+      held.cut ??=
+        held.paused === PAUSED_ON_REQUEST ? resumeText(PAUSED_ON_REQUEST, false, undefined) : cut();
+    }
+    // Refused before the pause is lifted: it would be left neither paused nor started.
+    const brake = force ? this.options.emergency() : undefined;
+    if (brake) return Promise.resolve({ reason: emergencyRefusal(brake) });
+    this.unmark(id, held);
     held.refusal = this.gone(id, this.closes.get(agent.session));
     if (force) return this.force(id, held.cut ?? '');
     this.options.limits.release(`agent:${id}`);
@@ -1199,6 +1220,7 @@ export class AgentRunners {
     queued.byHand = true;
     this.queued.set(id, queued);
     this.options.room.drop(String(id), 'forced');
+    this.unmark(id, queued);
     await this.startQueued(id);
     return { ...result, ...(hasRoom || result.reason ? {} : { warning: FORCED_WARNING }) };
   }
@@ -1233,6 +1255,8 @@ export class AgentRunners {
   }
 
   private ask(id: number, entry: Queued, { later = false } = {}): void {
+    const byHand = this.pauses.has(id) && !this.handedIn(id);
+    if (byHand || entry.paused === PAUSED_ON_REQUEST) return void this.holdOnRequest(id, entry);
     if (!entry.byHand) {
       const agent = this.agentOf(id);
       const limit = agent && this.limitOn(agent);
@@ -1264,6 +1288,7 @@ export class AgentRunners {
 
   // Out of the queue for room, which it would block, until a person starts it.
   private park(id: number, entry: Queued, limit: TokenLimit | undefined): void {
+    if (entry.paused === PAUSED_ON_REQUEST) return void this.holdOnRequest(id, entry);
     this.options.room.drop(String(id));
     if (limit && this.options.limits.leftAlone(`agent:${id}`, limit)) limit = undefined;
     const known = entry.limit === true;
@@ -1380,6 +1405,7 @@ export class AgentRunners {
     if (!agent) return 'gone';
     const lead = agent.role === 'orchestrator';
     const entry = this.queued.get(id);
+    if (entry?.paused === PAUSED_ON_REQUEST) return 'gone';
     // Already on its way through its slots.
     if (lead && this.dequeued.has(id)) return 'later';
     if (lead ? leadState(agent) !== 'held' : !entry?.limit) {
@@ -1397,6 +1423,7 @@ export class AgentRunners {
     if (this.replacing.has(id)) return true;
     const agent = this.agentOf(id);
     if (!agent || agent.status === 'closed' || this.unreplaced.has(id)) return false;
+    if (pausedOnRequest(agent)) return false;
     const { carnet } = this.locate(id);
     // One put there for this limit goes on by itself until it has started once.
     if (carnet.agents.takeover(id)?.limit === limit.id) return agent.harnessRef === null;
@@ -1546,7 +1573,10 @@ export class AgentRunners {
       const thread = this.threads.get(id);
       const conversation = { session: agent.session, agent: agent.name };
       const entry: KeptEntry = {
-        ...(queued.told ? { waitsSince: new Date(queued.since).toISOString() } : {}),
+        // Paused by a person, it waits for no room.
+        ...(queued.told && queued.paused !== PAUSED_ON_REQUEST
+          ? { waitsSince: new Date(queued.since).toISOString() }
+          : {}),
         since: queued.since,
         boot: queued.boot,
         messages: queued.messages,
@@ -1766,6 +1796,8 @@ export class AgentRunners {
    * Queues again an agent whose pause said it would not go on; false for one that was stopped.
    */
   rejoin({ id, session, status, pendingStatus, harnessRef, stopped }: Agent): boolean {
+    // With no conversation yet too: marked down, a restart would start it.
+    if (pausedOnRequest({ stopped })) return this.holdOnRequest(id);
     if (status !== 'running' || pendingStatus || !harnessRef) return false;
     if (stopped?.kind !== 'paused' || stopped.cause.startsWith(OUT_OF_TOKENS)) return false;
     const { carnet, agent } = this.locate(id);
@@ -2235,6 +2267,11 @@ export class AgentRunners {
         ? undefined
         : { input: { ...input, id: messageId }, silent: options.silent };
     if (kept) this.persist(id, messageId, kept);
+    // Behind the thread it was paused in answering, whose turn it must not join.
+    if (kept && this.threads.has(id) && pausedOnRequest(this.locate(id).agent)) {
+      this.later.set(id, [...(this.later.get(id) ?? []), { id: messageId, kept }]);
+      return;
+    }
     try {
       await this.dispatch(id, input, messageId, kept, options);
     } catch (error) {
@@ -2251,9 +2288,7 @@ export class AgentRunners {
     options: SendOptions,
   ): Promise<void> {
     // Followed only once a closing runner is gone: its release forgets what it was given.
-    for (let live = this.live.get(id); live?.closing || live?.pausing; live = this.live.get(id)) {
-      await (live.pausing ?? live.closing);
-    }
+    for (let under; (under = this.underWay(id));) await under;
     const { carnet, agent } = this.locate(id);
     const held = agent.role === 'orchestrator' && leadState(agent) === 'held';
     if (agent.role === 'orchestrator') {
@@ -2351,7 +2386,8 @@ export class AgentRunners {
     const queued = this.queued.get(id);
     if (!queued) return;
     const { carnet, agent } = this.locate(id);
-    if (queued.messages.length > 0 || queued.cut !== undefined || !agent.harnessRef) {
+    const stays = queued.paused === PAUSED_ON_REQUEST || queued.cut !== undefined;
+    if (stays || queued.messages.length > 0 || !agent.harnessRef) {
       return this.keep(id);
     }
     this.unqueue(id);
@@ -2413,13 +2449,19 @@ export class AgentRunners {
     }
   }
 
+  // A pause or a close not over yet: nothing starts or feeds the agent meanwhile.
+  private underWay(id: number): Promise<void> | undefined {
+    const live = this.live.get(id);
+    return this.pauses.get(id) ?? live?.pausing ?? live?.closing;
+  }
+
   private async forward(id: number, input: RunnerInput): Promise<void> {
     // Looked up again after each wait: another message may have started the runner meanwhile. A
     // start lists its runner before it first yields, so none starts twice.
     let changed = false;
     for (;;) {
       // Its place in the queue is written before the pause is over: nothing joins it before.
-      const paused = this.live.get(id)?.pausing;
+      const paused = this.pauses.get(id) ?? this.live.get(id)?.pausing;
       if (paused) {
         await paused;
         continue;
@@ -2431,7 +2473,10 @@ export class AgentRunners {
         return;
       }
       const live = this.live.get(id);
-      if (!live) break;
+      if (!live) {
+        if (pausedOnRequest(this.locate(id).agent) && this.holdOnRequest(id)) continue;
+        break;
+      }
       if (live.closing) await live.closing;
       else if (live.briefing) await live.briefing.done;
       else {
@@ -2482,7 +2527,7 @@ export class AgentRunners {
     const live = this.live.get(agent.id);
     const busy =
       this.delivering.has(agent.id) ||
-      this.queued.has(agent.id) ||
+      (this.queued.has(agent.id) && this.queued.get(agent.id)!.paused !== PAUSED_ON_REQUEST) ||
       (live && live.activity !== 'idle');
     if (answering === undefined && busy) {
       throw new RucherError(
@@ -2627,7 +2672,7 @@ export class AgentRunners {
   /** A message outside any thread would join the turn that answers one. */
   refuseDuringThread(agent: Agent): void {
     const answering = this.threads.get(agent.id);
-    if (answering !== undefined) {
+    if (answering !== undefined && !pausedOnRequest(agent)) {
       throw new RucherError(
         'THREAD_BUSY',
         `${agent.name} is answering thread ${answering}: wait for its turn to end`,
@@ -2795,24 +2840,155 @@ export class AgentRunners {
     return true;
   }
 
+  /** Pauses it until a person starts it; one that handed in only has its turn cut. */
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
-    const stopped = this.live.get(id);
-    if (stopped) this.options.commands.dropWaiting({ session: stopped.session, agent: id });
+    const under = this.pauses.get(id);
+    if (under) return under.then(() => false);
+    const live = this.live.get(id);
+    if (live) this.options.commands.dropWaiting({ session: live.session, agent: id });
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
-    if (!this.inTurn(id)) {
-      // Idle behind a command of its own, a pause must not set it back to work.
-      const idle = this.live.get(id);
-      if (idle && !idle.closing && !this.handedIn(id)) {
-        idle.interrupted = true;
-        this.noteInterrupted(id);
-      }
-      return false;
+    if (!this.pausable(id)) return this.cut(id, options);
+    const pausing = this.pauseByHand(id, options);
+    const over = () => {};
+    this.pauses.set(id, pausing.then(over, over));
+    try {
+      return await pausing;
+    } finally {
+      this.pauses.delete(id);
     }
+  }
+
+  private async pauseByHand(
+    id: number,
+    options: { untold?: boolean | undefined },
+  ): Promise<boolean> {
+    const live = this.live.get(id);
+    const deferred = this.deferred.get(id);
+    if (deferred) {
+      this.deferred.delete(id);
+      const { messages } = deferred;
+      this.queued.set(id, this.queuedFor(this.locate(id).agent, { messages }));
+    }
+    if (live && !live.closing) {
+      live.interrupted = true;
+      await this.pause(id, PAUSED_ON_REQUEST, false);
+    }
+    const started = this.live.get(id);
+    if (started && started !== live) return false;
+    const paused = this.holdOnRequest(id);
+    if (paused) {
+      if (!options.untold) this.stoppedShort(this.locate(id).carnet, id);
+      await live?.closing;
+      if (!this.live.has(id)) await endProcesses(await this.processesOf(id));
+    }
+    return paused;
+  }
+
+  /**
+   * Stops each. Those no runner works for first and at once: the points the others give back
+   * would start them.
+   */
+  async interruptEach(
+    ids: readonly number[],
+    stop: (id: number) => Promise<unknown>,
+  ): Promise<void> {
+    const idle = ids.filter((id) => !this.live.has(id));
+    const first = idle.map(stop);
+    await Promise.all(first);
+    for (const id of ids) if (!idle.includes(id)) await stop(id);
+  }
+
+  /** Ends the turn it is in, if any. */
+  async cut(id: number, { untold }: { untold?: boolean | undefined } = {}): Promise<boolean> {
+    if (!this.inTurn(id)) return false;
     const live = this.live.get(id)!;
-    live.untold = options.untold;
+    this.options.commands.dropWaiting({ session: live.session, agent: id });
+    live.untold = untold;
     await live.runner.interrupt();
     return true;
+  }
+
+  private pausable(id: number): boolean {
+    try {
+      const { agent } = this.locate(id);
+      if (agent.status !== 'running' || agent.pendingStatus) return false;
+      return agent.stopped?.kind !== 'down' && !pausedOnRequest(agent);
+    } catch {
+      // The row or its workspace is gone.
+      return false;
+    }
+  }
+
+  // Out of the queue for room: no limit, restart or queued message starts it from there.
+  private holdOnRequest(id: number, entry = this.queued.get(id)): boolean {
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (agent.status !== 'running' || agent.pendingStatus) {
+        // It handed in meanwhile: only what was sent to it is left.
+        if (entry?.paused === PAUSED_ON_REQUEST) {
+          entry.paused = entry.cut = undefined;
+          if (entry.messages.length > 0) this.ask(id, entry);
+          else this.unqueue(id);
+        }
+        return false;
+      }
+      const held = entry ?? this.queuedFor(agent, {});
+      const note = `${PAUSED_NOTE}: ${PAUSED_ON_REQUEST}`;
+      this.options.room.drop(String(id));
+      this.options.limits.release(`agent:${id}`);
+      held.paused = PAUSED_ON_REQUEST;
+      held.limit = held.told = true;
+      held.byHand = false;
+      held.points = undefined;
+      held.reason = note;
+      this.queued.set(id, held);
+      if (agent.deferred) carnet.agents.setDeferred(id, false);
+      if (!pausedOnRequest(agent)) {
+        carnet.agents.clearStop(id);
+        carnet.agents.markStopped(id, { kind: 'paused', cause: PAUSED_ON_REQUEST });
+      }
+      carnet.agents.moveStatus(id, agent.status, note);
+      this.keep(id);
+      held.settle?.({ reason: note, waiting: true });
+      held.settle = undefined;
+      this.options.changed();
+      return true;
+    } catch (error) {
+      this.options.log(`agent ${id} not paused: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
+  /** A person's message starts what their pause holds. */
+  async unpause(id: number): Promise<void> {
+    for (let under; (under = this.underWay(id));) await under;
+    const entry = this.queued.get(id);
+    if (entry?.paused !== PAUSED_ON_REQUEST) return;
+    if (this.locate(id).agent.harnessRef) {
+      entry.cut ??= resumeText(PAUSED_ON_REQUEST, false, undefined);
+    }
+    entry.told = false;
+    this.unmark(id, entry);
+    this.requeue(id, entry);
+  }
+
+  // A person lifts the pause: marked still, its start would put it back.
+  private unmark(id: number, entry: Queued): void {
+    if (entry.paused !== PAUSED_ON_REQUEST) return;
+    this.locate(id).carnet.agents.clearStop(id);
+    entry.paused = undefined;
+  }
+
+  private requeue(id: number, entry: Queued): void {
+    this.options.limits.release(`agent:${id}`);
+    entry.limit = undefined;
+    entry.paused = undefined;
+    entry.reason = undefined;
+    entry.boot = true;
+    entry.refusal = this.gone(id, this.closes.get(entry.session));
+    this.ask(id, entry);
+    this.keep(id);
   }
 
   /** The session's paused agents stay paused until a person starts them. */
@@ -2820,17 +2996,11 @@ export class AgentRunners {
     for (const [id, queued] of this.queued) if (queued.session === session) this.leaveHeld(id);
   }
 
-  // A message lifts what a stop holds, not what a token limit does.
+  // A message lifts what a stop holds, not what a token limit or a pause on request does.
   private lift(id: number): void {
     const entry = this.queued.get(id);
-    if (!entry?.limit || entry.paused === undefined) return;
-    this.options.limits.release(`agent:${id}`);
-    entry.limit = undefined;
-    entry.reason = undefined;
-    entry.boot = true;
-    entry.refusal = this.gone(id, this.closes.get(entry.session));
-    this.ask(id, entry);
-    this.keep(id);
+    if (!entry?.limit || entry.paused === undefined || entry.paused === PAUSED_ON_REQUEST) return;
+    this.requeue(id, entry);
   }
 
   /** Why a message waits for its agent to be let start. */
@@ -2842,6 +3012,7 @@ export class AgentRunners {
     const leave = () => {
       const queued = this.queued.get(id);
       if (!queued || (!queued.limit && queued.paused === undefined)) return;
+      if (queued.paused === PAUSED_ON_REQUEST) return;
       // Out of the room queue, as one a token limit holds.
       if (!queued.limit) {
         queued.byHand = false;
@@ -2898,7 +3069,13 @@ export class AgentRunners {
     live.urgent = emergency || (live.pausing !== undefined && live.urgent === true);
     // A pause already under way takes it into account.
     if (limit) live.limit = limit;
-    if (live.pausing) return live.pausing;
+    if (live.pausing) {
+      if (cause === PAUSED_ON_REQUEST) {
+        live.hurried = true;
+        live.toolsDone?.();
+      }
+      return live.pausing;
+    }
     if (live.closing) return live.closing;
     // Listed before anything is awaited: a message sent meanwhile waits.
     let done!: () => void;
@@ -2909,7 +3086,7 @@ export class AgentRunners {
     void this.pauseLive(live, cause)
       .catch((error: Error) => this.options.log(`agent ${live.name} not paused: ${error.message}`))
       .finally(() => {
-        live.pausing = undefined;
+        live.pausing = live.hurried = undefined;
         done();
         this.options.room.pump();
       });
@@ -2921,7 +3098,10 @@ export class AgentRunners {
     const closes = this.closes.get(session);
     const briefed = live.briefing?.done;
     if (briefed) await this.answered(live, 'not briefed', () => briefed);
-    const cut = await this.toolsEnded(live);
+    // A person does not wait for a long call to end.
+    const asked = cause === PAUSED_ON_REQUEST;
+    const cut = asked ? live.tools.size > 0 : await this.toolsEnded(live);
+    const onRequest = asked || live.hurried === true;
     // Handed in meanwhile, what it left may be in use. A refused turn must still be ended.
     const spared = () => !live.urgent && !live.limit && this.handedIn(id);
     const inUse = () => !live.urgent && this.handedIn(id);
@@ -2946,7 +3126,7 @@ export class AgentRunners {
     // One that owes a hand-in goes on, its turn over or not, unless it was stopped. One that waits
     // for the human is not set back to work. A limit also cuts the turn of one that handed in and
     // was written to since.
-    const owes = running && !live.interrupted;
+    const owes = running && (onRequest || !live.interrupted);
     const resumes =
       owes ||
       messages.length > 0 ||
@@ -2965,7 +3145,9 @@ export class AgentRunners {
             : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
         told: true,
-        ...(limit ? { limit: true } : { paused: why, points: this.options.room.heldBy(id) }),
+        ...(limit
+          ? { limit: true }
+          : { paused: why, points: onRequest ? undefined : this.options.room.heldBy(id) }),
         refusal: this.gone(id, this.closes.get(session)),
       });
       // Written with the mark: a server that dies from here on finds its place.
@@ -2986,7 +3168,7 @@ export class AgentRunners {
       }
     }
     await this.stop(id, { keepThread: resumes && threaded });
-    if (running || entry) this.notePause(carnet, agent, 'pause', why);
+    if ((running || entry) && !onRequest) this.notePause(carnet, agent, 'pause', why);
     // Its end is told before it is held, whose note would be lost.
     if (this.locate(id).agent.pendingStatus) {
       const after = carnet.agents.turnEnded(id, live.usage);
@@ -3000,7 +3182,9 @@ export class AgentRunners {
     if (!resumes && inUse()) return;
     if (!(limit && inUse())) await endProcesses([...processes, ...(await this.processesOf(id))]);
     this.options.log(`agent ${agent.name} of ${session} paused: ${why}`);
-    carnet.mainContext.enqueue(session, pausedContext(agent, why, resumes, running && !resumes));
+    if (!onRequest) {
+      carnet.mainContext.enqueue(session, pausedContext(agent, why, resumes, running && !resumes));
+    }
     this.options.changed();
   }
 
@@ -3145,7 +3329,13 @@ export class AgentRunners {
     const running = () =>
       live.tools.size > this.options.permissions.of(live.session, live.name).length;
     const until = Date.now() + (this.options.pauseToolWaitMs ?? PAUSE_TOOL_WAIT_MS);
-    while (running() && Date.now() < until && this.live.get(live.id) === live && !live.closing) {
+    while (
+      running() &&
+      !live.hurried &&
+      Date.now() < until &&
+      this.live.get(live.id) === live &&
+      !live.closing
+    ) {
       let timer: NodeJS.Timeout | undefined;
       await new Promise<void>((resolve) => {
         live.toolsDone = resolve;
@@ -3541,7 +3731,7 @@ export class AgentRunners {
     try {
       this.turnEnded(carnet, live);
       if (live.interrupted) this.noteInterrupted(live.id);
-      if (live.interrupted && !live.untold) this.stoppedShort(carnet, live);
+      if (live.interrupted && !live.untold) this.stoppedShort(carnet, live.id);
       live.untold = false;
       if (failed) this.runnerFailed(live, carnet.agents.byId(live.id), 'its turn failed');
     } catch (error) {
@@ -3550,8 +3740,8 @@ export class AgentRunners {
   }
 
   // Nothing hands in for it: whoever leads its job has to judge.
-  private stoppedShort(carnet: Carnet, live: AgentLive): void {
-    const agent = carnet.agents.byId(live.id);
+  private stoppedShort(carnet: Carnet, id: number): void {
+    const agent = carnet.agents.byId(id);
     if (!agent || agent.status !== 'running' || agent.job === null) return;
     if (carnet.jobs.require(agent.session, agent.job).owner !== 'orchestrator') return;
     carnet.mainContext.enqueue(agent.session, {

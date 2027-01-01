@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { harnessDialect, registerHarness } from '@rucher/core';
 import { grokBuildHarness } from '@rucher/harness-grok-build';
@@ -537,6 +538,76 @@ test.each([
     expect(s.other.runners).toHaveLength(1);
   }
 });
+
+test('an agent that handed in leaves running though its Grok worker never ends', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'grok-stuck-'));
+  const script = join(home, 'script.json');
+  const log = join(home, 'sdk.jsonl');
+  const steps = [{ type: 'turn-ended' }, { type: '$hang' }];
+  writeFileSync(script, JSON.stringify({ models: catalogue, runs: [{ steps }] }));
+  writeFileSync(log, '');
+  const host = await bootHost(
+    { waves: { launch: 'auto' } },
+    {
+      otherHarnesses: () => [
+        grokBuildHarness({
+          env: { PATH: process.env.PATH, FAKE_GROK: script, FAKE_GROK_LOG: log },
+          directory: join(home, 'grok-build'),
+          sdk: fileURLToPath(
+            new URL('../../harness-grok-build/tests/fake-sdk.ts', import.meta.url),
+          ),
+          hooks: { preToolUse: () => undefined },
+          waits: { settleMs: 1500 },
+        }),
+      ],
+    },
+  );
+  cleanups.push(() => host.stop());
+  const client = await connectOrSpawn({
+    socketPath: host.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look',
+    harness: 'grok-build',
+  });
+  const calls = () =>
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { call: string; given?: any });
+  const made = (call: string) => calls().filter((one) => one.call === call);
+  const status = async () =>
+    (await client.request('agent.list', { session: session.id })).agents[0]!.status;
+  await expect.poll(() => made('send').length, { timeout: 5000 }).toBe(1);
+
+  const { url, headers } = made('create')[0]!.given.mcpServers.rucher;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
+  const handed = await mcp.callTool({
+    name: 'agent_done',
+    arguments: { name: 'look', report_path: host.write('look', '# Found') },
+  });
+  expect(handed.isError).not.toBe(true);
+  await mcp.close();
+  expect(await status()).toBe('running');
+  await expect.poll(status, { timeout: 8000 }).not.toBe('running');
+  expect(['blocked', 'closed']).not.toContain(await status());
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(made('send')).toHaveLength(1);
+  expect(made('resume')).toHaveLength(0);
+}, 20_000);
 
 test('signing in to Grok Build offers its models without a restart, and leaks no key', async () => {
   const home = mkdtempSync(join(tmpdir(), 'grok-login-'));

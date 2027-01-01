@@ -4,6 +4,7 @@ import {
   type CarnetStore,
   localProcesses,
   moveLead,
+  pausedOnRequest,
   holderAlive,
   resumeAll,
   resumeRefusal,
@@ -214,6 +215,8 @@ export interface AgentResumerOptions {
 
 interface StartOptions {
   force?: boolean | undefined;
+  // Resume all then takes the agents of the session paused on request too.
+  paused?: boolean | undefined;
   within?: number | undefined;
   // Called as each one starts, not once all have.
   onStarted?: ((carnet: Carnet, agent: Agent) => void) | undefined;
@@ -291,6 +294,7 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
       onStarted,
       only,
       onAnswered,
+      paused = false,
     }: Omit<StartOptions, 'force'> & {
       only?: (agent: Agent) => boolean;
       onAnswered?: (agent: Agent) => void;
@@ -320,12 +324,15 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
       }));
       return { agents: taken, leftOut };
     }
+    const held =
+      paused && id !== undefined ? resolve(id).carnet.agents.list(id).filter(pausedOnRequest) : [];
     return {
-      agents: await Promise.all(
-        take.map((agent) =>
+      agents: await Promise.all([
+        ...held.map((agent) => one(agent, false, { within, onStarted })),
+        ...take.map((agent) =>
           one(agent, true, { within, onStarted }).finally(() => onAnswered?.(agent)),
         ),
-      ),
+      ]),
       leftOut,
     };
   };

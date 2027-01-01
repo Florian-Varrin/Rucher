@@ -1597,6 +1597,13 @@ CREATE TABLE raise_proposals (
 );
 ${changeTriggers([RAISE_PROPOSAL_CHANGE_SOURCE])}
 `,
+  // Interrupted agents were told apart by their note alone: they become paused on request.
+  `
+UPDATE agents SET stop_kind = 'paused', stop_cause = 'on request', stopped_at = updated_at,
+  note = NULL
+WHERE status = 'running' AND pending_status IS NULL AND note = 'stopped on request'
+  AND stop_kind IS NULL;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

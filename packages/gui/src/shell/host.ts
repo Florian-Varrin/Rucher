@@ -158,6 +158,25 @@ export function createHost(context: HostContext) {
       .map(agentValue);
   };
 
+  const agentsIn = (test: (agent: AgentView) => boolean | undefined): Value[] =>
+    served() ? (context.session()?.view?.agents ?? []).filter(test).map(agentValue) : [];
+
+  const withAll = (values: Value[]): Value[] =>
+    values.length ? [...values, { value: 'all', detail: 'every one of the session' }] : [];
+
+  // The agents `name` stands for among those offered.
+  const named = (values: Value[], name: string): string[] => {
+    const offered = values.map((each) => each.value).filter((each) => each !== 'all');
+    return name === 'all' ? offered : offered.filter((each) => each === name);
+  };
+
+  async function resumeNamed(session: string, agents: readonly string[]): Promise<null> {
+    const told = await Promise.all(agents.map((agent) => desk.stops.resume({ session, agent })));
+    // One that waits for room is no failure of the command.
+    if (told.flat().length) notice.show(told.flat().join(' · '));
+    return null;
+  }
+
   const jobsWhere = (test: (session: string, job: JobView) => boolean): JobView[] => {
     const session = context.session();
     if (!session || !connected()) return [];
@@ -165,12 +184,17 @@ export function createHost(context: HostContext) {
   };
 
   const renamable = () => jobsWhere((_, job) => job.can?.rename === true);
+  const agentsOf = (job: number) =>
+    (context.session()?.view?.agents ?? []).filter((agent) => agent.job === job);
   // The snapshot's `stop` ages: what `agent.status` says since counts.
-  const stoppable = () =>
+  const pausable = () =>
     jobsWhere(
       (session, job) =>
-        job.can !== undefined && job.agents.some((agent) => agentWorks(state, session, agent)),
+        job.can !== undefined &&
+        (agentsOf(job.id).some((agent) => agent.pause) ||
+          job.agents.some((agent) => agentWorks(state, session, agent))),
     );
+  const paused = () => jobsWhere((_, job) => agentsOf(job.id).some((agent) => agent.resume));
 
   const doable = () => jobsWhere((_, job) => job.can?.done !== undefined);
 
@@ -398,15 +422,23 @@ export function createHost(context: HostContext) {
         detail: `${option.label}${option.recommended ? ' (Recommended)' : ''}`,
       }));
     },
-    workingAgents: () => agentsWhere((session, agent) => agentWorks(state, session, agent)),
-    async stopAgent(args) {
+    pausableAgents: () => withAll(agentsIn((agent) => agent.pause)),
+    async pauseAgent(args) {
       const target = served();
       const name = bare(args);
       if (!target) return null;
-      if (!host.workingAgents().some((each) => each.value === name))
-        return `${name} is not running.`;
-      await chat.interrupt({ session: target.session, agent: name });
+      const names = named(host.pausableAgents(), name);
+      if (!names.length) return `${name} cannot be paused.`;
+      await desk.request('agent.pause', { session: target.session, agents: names });
       return null;
+    },
+    pausedAgents: () => withAll(agentsIn((agent) => agent.resume)),
+    async resumeAgent(args) {
+      const target = served();
+      const name = bare(args);
+      if (!target) return null;
+      const names = named(host.pausedAgents(), name);
+      return names.length ? resumeNamed(target.session, names) : `${name} is not paused.`;
     },
     compactableAgents: () =>
       agentsWhere(
@@ -466,22 +498,35 @@ export function createHost(context: HostContext) {
       desk.jobDone.start({ session: session.id, job: found.job.id });
       return null;
     },
-    stoppableJobs: () => stoppable().map(jobValue),
-    async stopJob(args) {
+    pausableJobs: () => pausable().map(jobValue),
+    async pauseJob(args) {
       const session = context.session();
-      const found = jobIn(stoppable(), args);
-      if (!session || !found || found.rest) return `No job ${args} has an agent at work.`;
-      const { interrupted, goesOn, waiting } = await desk.request('job.stop', {
+      const found = jobIn(pausable(), args);
+      if (!session || !found || found.rest) return `No job ${args} has an agent to pause.`;
+      const { interrupted, goesOn } = await desk.request('job.stop', {
         session: session.id,
         job: found.job.id,
       });
       const said = [
-        interrupted.length ? `Stopped ${interrupted.join(', ')}.` : 'No agent was in a turn.',
+        interrupted.length ? `Paused ${interrupted.join(', ')}.` : 'No agent was at work.',
         goesOn?.length ? `Queued messages keep ${goesOn.join(', ')} going.` : '',
-        waiting?.length ? `Still to start: ${waiting.join(', ')}.` : '',
       ];
       notice.show(said.filter(Boolean).join(' '));
       return null;
+    },
+    pausedJobs: () => paused().map(jobValue),
+    async resumeJob(args) {
+      const session = context.session();
+      const found = jobIn(paused(), args);
+      if (!session || !found || found.rest) return `No job ${args} has a paused agent.`;
+      const held = agentsOf(found.job.id).filter((agent) => agent.resume);
+      const refused = await resumeNamed(
+        session.id,
+        held.map((agent) => agent.name),
+      );
+      // The pause held the job's steps too.
+      if (refused === null) await desk.resumeJob(session.id, found.job.id);
+      return refused;
     },
     toggleStream() {
       const target = state.selected;

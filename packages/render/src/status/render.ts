@@ -9,6 +9,7 @@ import {
   LEGEND,
   MAIN_FAILED_EMOJI,
   MAIN_WAITING_EMOJI,
+  PERMISSION_EMOJI,
   MAIN_WORKING_EMOJI,
 } from './symbols.ts';
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
@@ -78,9 +79,13 @@ export function renderMainLine(
   item: TableItem | null,
   turn: Turn | null,
   reader: Reader = 'human',
+  permission = false,
 ): string {
   if (!turn) return item ? renderTableLine(item) : MAIN_IDLE;
-  const mark = TURN_MARKS[turn];
+  const mark =
+    permission && turn === 'waiting'
+      ? { ...TURN_MARKS.waiting, emoji: PERMISSION_EMOJI }
+      : TURN_MARKS[turn];
   const worded = (text: string) => (reader === 'model' ? forModel(text) : text);
   return item
     ? `${mark.emoji} ${item.text} ${worded(mark.suffix)}`
@@ -202,6 +207,7 @@ export function agentDoing(agent: AgentView): string {
 }
 
 function agentEmoji(agent: AgentView): string {
+  if (agent.state === 'paused') return '⏸';
   return agent.stopped ? STOPPED_EMOJI : statusEmoji(agent.status);
 }
 
@@ -241,6 +247,8 @@ export interface SectionOptions {
   contextHints?: boolean | undefined;
   // From the server that shares out the points.
   room?: RoomView | undefined;
+  // The main waits on a permission, not a question.
+  permission?: boolean | undefined;
 }
 
 // What the server says of an agent's points; why it waits now replaces what its note holds.
@@ -262,7 +270,7 @@ export function commandLines(
     COMMANDS_HEADER,
     ...commands.map(
       (one) =>
-        `  ${one.state === 'running' ? EMOJI.running : '⏸'} ${commandLine(one, now, session)}`,
+        `  ${one.state === 'running' ? EMOJI.running : '🕐'} ${commandLine(one, now, session)}`,
     ),
   ];
 }
@@ -283,7 +291,7 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Always shown, so the sections below never jump when a turn starts or ends.
   out.push(
     mainTag ? `${MAIN_HEADER} ${mainTag}` : MAIN_HEADER,
-    `  ${renderMainLine(view.main, view.turn, options.reader)}`,
+    `  ${renderMainLine(view.main, view.turn, options.reader, options.permission)}`,
     '',
   );
   out.push(options.reader === 'model' ? 'Waiting on the user' : WAITING_HEADER);
@@ -327,7 +335,7 @@ export function renderStatus(view: StatusView): string {
     ...(kinds ? [kinds] : []),
     forModel(LEGEND),
     ...(view.sessions.some((session) => session.agents.some((agent) => agent.stopped))
-      ? [`${STOPPED_EMOJI} down or paused`]
+      ? [`${STOPPED_EMOJI} down · ⏸ paused`]
       : []),
   ].join('\n');
 }

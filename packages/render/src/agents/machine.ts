@@ -7,6 +7,11 @@ export type PassedLimit =
 
 export const WAITING_NOTE = 'waiting for room';
 export const PAUSED_NOTE = 'paused';
+// A pause asked by the user, the session or the job's orchestrator: only they lift it.
+export const PAUSED_ON_REQUEST = 'on request';
+
+export const pausedOnRequest = ({ stopped }: { stopped?: { cause: string } | null | undefined }) =>
+  stopped?.cause === PAUSED_ON_REQUEST;
 
 export const OUT_OF_TOKENS = 'out of tokens';
 

@@ -27,7 +27,6 @@ import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/prot
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
-import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -2179,7 +2178,7 @@ test('compacting an agent that handed in is refused by its name', async () => {
   await expect(compact()).rejects.toThrow('Agent look has handed in');
 });
 
-test('resuming a paused agent goes on in its own runner', async () => {
+test('resuming a paused agent goes on with its conversation', async () => {
   const { client, session, harness, agent, runner, say } = await resting();
   const target = { session: session.id, agents: ['look'] };
   expect((await client.request('agent.resume', target)).agents).toMatchObject([
@@ -2200,8 +2199,11 @@ test('resuming a paused agent goes on in its own runner', async () => {
       ]),
     LONG,
   );
-  await until(() => runner.sent.length > before, 'the message');
-  expect(harness.runners.filter((one) => one.opts.agent?.id === agent.id)).toHaveLength(1);
+  const own = () => harness.runners.filter((one) => one.opts.agent?.id === agent.id);
+  await until(() => (own()[1]?.sent.length ?? 0) > 0, 'the resume');
+  expect(runner.sent).toHaveLength(before);
+  expect(own()[1]!.resumed).toBe(runner.id);
+  expect(own()[1]!.sent[0]!.text).toContain('You were paused');
 });
 
 test('agent_list shows an agent whose turn failed as failed', async () => {
@@ -2366,21 +2368,27 @@ test('an agent a person stopped is never told as idle', async () => {
     target: { to: 'agent', name: 'look' },
   });
   await rest(700);
-  expect(stopped()).toBeNull();
+  expect(stopped()).toMatchObject({ kind: 'paused', cause: 'on request' });
 });
 
-test('sending an interrupted agent work lifts the stop', async () => {
-  const { client, session, env, agent } = await idleAgent(60_000, 60_000);
-  const note = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.note);
+test('a message of the user starts a paused agent again', async () => {
+  const { client, session, env, harness, agent } = await idleAgent(60_000, 60_000);
+  const stopped = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.stopped);
   await client.request('chat.interrupt', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
   });
-  await until(() => note() === INTERRUPTED_NOTE, 'the note');
+  expect(stopped()).toMatchObject({ kind: 'paused', cause: 'on request' });
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
     text: 'go on',
   });
-  await until(() => note() !== INTERRUPTED_NOTE, 'the lift');
+  const own = () => harness.runners.filter((one) => one.opts.agent?.id === agent.id);
+  await until(() => (own()[1]?.sent.length ?? 0) > 1, 'the message');
+  expect(own()[1]!.sent.map((input) => input.text)).toEqual([
+    expect.stringContaining('You were paused'),
+    'go on',
+  ]);
+  expect(stopped()).toBeNull();
 });

@@ -111,6 +111,23 @@ watch(
 // By `session/agent`, until what follows the request is read.
 const starting = ref(new Set<string>());
 
+async function pauseAgent(agent: string): Promise<void> {
+  try {
+    await props.chat.interrupt({ session: props.session!.id, agent });
+  } catch (error) {
+    props.notice?.show((error as Error).message);
+  }
+}
+
+async function resumeAgent(agent: string): Promise<void> {
+  try {
+    const told = await props.desk.stops.resume({ session: props.session!.id, agent });
+    if (told.length > 0) props.notice?.show(told.join(' · '));
+  } catch (error) {
+    props.notice?.show((error as Error).message);
+  }
+}
+
 async function startNow(agent: string): Promise<void> {
   const session = props.session!.id;
   starting.value.add(`${session}/${agent}`);
@@ -218,7 +235,7 @@ function row(agent: AgentView, job: JobGroup) {
       ? '⏸'
       : '⚠️'
     : item?.type === 'permission'
-      ? '⏸'
+      ? '🔐'
       : agent.planApproved
         ? '✅'
         : statusEmoji(agent.blocked ? 'blocked' : agent.status);
@@ -532,6 +549,10 @@ function move(event: KeyboardEvent): void {
               @open="emit('agent', agent.name)"
               :starting="starting.has(`${session!.id}/${agent.name}`)"
               @start="startNow(agent.name)"
+              :pause="agent.pause"
+              :resume="agent.resume"
+              @pause="pauseAgent(agent.name)"
+              @resume="resumeAgent(agent.name)"
             />
             <li v-if="job.leader && (job.leader.resume || leadItem(job.id!))" class="lead">
               <button

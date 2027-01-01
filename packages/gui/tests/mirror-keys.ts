@@ -133,6 +133,7 @@ export const STORY_KEYS = {
     'queue.reorder',
     'queue_reorder',
     'agent_compact',
+    'agent.pause',
     'agent.resume',
     'agent_resume',
     'agent_interrupt',

@@ -263,8 +263,11 @@ export interface CommandHost {
   modify(args: string): Promise<string | null>;
   waitingAgents(): Value[];
   nextOptions(agent: string): Promise<Value[]>;
-  workingAgents(): Value[];
-  stopAgent(agent: string): Ran;
+  // Both take `all`.
+  pausableAgents(): Value[];
+  pauseAgent(agent: string): Ran;
+  pausedAgents(): Value[];
+  resumeAgent(agent: string): Ran;
   compactableAgents(): Value[];
   agentTakesFocus(name: string): boolean;
   // `<agent> [focus]`.
@@ -274,8 +277,10 @@ export interface CommandHost {
   renamableJobs(): Value[];
   // `<job> <name>`.
   renameJob(args: string): Ran;
-  stoppableJobs(): Value[];
-  stopJob(job: string): Ran;
+  pausableJobs(): Value[];
+  pauseJob(job: string): Ran;
+  pausedJobs(): Value[];
+  resumeJob(job: string): Ran;
   doableJobs(): Value[];
   declareJobDone(job: string): Ran;
   toggleStream(): void;
@@ -624,14 +629,24 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host, args) => host.modify(args),
   },
   {
-    id: 'agent-stop',
+    id: 'agent-pause',
     namespace: 'agent',
-    name: 'stop',
-    explain: 'interrupt its turn, it stays open',
-    params: [{ name: 'agent', required: true, values: (host) => host.workingAgents() }],
-    why: 'No agent is running.',
-    when: (host) => host.workingAgents().length > 0,
-    run: (host, args) => host.stopAgent(args),
+    name: 'pause',
+    explain: 'pause it, it stays open and releases its points',
+    params: [{ name: 'agent', required: true, values: (host) => host.pausableAgents() }],
+    why: 'No agent can be paused.',
+    when: (host) => host.pausableAgents().length > 0,
+    run: (host, args) => host.pauseAgent(args),
+  },
+  {
+    id: 'agent-resume',
+    namespace: 'agent',
+    name: 'resume',
+    explain: 'start a paused agent again, through the room queue',
+    params: [{ name: 'agent', required: true, values: (host) => host.pausedAgents() }],
+    why: 'No agent is paused.',
+    when: (host) => host.pausedAgents().length > 0,
+    run: (host, args) => host.resumeAgent(args),
   },
   {
     id: 'agent-compact',
@@ -680,14 +695,24 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host, args) => host.renameJob(args),
   },
   {
-    id: 'job-stop',
+    id: 'job-pause',
     namespace: 'job',
-    name: 'stop',
-    explain: 'interrupt the turn of its agents, they stay open',
-    params: [{ name: 'job', required: true, values: (host) => host.stoppableJobs() }],
-    why: 'No job has an agent at work.',
-    when: (host) => host.stoppableJobs().length > 0,
-    run: (host, args) => host.stopJob(args),
+    name: 'pause',
+    explain: 'pause its agents, they stay open',
+    params: [{ name: 'job', required: true, values: (host) => host.pausableJobs() }],
+    why: 'No job has an agent to pause.',
+    when: (host) => host.pausableJobs().length > 0,
+    run: (host, args) => host.pauseJob(args),
+  },
+  {
+    id: 'job-resume',
+    namespace: 'job',
+    name: 'resume',
+    explain: 'start its paused agents again',
+    params: [{ name: 'job', required: true, values: (host) => host.pausedJobs() }],
+    why: 'No job has a paused agent.',
+    when: (host) => host.pausedJobs().length > 0,
+    run: (host, args) => host.resumeJob(args),
   },
   {
     id: 'job-done',

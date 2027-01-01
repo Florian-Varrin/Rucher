@@ -24,6 +24,11 @@ const modelCall = (inputTokens: number) => ({
 
 const ok = { status: 'success', value: {} };
 
+const sends = (calls: ReturnType<typeof setup>['calls']) =>
+  calls()
+    .filter((one) => one.call === 'send')
+    .map((one) => one.given.message);
+
 // A main's messages wait for their own turn.
 const { agent: _agent, ...mainOptions } = options;
 
@@ -489,11 +494,6 @@ describe('a turn', () => {
       );
     },
   );
-
-  const sends = (calls: ReturnType<typeof setup>['calls']) =>
-    calls()
-      .filter((call) => call.call === 'send')
-      .map((call) => call.given.message);
 
   test.each([
     { name: 'a brief', given: options },
@@ -1131,6 +1131,145 @@ test('gives the files of a conversation to purge', async () => {
     {},
   );
   expect(files.map((file) => basename(file))).toContain(`${id}.jsonl`);
+});
+
+describe('a stuck worker', () => {
+  const ended = { type: 'turn-ended', usage: { inputTokens: 10, outputTokens: 1 } };
+  const text = { type: 'text-delta', text: 'one' };
+  const hang = { type: '$hang' };
+  const alive = (pid: number) => !['gone', 'Z'].includes(state(pid));
+
+  test.runIf(process.platform === 'linux')(
+    'that never ends a turn the model has ended is replaced, and the turn is done',
+    { timeout: 20_000 },
+    async () => {
+      const { harness, started, play, calls } = setup(
+        { runs: [{ steps: [text, ended, hang] }] },
+        {},
+        { waits: { settleMs: 300 } },
+      );
+      const runner = harness.start(options);
+      const { until, events } = watch(runner);
+      await runner.send({ id: 'm1', text: 'go' });
+      await until('delta');
+      play({ runs: [{ steps: [{ type: 'text-delta', text: 'two' }] }] });
+      await until('turn-end');
+      expect(events.at(-1)).toEqual({ type: 'turn-end', reason: 'done' });
+
+      // Sent while the worker is being replaced.
+      await runner.send({ id: 'm2', text: 'and then' });
+      await until('turn-end', 2);
+      expect(of(events, 'turn-end').map((event) => event.reason)).toEqual(['done', 'done']);
+      expect(of(events, 'message').map((event) => event.text)).toEqual(['one', 'two']);
+      expect(sends(calls)).toEqual(['go', 'and then']);
+      expect(calls().map((one) => one.call)).toContain('resume');
+      expect(started).toHaveLength(2);
+      expect(alive(started[0]!.pid)).toBe(false);
+      expect(alive(started[1]!.pid)).toBe(true);
+    },
+  );
+
+  test('closed once its turn is over starts no other', { timeout: 20_000 }, async () => {
+    const { harness, started } = setup(
+      { runs: [{ steps: [text, ended, hang] }] },
+      {},
+      { waits: { settleMs: 300 } },
+    );
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ text: 'go' });
+    await until('turn-end');
+    await runner.close();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(started).toHaveLength(1);
+  });
+
+  test('that ignores an interrupt ends the turn in time', { timeout: 20_000 }, async () => {
+    const { harness, calls, play } = setup(
+      { runs: [{ steps: [...aStep, text, hang] }] },
+      {},
+      { waits: { interruptMs: 300 } },
+    );
+    const runner = harness.start(mainOptions);
+    const { until, events } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'then this' });
+    play({});
+    await runner.interrupt();
+    await until('turn-end', 2);
+    expect(of(events, 'turn-end').map((event) => event.reason)).toEqual(['interrupted', 'done']);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+    expect(sends(calls)).toEqual(['go', 'then this']);
+  });
+
+  test('blocked in mid-turn ends as a process that died', { timeout: 20_000 }, async () => {
+    const { harness } = setup(
+      { runs: [{ steps: [text, { type: '$block' }] }] },
+      {},
+      { waits: { pingMs: 50 } },
+    );
+    const runner = harness.start(options);
+    const { until, events } = watch(runner);
+    await runner.send({ text: 'go' });
+    await until('turn-end');
+    expect(of(events, 'error')[0]!.message).toMatch(/SIGKILL/);
+    expect(events.at(-1)).toEqual({ type: 'turn-end', reason: 'failed' });
+  });
+
+  test.runIf(process.platform === 'linux')(
+    'is not one held by the machine, nor one in a long silent command',
+    { timeout: 20_000 },
+    async () => {
+      const silent = [call('s', 'shell', { command: 'sleep 900' }), { type: '$cancel' }];
+      const { harness, started } = setup(
+        // The turn goes on after an end, with a step of its own.
+        { runs: [{ steps: [ended, nextStep, ...silent] }] },
+        {},
+        { waits: { settleMs: 100, pingMs: 50 } },
+      );
+      const runner = harness.start(options);
+      const { until, events } = watch(runner);
+      await runner.send({ text: 'go' });
+      await until('tool');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const { pid } = started[0]!;
+      process.kill(pid, 'SIGSTOP');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      process.kill(pid, 'SIGCONT');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(started).toHaveLength(1);
+      expect(of(events, 'turn-end')).toEqual([]);
+      await runner.interrupt();
+      await until('turn-end');
+      expect(events.at(-1)).toEqual({ type: 'turn-end', reason: 'interrupted' });
+      expect(alive(pid)).toBe(true);
+    },
+  );
+
+  test(
+    'on a turn taken up loses nothing of the message behind it',
+    { timeout: 20_000 },
+    async () => {
+      const first = setup({ runs: [{ steps: [...aStep, text, { type: '$kill' }] }] });
+      const runner = first.harness.start(options);
+      await runner.send({ text: 'go' });
+      await watch(runner).until('turn-end');
+      const script = { resumeTurn: { steps: [ended, hang] }, steer: 'revert_to_followup' };
+      const second = setup(
+        script,
+        {},
+        { waits: { settleMs: 300 }, directory: join(first.home, 'grok-build') },
+      );
+      const resumed = second.harness.resume(await runner.harnessRef, options);
+      const after = watch(resumed);
+      await resumed.send({ id: 'm2', text: 'go on' });
+      await after.until('turn-end');
+      expect(after.events.at(-1)).toEqual({ type: 'turn-end', reason: 'done' });
+      expect(of(after.events, 'delivered').map((event) => event.id)).toEqual(['m2']);
+      expect(sends(second.calls)).toEqual(['go on']);
+    },
+  );
 });
 
 describe('the account', () => {

@@ -1567,13 +1567,14 @@ test.each(['job.stop', 'chat.interrupt', 'agent_interrupt'] as const)(
     else if (how === 'chat.interrupt') {
       await first.client.request('chat.interrupt', { session, target: { to: 'all' } });
     } else await toMain(first, `call agent_interrupt ${JSON.stringify({ job })}`, session);
-    await until(() => holds(first)[0]?.choice === 'nothing', 'left paused');
+    await until(() => first.agent('cache').stopped?.cause === 'on request', 'left paused');
+    expect(holds(first)).toEqual([]);
 
     const s = await restart(first);
     s.time.later(3 * HOUR);
     await settle();
     expect(s.runners('cache')).toEqual([]);
-    expect(paused(s.agent('cache').note)).toBe(true);
+    expect(s.agent('cache').note).toBe('paused: on request');
     s.resume('cache').catch(() => undefined);
     await until(() => sentTo(s, 'cache').length > 0, 'resumed by hand');
     expect(holds(s)).toEqual([]);

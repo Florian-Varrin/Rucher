@@ -71,7 +71,7 @@ test('a heavy command says whose it is, its state and for how long', () => {
   expect(commandLines(commands, NOW, SHOP.id)).toEqual([
     'Heavy commands',
     '  ⏳ pnpm test · cart · 4 points · running · 3 min',
-    '  ⏸ pnpm build [2J && ls · the session · 4 points · waiting: the room is full',
+    '  🕐 pnpm build [2J && ls · the session · 4 points · waiting: the room is full',
   ]);
   expect(commandLine(commands[0]!, NOW, 'another')).toContain('pnpm test · shop · cart');
   expect(commandLines([], NOW)).toEqual([]);

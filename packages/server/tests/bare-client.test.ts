@@ -492,8 +492,8 @@ test('a bare client renames a session and a job, and stops the job, by what the 
   );
   await expect(client.request('session.rename', { session: id, name: '  ' })).rejects.toThrow();
 
-  // Neither is in a turn until it is given something that waits.
-  await expect.poll(async () => (await job('Ttl'))!.can).toEqual({ rename: true, stop: false });
+  // One at rest can be paused too.
+  await expect.poll(async () => (await job('Ttl'))!.can).toEqual({ rename: true, stop: true });
   await say('ask ls', 'ttl');
   await say('ask ls', 'other');
   await expect.poll(async () => (await job('Ttl'))!.can!.stop).toBe(true);

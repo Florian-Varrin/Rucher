@@ -7,7 +7,7 @@ How Rucher tracks your coding agent's conversations (Claude Code today), and how
 A Carnet session is one Claude Code conversation inside a workspace. It holds:
 
 - the agents (forks) the main agent started, with their statuses;
-- the Main line: what the main agent is handling now, with ⚙️ while it works, ⏸ while it waits on an answer and ⚠ after a failed turn;
+- the Main line: what the main agent is handling now, with ⚙️ while it works, ❓ while it waits on an answer and ⚠ after a failed turn;
 - the journal: started, finished, answered, applied, tested, committed, dropped.
 
 You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a session `rucher` started, which sets `RUCHER_WS` and injects the plugin. Conversations started without `rucher` get no hooks and are not recorded. The MCP server then writes every tool call of that conversation into it.

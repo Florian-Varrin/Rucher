@@ -41,7 +41,7 @@ No job
   ❓ [pl] cache cc·opus·high  validate · 2 questions
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running
 ```
 
 - **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.
@@ -55,9 +55,10 @@ No job
 - **An agent waiting on another** open agent of the session (`blocked_on`), whatever its status, leaves Waiting on you and shows `→ <agent>` in its block, until that agent closes.
 - **An agent to apply with an open review** (running, finished with findings not triaged yet, or blocked by its environment) also waits, with `→ <review>`: the review's triage comes first, so apply is not its next action. It goes back to Waiting on you once the review is triaged or dropped. A review sent back to its target does not hold its view, and neither does one whose open findings are all deferred: deferring is the choice to move on. In a [loop](agents.md#loops) the looper holds its target for every round (`→ <looper>` while the looper works, apply and promotion no longer offered), until the loop ends.
 - **A plan agent whose steps are approved** leaves Waiting on you and shows `✅` and `plan approved` in its job block, until it hands in a new version, asks a question or is blocked ([server](server/jobs.md#job-steps)).
+- **A paused agent** shows `⏸` and `paused`: you, the session or its job's orchestrator [paused it](server/limits.md#pausing-by-hand), or the machine or the account's tokens did, with the cause. `⏹` marks one that is down, which nothing runs any more.
 - **An agent at work** shows no action. One that called `agent_done` but hasn't stopped yet shows `reporting`; one that ended its turn without `agent_done` shows `turn ended without agent_done, waiting`; one promoted from a research or a plan agent says so, and a new agent that replaced one at its promotion says `from plan sso`.
 - **Points**: an agent that runs in the server shows its points (`1 point, 4 at the start · last change: less use`), and one without room what it needs and why it waits now (`needs 4 points: the room is full`).
-- **Heavy commands** come after the jobs, those of every session: the command, whose it is, its points, whether it waits (`⏸`, with why) or runs (`⏳`), and for how long ([limits](server/limits.md#heavy-commands)).
+- **Heavy commands** come after the jobs, those of every session: the command, whose it is, its points, whether it waits (`🕐`, with why) or runs (`⏳`), and for how long ([limits](server/limits.md#heavy-commands)).
 - **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: the job blocks first, from the bottom, then Waiting on you, each cut to `… N more`.
 
 Each agent line shows its kind as a tag, the `abbr` of the kind it runs (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a user or workspace kind's own, see [agents.md](agents.md#kind-definitions)), dimmed in a terminal; the first legend lists only the kinds on screen, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the open findings (to decide or to route, or `N deferred` when all were put off) and the target for a review, `inject` for a research, `apply` for an implement, then `test`, or `close` when it ended with nothing to apply (`resume` once the questions it asked are answered). See [agents.md](agents.md) for what each action does.
@@ -74,10 +75,10 @@ The pane, the Claude Code line below, `agent_list` and the `/rucher:next` queue 
 
 The Main line comes from two sources:
 
-- **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`; an interrupted turn has no `Stop`, so it shows until the next prompt's turn ends, see [troubleshooting](troubleshooting.md)), `⏸` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
+- **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`; an interrupted turn has no `Stop`, so it shows until the next prompt's turn ends, see [troubleshooting](troubleshooting.md)), `🔐` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
 - **The tools give the text.** `table_set` and `agent_step` say what the main agent works on (`webhook applying`); once applied, the agent leaves the Main line and waits first under test.
 
-Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
+Without a text, the line reads `⚙️ main working`, `❓ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move. In a session the server runs, `rucher status` shows `🔐` instead of `❓` while the main waits on a permission.
 
 ## Refresh
 
