@@ -162,10 +162,15 @@ async function restoreSelect(
   if (!(await write(value))) select.value = shown;
 }
 
+// Enter then Tab would save twice, and the second Undo would bring back the same value.
+let sending: string | null = null;
+
 function saveText(): void {
-  if (blocked.value || draft.value === textOf(props.row)) return;
   const sent = draft.value;
+  if (blocked.value || sent === (sending ?? textOf(props.row))) return;
+  sending = sent;
   void write(sent).then((ok) => {
+    if (sending === sent) sending = null;
     if (!ok && draft.value === sent) draft.value = textOf(props.row);
   });
 }

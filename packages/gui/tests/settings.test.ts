@@ -544,6 +544,47 @@ test('an empty key field does not remove the key, and a typed draft survives a r
   app.unmount();
 });
 
+test('Enter then Tab saves a text once, so Undo brings back the value before it', async () => {
+  const base = fakeClient(pageOf());
+  const saved: unknown[] = [];
+  const settings = createSettings(device());
+  settings.attach({
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') saved.push(params.value);
+      return base.request(method as 'settings.set', params as never);
+    },
+  } as unknown as Client);
+  await settings.show();
+  await settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const field = () => host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  const before = field().value;
+  field().value = 'pnpm once';
+  field().dispatchEvent(new Event('input'));
+  field().dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+  field().dispatchEvent(new Event('change'));
+  await flush();
+  expect(saved).toEqual(['pnpm once']);
+
+  await settings.undo();
+  await flush();
+  expect(field().value).toBe(before);
+
+  field().value = 'pnpm once';
+  field().dispatchEvent(new Event('input'));
+  field().dispatchEvent(new Event('change'));
+  await flush();
+  expect(saved).toEqual(['pnpm once', 'pnpm once']);
+  app.unmount();
+});
+
 test('saving or removing a key drops the previous Undo', async () => {
   const settings = createSettings(device());
   settings.attach(fakeClient(pageOf()));
