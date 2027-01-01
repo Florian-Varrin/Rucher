@@ -1,8 +1,16 @@
 import { basename, join } from 'node:path';
 import type { IsolatedAgent } from '@rucher/carnet';
-import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
+import {
+  exists,
+  git,
+  processStart,
+  realPath,
+  strictlyInside,
+  worktreesDirectory,
+} from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import { outsideCopy } from '../data-home.ts';
+import { destinationFolders, destinationOf } from './destination.ts';
 import { guarded, holdsOnlyCopy } from './work-in.ts';
 import { branchPrefix } from './worktree-name.ts';
 
@@ -104,6 +112,105 @@ function keptByCopy(
   return owners.length ? undefined : outsideCopy(carnet, 'the repo', repo);
 }
 
+interface Destinations {
+  // Every branch a job delivers, or delivered, to.
+  names: ReadonlySet<string>;
+  // Whether an open job still delivers to this branch of this repo.
+  aimed(repo: string, branch: string): boolean;
+}
+
+function destinations(carnet: Carnet): Destinations {
+  const jobs = carnet.jobs.destinations().map(({ destination, aimed }) => ({
+    ...destinationOf({ destination })!,
+    aimed,
+  }));
+  return {
+    names: new Set(jobs.map((job) => job.name)),
+    aimed: (repo, branch) =>
+      jobs.some(
+        (job) =>
+          job.aimed &&
+          job.name === branch &&
+          Object.keys(job.starts).some((path) => realPath(path) === realPath(repo)),
+      ),
+  };
+}
+
+// Git's status can be clean under these, which go with the folder.
+const UNDER_WAY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
+
+function folderKeepReasons(
+  carnet: Carnet,
+  repo: string,
+  worktree: Worktree,
+  held: Destinations,
+): string[] {
+  const reasons: string[] = [];
+  // A commit of a detached HEAD can be in no branch.
+  if (!worktree.branch) reasons.push('no branch checked out');
+  else if (held.aimed(repo, worktree.branch)) reasons.push('an open job delivers to its branch');
+  const applies = carnet.applies.repo(realPath(worktree.path));
+  if (applies.queue.length) reasons.push('an apply waits there');
+  if (applies.stack.length) reasons.push('applied changes not committed there');
+  if (worktree.locked) reasons.push('locked');
+  if (worktree.prunable) return reasons;
+  if (git(worktree.path, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
+    reasons.push('uncommitted changes');
+  }
+  const own = git(worktree.path, ['rev-parse', '--absolute-git-dir']).trim();
+  if (UNDER_WAY.some((head) => exists(join(own, head)))) {
+    reasons.push('a merge, cherry-pick or revert under way');
+  }
+  return reasons;
+}
+
+// Only the folder goes: the branch is the job's delivery.
+function cleanDestinationFolder(
+  carnet: Carnet,
+  report: (line: string) => void,
+  repo: string,
+  worktree: Worktree,
+  held: Destinations,
+  dryRun: boolean | undefined,
+): void {
+  const what = `the folder ${worktree.path}${worktree.branch ? ` of ${worktree.branch}` : ''}`;
+  const path = realPath(worktree.path);
+  let taken = false;
+  try {
+    const foreign =
+      outsideCopy(carnet, 'the repo', repo) ?? outsideCopy(carnet, 'the folder', worktree.path);
+    if (foreign) {
+      report(`kept ${what}: ${foreign}`);
+      return;
+    }
+    // Held from the checks to the removal, so no apply starts writing in between.
+    if (!dryRun) {
+      taken = carnet.applies.lock({
+        repos: [path],
+        operation: 'unapply',
+        holder: { processId: process.pid, start: processStart(process.pid) ?? '' },
+      });
+    }
+    const busy = dryRun ? carnet.applies.repo(path).lock : !taken;
+    const reasons = folderKeepReasons(carnet, repo, worktree, held);
+    if (busy) reasons.push('an apply holds its lock');
+    if (reasons.length) {
+      report(`kept ${what}: ${reasons.join(', ')}`);
+      return;
+    }
+    if (dryRun) {
+      report(`would remove ${what}, the branch stays`);
+      return;
+    }
+    removeWorktree(repo, worktree, false);
+    report(`removed ${what}, the branch stays`);
+  } catch (error) {
+    report(`could not remove ${what}: ${(error as Error).message}`);
+  } finally {
+    if (taken) carnet.applies.release([path]);
+  }
+}
+
 export function gitCleanup(
   carnet: Carnet,
   report: (line: string) => void,
@@ -114,6 +221,15 @@ export function gitCleanup(
   const prefix = branchPrefix(carnet.env, workspace);
   const root = realPath(worktreesDirectory(workspace));
   const agents = carnet.agents.isolated();
+  const held = destinations(carnet);
+  const folders = realPath(destinationFolders(workspace));
+  // A session named `branches` has its agents' worktrees there too.
+  const spaces = new Set(agents.map((agent) => realPath(agent.isolatedSpace)));
+  const forDestination = ({ path, branch }: Worktree) =>
+    strictlyInside(realPath(path), folders) &&
+    !spaces.has(realPath(path)) &&
+    (!branch?.startsWith(`${prefix}branches/`) || held.names.has(branch));
+  if (!options.dryRun) carnet.applies.releaseDead();
   for (const repo of workspace.repos) {
     let worktrees: Worktree[];
     let branches: string[];
@@ -123,8 +239,12 @@ export function gitCleanup(
     } catch {
       continue;
     }
+    for (const worktree of worktrees.filter(forDestination)) {
+      cleanDestinationFolder(carnet, report, repo.path, worktree, held, options.dryRun);
+    }
     for (const branch of branches) {
       const worktree = worktrees.find((tree) => tree.branch === branch);
+      if (held.names.has(branch) || (worktree && forDestination(worktree))) continue;
       const path = worktree ? realPath(worktree.path) : join(root, branch.slice(prefix.length));
       if (!strictlyInside(path, root)) continue;
       const found = agentsOf(agents, path, basename(branch));

@@ -172,6 +172,20 @@ export function requireOpenJob(ctx: Ctx, session: string, id: number): Job {
   return job;
 }
 
+/** The destinations of every job of every workspace: a repo can be shared. */
+export function jobDestinations(ctx: Ctx): { destination: ProviderData; aimed: boolean }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT j.destination, j.state = 'open' AND s.archived_at IS NULL AS aimed
+       FROM jobs j JOIN sessions s ON s.id = j.session WHERE j.destination IS NOT NULL`,
+    )
+    .all() as unknown as { destination: string; aimed: number }[];
+  return rows.map(({ destination, aimed }) => ({
+    destination: fromJsonColumn(providerData, destination)!,
+    aimed: aimed === 1,
+  }));
+}
+
 // A follow-up launch keeps a closed job: the insert trigger opens it again.
 export function reopenJob(ctx: Ctx, session: string, id: number): Job {
   requireJob(ctx, session, id);

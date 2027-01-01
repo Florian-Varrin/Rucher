@@ -21,6 +21,11 @@ export function destinationOf(job: { destination: ProviderData | null }): Destin
   return job.destination ? DestinationSchema.parse(job.destination) : undefined;
 }
 
+// Where the folders made for destinations go.
+export function destinationFolders(workspace: Workspace): string {
+  return join(worktreesDirectory(workspace), 'branches');
+}
+
 export interface DestinationFolder {
   path: string;
   // Where that is, in words.
@@ -264,7 +269,7 @@ export function destinationFolder(
       return { path, place: folderPlace(repo, path, false), discard: () => {} };
     }
     const leaf = `${basename(repo)}-${name.replace(/[^A-Za-z0-9._-]+/g, '-')}-${worktreeSuffix()}`;
-    const target = holder?.path ?? join(worktreesDirectory(workspace), 'branches', leaf);
+    const target = holder?.path ?? join(destinationFolders(workspace), leaf);
     refuseOutsideCopy(
       outsideCopy(carnet, 'the repo', repo) ?? outsideCopy(carnet, 'the folder', target),
     );

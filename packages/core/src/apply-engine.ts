@@ -935,6 +935,7 @@ export class ApplyEngine {
   }
 
   private async recoverLeft(): Promise<void> {
+    this.carnet().applies.releaseDead();
     if (
       !this.carnet()
         .applies.locks()
@@ -1973,6 +1974,7 @@ export class ApplyEngine {
 
   /** At start: takes back what a dead process was writing, then frees its locks. */
   async recover(): Promise<void> {
+    this.carnet().applies.releaseDead();
     await this.recoverCommits();
     await this.recoverWrites(false);
   }

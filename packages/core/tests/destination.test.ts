@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { CreateAgentInput } from '../src/actions/launch.ts';
 import { startInSpace } from '../src/actions/launch.ts';
 import { destinationFolder, destinationOf } from '../src/code/destination.ts';
+import { gitCleanup } from '../src/code/git-clean.ts';
 import { type Fixture, git, makeFixture, put, read, SESSION, status } from './apply-fixture.ts';
 import { builtInDef } from './helpers.ts';
 
@@ -241,6 +242,18 @@ test('a call after a crash between the branch and the folder carries on', () => 
   git(f.repo, 'branch', 'feature/cart', 'main');
   f.launch('one', { destination: NEW });
   expect(f.folderOf('feature/cart')).toBeDefined();
+});
+
+test('a job opened again gets its folder back after the cleanup', () => {
+  const f = fixture();
+  const first = f.launch('one', { destination: NEW });
+  const job = f.jobOf('one').id;
+  const folder = f.folderOf('feature/cart')!;
+  f.carnet.agents.drop(SESSION, first.name, 'done');
+  gitCleanup(f.carnet, () => {});
+  expect(existsSync(folder)).toBe(false);
+  f.launch('two', { job });
+  expect(existsSync(join(f.folderOf('feature/cart')!, 'mod.txt'))).toBe(true);
 });
 
 test('a folder deleted by hand is made again at its path, a deleted branch never', () => {

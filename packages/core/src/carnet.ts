@@ -252,7 +252,7 @@ import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
-import { databasePath, processAlive, rm, rucherPaths } from '@rucher/system';
+import { databasePath, processAlive, rm, rucherPaths, processMatches } from '@rucher/system';
 import { openCarnetFile } from './carnet-file.ts';
 import {
   type EventType,
@@ -353,6 +353,8 @@ import {
   requeueFirst,
   requireJob,
   reopenJob,
+  jobDestinations,
+  releaseDeadApplyLocks,
   savePlanVersion,
   setMainContextText,
   type UpdateReplyLineInput,
@@ -922,6 +924,7 @@ export class Carnet {
       }),
     reopen: (session: string, id: number) => this.write(() => reopenJob(this.ctx, session, id)),
     list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
+    destinations: () => jobDestinations(this.ctx),
   };
 
   // What waits to be read by a session.
@@ -1002,6 +1005,10 @@ export class Carnet {
       this.write(() => markApplyWriting(this.ctx, ...args)),
     leave: (...args: Rest<typeof leaveApplyLocks>) =>
       this.write(() => leaveApplyLocks(this.ctx, ...args)),
+    releaseDead: () =>
+      this.write(() =>
+        releaseDeadApplyLocks(this.ctx, ({ processId, start }) => processMatches(processId, start)),
+      ),
     release: (...args: Rest<typeof releaseApplyLocks>) =>
       this.write(() => releaseApplyLocks(this.ctx, ...args)),
     record: (...args: Rest<typeof recordApplyRepo>) =>

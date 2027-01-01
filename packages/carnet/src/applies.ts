@@ -45,6 +45,11 @@ const FROM: Record<ApplyState, readonly ApplyState[]> = {
   cancelled: ['queued', 'blocked', 'sent-back'],
 };
 
+export interface ApplyLockHolder {
+  processId: number;
+  start: string;
+}
+
 export interface ApplyLock {
   repo: string;
   operation: ApplyOperation;
@@ -306,7 +311,13 @@ function setState(ctx: Ctx, id: number, to: ApplyState): void {
  */
 export function takeApplyLock(
   ctx: Ctx,
-  input: { repos: readonly string[]; operation: ApplyOperation; applyId?: number | undefined },
+  input: {
+    repos: readonly string[];
+    operation: ApplyOperation;
+    applyId?: number | undefined;
+    // A process that writes nothing to restore: its lock goes once it is dead.
+    holder?: ApplyLockHolder | undefined;
+  },
 ): boolean {
   return transaction(ctx, () => {
     const taken = ctx.db.prepare('SELECT 1 FROM apply_locks WHERE repo = ?');
@@ -317,13 +328,28 @@ export function takeApplyLock(
       setState(ctx, input.applyId, 'applying');
     }
     const insert = ctx.db.prepare(
-      'INSERT INTO apply_locks (repo, operation, apply_id, taken_at) VALUES (?, ?, ?, ?)',
+      'INSERT INTO apply_locks (repo, operation, apply_id, taken_at, provider_data) VALUES (?, ?, ?, ?, ?)',
     );
+    const kept = input.holder
+      ? toJsonColumn(providerData, { holder: input.holder }, 'provider_data')
+      : null;
     for (const repo of new Set(input.repos)) {
-      insert.run(repo, input.operation, input.applyId ?? null, nowIso(ctx));
+      insert.run(repo, input.operation, input.applyId ?? null, nowIso(ctx), kept);
     }
     return true;
   });
+}
+
+export function releaseDeadApplyLocks(ctx: Ctx, alive: (holder: ApplyLockHolder) => boolean): void {
+  const dead = applyLocks(ctx).filter((lock) => {
+    const holder = lock.providerData?.holder as ApplyLockHolder | undefined;
+    return holder && !alive(holder);
+  });
+  if (!dead.length) return;
+  releaseApplyLocks(
+    ctx,
+    dead.map((lock) => lock.repo),
+  );
 }
 
 /** To record before the repo is written to. */
