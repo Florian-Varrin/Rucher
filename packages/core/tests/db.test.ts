@@ -21,6 +21,7 @@ test('migrates an in-memory database to the latest version', () => {
     'apply_repos',
     'changes',
     'decisions',
+    'detached_specs',
     'discussion_turns',
     'discussions',
     'events',

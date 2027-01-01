@@ -5,6 +5,7 @@ import {
   V22_CHANGE_SOURCES,
 } from './v22-change-sources.ts';
 import { V68_CHANGE_SOURCES } from './v68-change-sources.ts';
+import { V73_DETACHED_SPECS_CHANGE_SOURCE } from './v73-change-sources.ts';
 
 // Every state change reaches the feed through triggers, so no write site has to remember it.
 // No trigger names a column list: an ADD COLUMN leaves them as they are. A migration that rebuilds
@@ -133,6 +134,7 @@ const CHANGE_SOURCES: readonly ChangeSource[] = [
   PASSED_UP_CHANGE_SOURCE,
   ...V68_CHANGE_SOURCES,
   RAISE_PROPOSAL_CHANGE_SOURCE,
+  V73_DETACHED_SPECS_CHANGE_SOURCE,
 ];
 
 const OPS = [

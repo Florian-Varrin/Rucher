@@ -72,7 +72,7 @@ A spec folder is attached at three levels, and they add up: an agent gets the wo
 { "specs": ["~/code/shop-api/specs", { "path": "/data/shop-spec", "index": "index.yaml" }] }
 ```
 
-A path is absolute or starts with `~`. The index is a file at the root of the folder, `rucher-index.yaml` unless `index` names another. A session's or agent's folders are kept in Rucher's database, and need a readable index to be attached.
+A path is absolute or starts with `~`. The index is a file at the root of the folder, `rucher-index.yaml` unless `index` names another. A session's or agent's folders are kept in Rucher's database, and need a readable index to be attached. A detach, an archive or a purge keeps the folder in that database, with the place it last had, so the attachment is not lost. Sessions that are past or dormant keep theirs attached.
 
 ## Reading
 

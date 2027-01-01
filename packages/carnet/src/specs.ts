@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { type Ctx, nowIso } from './context.ts';
 
 export interface SpecFolderRow {
@@ -150,6 +151,196 @@ export function addSpecFolder(
 
 export function removeSpecFolder(ctx: Ctx, id: number): void {
   ctx.db.prepare('DELETE FROM spec_folders WHERE id = ?').run(id);
+}
+
+export type DetachedSpecPlace = 'workspace' | 'session' | 'agent';
+
+export interface DetachedSpecRow {
+  id: number;
+  workspace: string;
+  path: string;
+  indexFile: string;
+  place: DetachedSpecPlace;
+  sessionId: string | null;
+  sessionName: string | null;
+  agentName: string | null;
+  detachedAt: string;
+  removedAt: string | null;
+}
+
+export interface DetachedSpecInput {
+  workspace: string;
+  path: string;
+  indexFile: string;
+  place: DetachedSpecPlace;
+  sessionId?: string | null | undefined;
+  sessionName?: string | null | undefined;
+  agentName?: string | null | undefined;
+  detachedAt?: string | undefined;
+  removedAt?: string | null | undefined;
+}
+
+interface DetachedRow {
+  id: number;
+  workspace: string;
+  path: string;
+  index_file: string;
+  place: DetachedSpecPlace;
+  session_id: string | null;
+  session_name: string | null;
+  agent_name: string | null;
+  detached_at: string;
+  removed_at: string | null;
+}
+
+function toDetached(row: DetachedRow): DetachedSpecRow {
+  return {
+    id: Number(row.id),
+    workspace: row.workspace,
+    path: row.path,
+    indexFile: row.index_file,
+    place: row.place,
+    sessionId: row.session_id,
+    sessionName: row.session_name,
+    agentName: row.agent_name,
+    detachedAt: row.detached_at,
+    removedAt: row.removed_at,
+  };
+}
+
+export function recordDetachedSpec(ctx: Ctx, input: DetachedSpecInput): DetachedSpecRow {
+  const detachedAt = input.detachedAt ?? nowIso(ctx);
+  ctx.db
+    .prepare(
+      `INSERT INTO detached_specs (
+         workspace, path, index_file, place, session_id, session_name, agent_name, detached_at, removed_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace, path, index_file) DO UPDATE SET
+         place = excluded.place,
+         session_id = excluded.session_id,
+         session_name = excluded.session_name,
+         agent_name = excluded.agent_name,
+         detached_at = excluded.detached_at,
+         removed_at = excluded.removed_at`,
+    )
+    .run(
+      input.workspace,
+      input.path,
+      input.indexFile,
+      input.place,
+      input.sessionId ?? null,
+      input.sessionName ?? null,
+      input.agentName ?? null,
+      detachedAt,
+      input.removedAt ?? null,
+    );
+  return findDetachedSpec(ctx, input.workspace, input.path, input.indexFile)!;
+}
+
+export function listDetachedSpecs(ctx: Ctx, workspace: string): DetachedSpecRow[] {
+  const rows = ctx.db
+    .prepare('SELECT * FROM detached_specs WHERE workspace = ? ORDER BY id')
+    .all(workspace) as unknown as DetachedRow[];
+  return rows.map(toDetached);
+}
+
+export function findDetachedSpec(
+  ctx: Ctx,
+  workspace: string,
+  path: string,
+  indexFile: string,
+): DetachedSpecRow | undefined {
+  const row = ctx.db
+    .prepare('SELECT * FROM detached_specs WHERE workspace = ? AND path = ? AND index_file = ?')
+    .get(workspace, path, indexFile) as unknown as DetachedRow | undefined;
+  return row && toDetached(row);
+}
+
+export function clearDetachedSpec(
+  ctx: Ctx,
+  workspace: string,
+  path: string,
+  indexFile: string,
+): void {
+  ctx.db
+    .prepare('DELETE FROM detached_specs WHERE workspace = ? AND path = ? AND index_file = ?')
+    .run(workspace, path, indexFile);
+}
+
+export function markDetachedSpecRemoved(
+  ctx: Ctx,
+  workspace: string,
+  path: string,
+  indexFile: string,
+  at: string = nowIso(ctx),
+): void {
+  ctx.db
+    .prepare(
+      `UPDATE detached_specs SET removed_at = ?
+       WHERE workspace = ? AND path = ? AND index_file = ? AND removed_at IS NULL`,
+    )
+    .run(at, workspace, path, indexFile);
+}
+
+export function restoreDetachedSpec(
+  ctx: Ctx,
+  workspace: string,
+  path: string,
+  indexFile: string,
+): void {
+  ctx.db
+    .prepare(
+      `UPDATE detached_specs SET removed_at = NULL
+       WHERE workspace = ? AND path = ? AND index_file = ?`,
+    )
+    .run(workspace, path, indexFile);
+}
+
+/** Copies a session's attached folders, its agents' included, then drops the attachments. */
+export function moveSessionSpecsToDetached(db: DatabaseSync, sessionId: string, at: string): void {
+  const session = db.prepare('SELECT workspace, name FROM sessions WHERE id = ?').get(sessionId) as
+    | { workspace: string; name: string | null }
+    | undefined;
+  if (!session) return;
+  const rows = db
+    .prepare(
+      `SELECT f.path, f.index_file, f.agent_id, a.name AS agent_name
+       FROM spec_folders AS f
+       LEFT JOIN agents AS a ON a.id = f.agent_id
+       WHERE f.session = ?
+       ORDER BY f.added_at, f.id`,
+    )
+    .all(sessionId) as unknown as {
+    path: string;
+    index_file: string;
+    agent_id: number | null;
+    agent_name: string | null;
+  }[];
+  const insert = db.prepare(
+    `INSERT INTO detached_specs (
+       workspace, path, index_file, place, session_id, session_name, agent_name, detached_at, removed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+     ON CONFLICT (workspace, path, index_file) DO UPDATE SET
+       place = excluded.place,
+       session_id = excluded.session_id,
+       session_name = excluded.session_name,
+       agent_name = excluded.agent_name,
+       detached_at = excluded.detached_at,
+       removed_at = NULL`,
+  );
+  for (const row of rows) {
+    insert.run(
+      session.workspace,
+      row.path,
+      row.index_file,
+      row.agent_id === null ? 'session' : 'agent',
+      sessionId,
+      session.name,
+      row.agent_name,
+      at,
+    );
+  }
+  db.prepare('DELETE FROM spec_folders WHERE session = ?').run(sessionId);
 }
 
 // A workspace's folders are kept in its definition file, which no trigger sees.

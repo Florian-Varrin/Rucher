@@ -22,6 +22,7 @@ import { V58_NO_RUNS } from './v58-no-runs.ts';
 import { V59_TYPED_WORDS } from './v59-typed-words.ts';
 import { V63_PERMISSIONS } from './v63-permissions.ts';
 import { V68_CHANGE_SOURCES } from './v68-change-sources.ts';
+import { V73_DETACHED_SPECS_CHANGE_SOURCE } from './v73-change-sources.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1603,6 +1604,44 @@ UPDATE agents SET stop_kind = 'paused', stop_cause = 'on request', stopped_at = 
   note = NULL
 WHERE status = 'running' AND pending_status IS NULL AND note = 'stopped on request'
   AND stop_kind IS NULL;
+`,
+  // Spec folders kept after a detach, an archive or a purge. No reference to sessions: they outlive
+  // them. One row per workspace, folder and index; the latest place wins.
+  `
+CREATE TABLE detached_specs (
+  id INTEGER PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  path TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  place TEXT NOT NULL CHECK (place IN ('workspace', 'session', 'agent')),
+  session_id TEXT,
+  session_name TEXT,
+  agent_name TEXT,
+  detached_at TEXT NOT NULL,
+  removed_at TEXT
+);
+CREATE UNIQUE INDEX detached_specs_folder ON detached_specs(workspace, path, index_file);
+INSERT INTO detached_specs (
+  workspace, path, index_file, place, session_id, session_name, agent_name, detached_at
+)
+SELECT s.workspace, f.path, f.index_file,
+  CASE WHEN f.agent_id IS NULL THEN 'session' ELSE 'agent' END,
+  s.id, s.name, a.name, COALESCE(s.archived_at, f.added_at)
+FROM spec_folders AS f
+JOIN sessions AS s ON s.id = f.session
+LEFT JOIN agents AS a ON a.id = f.agent_id
+WHERE s.archived_at IS NOT NULL
+ORDER BY s.archived_at, f.added_at, f.id
+ON CONFLICT (workspace, path, index_file) DO UPDATE SET
+  place = excluded.place,
+  session_id = excluded.session_id,
+  session_name = excluded.session_name,
+  agent_name = excluded.agent_name,
+  detached_at = excluded.detached_at,
+  removed_at = NULL;
+DELETE FROM spec_folders
+WHERE session IN (SELECT id FROM sessions WHERE archived_at IS NOT NULL);
+${changeTriggers([V73_DETACHED_SPECS_CHANGE_SOURCE])}
 `,
 ];
 
