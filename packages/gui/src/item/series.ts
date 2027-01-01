@@ -48,10 +48,14 @@ export function recommendedRow(options: readonly Pick<PendingOption, 'recommende
   );
 }
 
-// Several questions, or one with several picks, need the whole form.
-export function asksForm(item: Pick<PendingItem, 'question'>): boolean {
+// Several questions, or one that takes several picks: shown one question at a time.
+export function walksQuestions(item: Pick<PendingItem, 'question'>): boolean {
   const questions = item.question?.questions;
-  return Boolean(questions && (questions.length > 1 || questions[0]!.multiSelect));
+  return Boolean(questions && (questions.length > 1 || questions.some((one) => one.multiSelect)));
+}
+
+export function questionStamp(item: Pick<PendingItem, 'question'>): string {
+  return JSON.stringify(item.question?.questions ?? null);
 }
 
 // The keyboard's row for a digit key, whatever character the layout puts on it.

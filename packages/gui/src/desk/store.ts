@@ -45,6 +45,8 @@ export interface DeskState {
   error: string | null;
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
+  // Whether the list was read once: until then, a session missing from it may exist.
+  sessionsRead: boolean;
   // What waits in the sessions the snapshot leaves out, those with no agent, by session.
   unviewed: Record<string, PendingItem[]>;
   // Their entries, from a server that lists them.
@@ -174,6 +176,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     error: null,
     snapshot: null,
     sessions: [],
+    sessionsRead: false,
     unviewed: {},
     unviewedEntries: {},
     activities: {},
@@ -290,6 +293,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     const { sessions } = await connected().request('session.list', {});
     await readUnviewed(sessions).catch(fail);
     state.sessions = sessions;
+    state.sessionsRead = true;
     if (!state.selected) selectFirst();
   });
 

@@ -144,7 +144,7 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
 // first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
-// AskUserQuestion; a session told "suggest <text>" then proposes that next message; an agent told
+// AskUserQuestion (a part starting with `*` takes several picks); a session told "suggest <text>" then proposes that next message; an agent told
 // "hand in", "hand in questions" or "hand in findings" calls agent_done. The server's
 // `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
@@ -458,15 +458,18 @@ class ScriptedRunner implements Runner {
   private ask(messageId: string, question: string): Promise<void> {
     const id = randomUUID();
     const input = {
-      questions: question.split(' | ').map((question) => ({
-        question,
-        header: 'Choice',
-        options: [
-          { label: 'Redis', description: 'already deployed' },
-          { label: 'Memory', description: 'lost on restart' },
-        ],
-        multiSelect: false,
-      })),
+      questions: question.split(' | ').map((question) => {
+        const multiSelect = question.startsWith('*');
+        return {
+          question: multiSelect ? question.slice(1) : question,
+          header: 'Choice',
+          options: [
+            { label: 'Redis', description: 'already deployed' },
+            { label: 'Memory', description: 'lost on restart' },
+          ],
+          multiSelect,
+        };
+      }),
     };
     const tool = {
       id: `tool-${id}`,

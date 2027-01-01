@@ -58,6 +58,12 @@ test('Enter chooses an option, and enters the free row', () => {
   expect(cardKey(press('Enter'), { ...card, button: true })).toBeNull();
 });
 
+test('Backspace goes back a question only when that is offered', () => {
+  expect(cardKey(press('Backspace'), card)).toBeNull();
+  expect(cardKey(press('Backspace'), { ...card, back: true })).toBe('back');
+  expect(cardKey(press('Backspace', { repeat: true }), { ...card, back: true })).toBeNull();
+});
+
 // The card as the keys drive it: two options and the free row, Enter and Space clicking a button
 // whose press was not taken.
 function typed(sentence: string): { answered: boolean; written: string } {
@@ -71,7 +77,7 @@ function typed(sentence: string): { answered: boolean; written: string } {
     if (does === 'write') return { answered, written: sentence.slice(at + 1) };
     if (does === null) answered ||= button && !onFree && key === ' ';
     else if (does === 'choose') answered = true;
-    else if (does !== 'ignore') {
+    else if (does !== 'ignore' && does !== 'back') {
       if ('step' in does) row = (row + does.step + 3) % 3;
       else if (does.row < 2) row = does.row;
       button = true;

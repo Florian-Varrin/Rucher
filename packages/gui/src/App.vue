@@ -44,7 +44,7 @@ import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
 import { OPEN_AGENT } from './chat/thread.ts';
 import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
-import { treeOf } from './tree/tree.ts';
+import { treeOf, waitingIn } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
@@ -77,9 +77,10 @@ const sessionOf = (session: string) =>
 const series = createSeries({
   desk,
   chat,
-  items: (session) => sessionOf(session)?.pending ?? [],
+  items: (session) => waitingIn(desk.state, session),
   aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],
+  storage: globalThis.localStorage,
 });
 const state = desk.state;
 const saveUnsent = createSaveUnsent({

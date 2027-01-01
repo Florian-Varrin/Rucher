@@ -176,10 +176,11 @@ test("the main's AskUserQuestion takes its answers through permission.resolve", 
   );
   const permission = snapshot.runners.find((runner) => runner.session === session)!.permissions[0]!;
   const questions = permission.question!.questions;
-  const answers = permissionAnswers(questions, { 0: ['Redis'] }, {})!;
-  expect(answers).toEqual({ 0: 'Redis' });
+  expect(questions.map((one) => one.multiSelect)).toEqual([true, false]);
+  const answers = permissionAnswers(questions, { 0: ['Redis'], 1: ['Memory'] }, {})!;
+  expect(answers).toEqual({ 0: ['Redis'], 1: 'Memory' });
   await client.request('permission.resolve', { id: permission.id, decision: 'allow', answers });
-  expect(await replied).toBe('You chose Redis.');
+  expect(await replied).toBe('You chose Redis, Memory.');
   await closed(client);
 });
 

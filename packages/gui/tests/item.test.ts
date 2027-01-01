@@ -7,7 +7,7 @@ import ItemDock from '../src/item/ItemDock.vue';
 import { cutBelow, optionRows } from '../src/item/rows.ts';
 import {
   ARM_MS,
-  asksForm,
+  walksQuestions,
   digitRow,
   isHeldPick,
   recommendedRow,
@@ -133,7 +133,7 @@ test('skipping goes round without answering, and each item keeps its text', () =
   expect(series.textOf('a')).toBe('half');
 });
 
-test('the form of several questions keeps its picks and texts until the item is answered', async () => {
+test('several questions keep their picks and texts until the item is answered', async () => {
   const { series, later } = world(['a', 'b']);
   series.open('s1');
   series.pickAnswer('a', 0, ['yes']);
@@ -273,7 +273,7 @@ test('the rows are the options, a question adds its descriptions', () => {
   const rows = optionRows(item('a', { question }));
   expect(rows.map((row) => row.id)).toEqual(['yes', 'no']);
   expect(rows[0]!.description).toBe('deployed');
-  expect(asksForm({ question })).toBe(false);
+  expect(walksQuestions({ question })).toBe(false);
   expect(recommendedRow(rows)).toBe(1);
   expect(skipped(['a'], 'a', new Set(['a']))).toBeNull();
   expect(digitRow({ code: 'Digit2', key: 'é' })).toBe(1);
@@ -300,7 +300,7 @@ test('the dock shows what the server says of the item', async () => {
   expect(html).toContain('data-testid="option-no"');
 });
 
-test('several picks draw the whole form, with what else the item offers', async () => {
+test('several picks draw one question, with what else the item offers', async () => {
   const { series } = world(['a']);
   series.open('s1');
   const html = await renderToString(
@@ -319,10 +319,11 @@ test('several picks draw the whole form, with what else the item offers', async 
       }),
     }),
   );
-  expect(html).toContain('data-testid="ask-option-1-1"');
-  expect(html).toContain('data-testid="ask-skip"');
-  expect(html).not.toContain('data-testid="ask-label:0"');
-  expect(html).not.toContain('data-testid="item-options"');
+  expect(html).toContain('data-testid="option-q:0:0"');
+  expect(html).toContain('data-testid="option-skip"');
+  expect(html).toContain('More than one can be picked');
+  expect(html).not.toContain('data-testid="ask-form"');
+  expect(html).not.toContain('data-testid="option-label:0"');
 });
 
 test('a discussed item shows its thread and what the agent proposes', async () => {

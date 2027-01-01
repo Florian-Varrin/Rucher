@@ -20,6 +20,7 @@ import {
   sessionNews,
   timeLabel,
   treeOf,
+  waitingIn,
   type TreeSession,
   workspaceChoice,
   writeGroups,
@@ -438,4 +439,19 @@ test('a held session offers Detach, which an older server does not', () => {
     'detach',
     'archive',
   ]);
+});
+
+test('what waits in a session is unknown until it was read, and empty once the session is gone', () => {
+  const snapshot = { workspaces: [] } as never;
+  const sessions = [summary('a', { waitingCount: 1 }), summary('b')];
+  const before = { snapshot, sessions: [], unviewed: {}, sessionsRead: false };
+  expect(waitingIn(before, 'id-a-0000')).toBeUndefined();
+
+  const unread = { snapshot, sessions, unviewed: {}, sessionsRead: true };
+  expect(waitingIn(unread, 'id-a-0000')).toBeUndefined();
+  expect(waitingIn(unread, 'id-b-0000')).toEqual([]);
+  expect(waitingIn(unread, 'id-gone-0000')).toEqual([]);
+
+  const item = { id: 'permission:p1' } as never;
+  expect(waitingIn({ ...unread, unviewed: { 'id-a-0000': [item] } }, 'id-a-0000')).toEqual([item]);
 });

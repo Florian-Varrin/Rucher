@@ -131,6 +131,19 @@ function buildTree(state: Listed): TreeWorkspace[] {
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
 }
 
+// What waits in a session. undefined: not known yet; a session that left the list waits on nothing.
+export function waitingIn(
+  state: Listed & Pick<DeskState, 'sessionsRead'>,
+  id: string,
+): PendingItem[] | undefined {
+  const session = treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === id);
+  if (!session) return state.sessionsRead && state.snapshot ? [] : undefined;
+  if (!session.view && !state.unviewed?.[id] && session.waiting > 0) return undefined;
+  return session.pending;
+}
+
 const HOLDER_MARKS: Record<SessionHolder, { text: string; title: string }> = {
   server: { text: 'gui', title: 'Attached to the server: write to it here' },
   terminal: { text: 'terminal', title: 'Open in a terminal: read-only here' },

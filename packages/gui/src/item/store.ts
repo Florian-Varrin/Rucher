@@ -2,7 +2,14 @@ import { reactive } from 'vue';
 import type { MethodParams, PendingEntry, PendingItem } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
-import { ARM_MS, recommendedRow, sameChoice, skipped } from './series.ts';
+import {
+  ARM_MS,
+  questionStamp,
+  recommendedRow,
+  sameChoice,
+  skipped,
+  walksQuestions,
+} from './series.ts';
 import { isMine } from '../desk/jobs.ts';
 
 export type ReplyInput = Pick<
@@ -17,9 +24,60 @@ interface Typed {
   text: string;
   // What an option asks for, by option and field.
   fields: Record<string, string>;
-  // The form of several questions, by question index.
+  // Answers of one question block, by question index.
   picks: Record<number, string[]>;
   free: Record<number, string>;
+  // Which question of the block is shown.
+  at: number;
+  stamp: string;
+}
+
+const ANSWERS_KEY = 'rucher.gui.answers';
+
+interface KeptAnswers {
+  picks: Record<number, string[]>;
+  free: Record<number, string>;
+  at: number;
+  stamp: string;
+}
+
+function readAnswers(storage: Pick<Storage, 'getItem'> | undefined): Record<string, KeptAnswers> {
+  try {
+    const saved: unknown = JSON.parse(storage?.getItem(ANSWERS_KEY) ?? 'null');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    return saved as Record<string, KeptAnswers>;
+  } catch {
+    return {};
+  }
+}
+
+function keptOf(one: Pick<Typed, 'picks' | 'free' | 'at' | 'stamp'>): boolean {
+  return Boolean(
+    one.stamp &&
+    (one.at > 0 ||
+      Object.values(one.picks).some((labels) => labels.length > 0) ||
+      Object.values(one.free).some((text) => text.trim())),
+  );
+}
+
+function writeAnswers(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  touched: ReadonlySet<string>,
+  typed: Record<string, Typed>,
+): void {
+  if (!storage) return;
+  const kept = readAnswers(storage);
+  for (const at of touched) {
+    const one = typed[at];
+    if (one && keptOf(one))
+      kept[at] = { picks: one.picks, free: one.free, at: one.at, stamp: one.stamp };
+    else delete kept[at];
+  }
+  try {
+    storage.setItem(ANSWERS_KEY, JSON.stringify(kept));
+  } catch {
+    // Kept in memory for this run.
+  }
 }
 
 export interface SeriesState {
@@ -45,13 +103,14 @@ export interface SeriesState {
 export interface SeriesOptions {
   desk: Pick<Desk, 'request' | 'refresh'>;
   chat: Pick<Chat, 'keepUnsent'>;
-  // What waits in a session, as the server lists it.
-  items: (session: string) => readonly PendingItem[];
+  // What waits in a session, as the server lists it. undefined: that list is not known yet.
+  items: (session: string) => readonly PendingItem[] | undefined;
   // What opens by id but waits on nobody, so no series walks into it.
   aside?: (session: string) => readonly PendingItem[];
   // Which of them are one gesture; without it, each is its own.
   entries?: (session: string) => readonly PendingEntry[];
   now?: () => number;
+  storage?: Pick<Storage, 'getItem' | 'setItem'>;
 }
 
 const goneError = (error: unknown): boolean =>
@@ -66,7 +125,10 @@ export function createSeries({
   aside = () => [],
   entries = () => [],
   now = Date.now,
+  storage,
 }: SeriesOptions) {
+  const saved = readAnswers(storage);
+  const touched = new Set<string>();
   const state = reactive<SeriesState>({
     session: null,
     item: null,
@@ -94,21 +156,62 @@ export function createSeries({
 
   const key = (item: string): string => `${state.session}/${item}`;
   const listed = (session = state.session!): Map<string, PendingItem> =>
-    new Map([...items(session), ...aside(session)].map((item) => [item.id, item]));
-  const typedFor = (item: string): Typed =>
-    (state.typed[key(item)] ??= { text: '', fields: {}, picks: {}, free: {} });
+    new Map([...(items(session) ?? []), ...aside(session)].map((item) => [item.id, item]));
+  const persist = (): void => writeAnswers(storage, touched, state.typed);
+  const restore = (at: string, one: KeptAnswers): void => {
+    state.typed[at] = {
+      text: '',
+      fields: {},
+      picks: one.picks ?? {},
+      free: one.free ?? {},
+      at: one.at ?? 0,
+      stamp: one.stamp ?? '',
+    };
+    delete saved[at];
+    touched.add(at);
+  };
+  const typedFor = (item: string): Typed => {
+    const at = key(item);
+    if (!state.typed[at] && saved[at]) restore(at, saved[at]!);
+    return (state.typed[at] ??= { text: '', fields: {}, picks: {}, free: {}, at: 0, stamp: '' });
+  };
+  const blockOf = (item: string): PendingItem | undefined => listed().get(item);
+  const fit = (item: string): Typed => {
+    const typed = typedFor(item);
+    const block = blockOf(item);
+    if (!block || !walksQuestions(block)) return typed;
+    const stamp = questionStamp(block);
+    if (typed.stamp && typed.stamp !== stamp) {
+      typed.picks = {};
+      typed.free = {};
+      typed.at = 0;
+    }
+    typed.stamp = stamp;
+    const last = (block.question?.questions.length ?? 1) - 1;
+    typed.at = Math.min(Math.max(typed.at, 0), Math.max(last, 0));
+    return typed;
+  };
 
   // What was typed for items that left without it goes to the drafts.
   async function keep(session = state.session!): Promise<void> {
+    // The list is not known yet: saved answers stay on disk.
+    if (items(session) === undefined) return;
     const waiting = listed(session);
     const prefix = `${session}/`;
     const kept: Promise<void>[] = [];
+    for (const at of Object.keys(saved)) {
+      if (!at.startsWith(prefix) || state.typed[at]) continue;
+      restore(at, saved[at]!);
+    }
     for (const [at, typed] of Object.entries(state.typed)) {
       if (!at.startsWith(prefix)) continue;
       const item = at.slice(prefix.length);
       // The one on screen is still being written.
       if (waiting.has(item) || at === key(state.item?.id ?? '')) continue;
       delete state.typed[at];
+      delete saved[at];
+      touched.add(at);
+      persist();
       const text = [typed.text, ...Object.values(typed.fields), ...Object.values(typed.free)]
         .map((part) => part.trim())
         .filter(Boolean)
@@ -120,17 +223,26 @@ export function createSeries({
 
   // Whether an item that still waits holds an answer begun; what the others hold goes to the drafts.
   async function holdsAnswer(): Promise<boolean> {
-    const sessions = new Set(Object.keys(state.typed).map((at) => at.slice(0, at.indexOf('/'))));
-    await Promise.all([...sessions].map((session) => keep(session)));
-    return Object.values(state.typed).some(
-      ({ text, fields, picks, free }) =>
-        [text, ...Object.values(fields), ...Object.values(free)].some((part) => part.trim()) ||
-        Object.values(picks).some((labels) => labels.length > 0),
+    const sessions = new Set(
+      [...Object.keys(state.typed), ...Object.keys(saved)].map((at) =>
+        at.slice(0, at.indexOf('/')),
+      ),
     );
+    await Promise.all([...sessions].map((session) => keep(session)));
+    return Object.values(state.typed).some(({ text, fields, picks, free }) => {
+      if ([text, ...Object.values(fields)].some((part) => part.trim())) return true;
+      // Question answers are on disk when a storage is given.
+      if (storage) return false;
+      return (
+        Object.values(free).some((part) => part.trim()) ||
+        Object.values(picks).some((labels) => labels.length > 0)
+      );
+    });
   }
 
   function put(item: PendingItem): void {
     state.item = item;
+    if (walksQuestions(item)) fit(item.id);
     state.option = item.options[recommendedRow(item.options)]?.id ?? null;
     state.frozen = null;
     state.error = null;
@@ -169,9 +281,7 @@ export function createSeries({
 
   function collect(): void {
     remember();
-    const waiting = items(state.session!)
-      .filter(isMine)
-      .map((item) => item.id);
+    const waiting = (items(state.session!) ?? []).filter(isMine).map((item) => item.id);
     state.ids.push(...waiting.filter((id) => !state.ids.includes(id)));
   }
 
@@ -196,8 +306,12 @@ export function createSeries({
     state.armedAt = now() + ARM_MS;
   }
 
-  const lost = (item: PendingItem): boolean =>
-    state.option !== null && !item.options.some((option) => option.id === state.option);
+  const lost = (item: PendingItem): boolean => {
+    if (state.option === null || item.options.some((option) => option.id === state.option))
+      return false;
+    // Question choices are drawn by the client, not listed in the item's options.
+    return !(walksQuestions(item) && /^(?:q:\d+:\d+|continue)$/.test(state.option));
+  };
 
   // Changed by nothing but the plan the person just saved.
   function ownSave(item: PendingItem): boolean {
@@ -227,6 +341,7 @@ export function createSeries({
   // Follows the list, without ever putting other options under the person's keys.
   function sync(): void {
     if (state.session === null || state.busy) return;
+    if (items(state.session) === undefined) return;
     const waiting = listed();
     if (state.item) {
       collect();
@@ -278,17 +393,32 @@ export function createSeries({
     writeField(item: string, option: string, field: string, value: string): void {
       typedFor(item).fields[`${option} ${field}`] = value;
     },
-    picksOf: (item: string): Readonly<Record<number, string[]>> =>
-      state.typed[key(item)]?.picks ?? {},
+    picksOf: (item: string): Readonly<Record<number, string[]>> => fit(item).picks,
     pickAnswer(item: string, question: number, labels: string[]): void {
-      typedFor(item).picks[question] = labels;
+      fit(item).picks[question] = labels;
+      touched.add(key(item));
+      persist();
     },
-    freeOf: (item: string): Readonly<Record<number, string>> => state.typed[key(item)]?.free ?? {},
+    freeOf: (item: string): Readonly<Record<number, string>> => fit(item).free,
     writeFree(item: string, question: number, text: string): void {
-      typedFor(item).free[question] = text;
+      fit(item).free[question] = text;
+      touched.add(key(item));
+      persist();
+    },
+    questionAt(item: string): number {
+      return fit(item).at;
+    },
+    showQuestion(item: string, at: number): void {
+      const typed = fit(item);
+      if (typed.at === at) return;
+      typed.at = at;
+      touched.add(key(item));
+      persist();
+      state.revision += 1;
+      state.armedAt = now() + ARM_MS;
     },
     open(session: string, id?: string): void {
-      const all = items(session);
+      const all = items(session) ?? [];
       const waiting = all.filter(isMine);
       const target = [...all, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
       if (!target) return;
@@ -345,6 +475,11 @@ export function createSeries({
           if (input.answers) {
             typed.picks = {};
             typed.free = {};
+            typed.at = 0;
+            typed.stamp = '';
+            delete saved[key(item)];
+            touched.add(key(item));
+            persist();
           }
         }
         await desk.refresh().catch(() => undefined);
