@@ -1190,7 +1190,7 @@ export function finishAgent(
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
-         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
+         produced = COALESCE(?, produced), recommended_then = ?,
          blocked_cause = ?, nothing_to_apply = ?
        WHERE id = ?`,
     )

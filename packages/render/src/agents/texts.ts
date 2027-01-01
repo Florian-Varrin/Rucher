@@ -87,6 +87,7 @@ export function contextWarningText(path: string): string {
 }
 
 export function compactionText(agent: {
+  name: string;
   path: string | undefined;
   written: boolean;
   keepsNotes: boolean;
@@ -94,12 +95,12 @@ export function compactionText(agent: {
   // Their map is in the brief.
   specs?: boolean;
 }): string {
-  const { path, written, keepsNotes, promoted, specs } = agent;
+  const { name, path, written, keepsNotes, promoted, specs } = agent;
   const both = promoted || specs;
   const lost = 'Your context was just compacted, so details may be missing.';
   const recheck = 'recheck in the code any reference you can no longer vouch for.';
   const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
-  const brief = 'your brief with `agent_brief`';
+  const brief = `your brief with \`agent_brief\` (name \`${name}\`)`;
   const notes = path && `your notes in \`${path}\``;
   if (!keepsNotes) {
     return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);

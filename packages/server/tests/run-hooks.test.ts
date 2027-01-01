@@ -51,7 +51,7 @@ test('a compacted agent is told what to reread, the main keeps its digest', () =
     `reread your notes in \`${notes}\``,
   );
   expect(agentHooks.sessionStart('s1', 'compact', implement.id)).toContain(
-    'reread your brief with `agent_brief` and your diff',
+    'reread your brief with `agent_brief` (name `fix`) and your diff',
   );
   expect(agentHooks.sessionStart('s1', 'compact', implement.id + 1)).toBeUndefined();
   expect(agentHooks.sessionStart('s1', 'startup', plan.id)).toBeUndefined();
@@ -83,11 +83,11 @@ test('a promoted read-only agent rereads its brief too', () => {
   const { carnet, notes, reminder } = compactedAgent('research');
   carnet.agents.promote('s1', 'map', { kind: 'plan' });
   expect(reminder()).toContain(
-    `reread your brief with \`agent_brief\`. You have no notes: start \`${notes}\``,
+    `reread your brief with \`agent_brief\` (name \`map\`). You have no notes: start \`${notes}\``,
   );
   writeFileSync(notes, 'finding\n');
   expect(reminder()).toContain(
-    `reread your brief with \`agent_brief\` and your notes in \`${notes}\``,
+    `reread your brief with \`agent_brief\` (name \`map\`) and your notes in \`${notes}\``,
   );
   carnet.close();
 });
@@ -96,7 +96,7 @@ test('a read-only agent with no usable notes path is told of no diff', () => {
   const { carnet, notes, reminder } = compactedAgent('research');
   symlinkSync('elsewhere', notes);
   expect(reminder()).toBe(
-    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief`, then recheck in the code any reference you can no longer vouch for.',
+    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` (name `map`), then recheck in the code any reference you can no longer vouch for.',
   );
   carnet.close();
 });

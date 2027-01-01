@@ -272,5 +272,7 @@ test('a read-only agent with notes is told to read its brief again for the map',
 
   expect(hasSpecs(carnet, SESSION, 'audit')).toBe(true);
   expect(reminder(false)).not.toContain('agent_brief');
-  expect(reminder(true)).toContain('reread your brief with `agent_brief` and your notes in');
+  expect(reminder(true)).toContain(
+    'reread your brief with `agent_brief` (name `audit`) and your notes in',
+  );
 });

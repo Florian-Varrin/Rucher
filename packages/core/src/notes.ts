@@ -71,17 +71,18 @@ export function promotedReport(
 }
 
 /** What an agent whose context was compacted rereads before going on. */
-const LEAD_COMPACTED =
-  'Your context was compacted: read your contract and steps again with `agent_brief`.';
+const leadCompacted = (name: string) =>
+  `Your context was compacted: read your contract and steps again with \`agent_brief\` (name \`${name}\`).`;
 
 export function compactionReminder(
   workspace: RunDirectoryOwner | null,
   agent: Agent,
   specs = false,
 ): string {
-  if (agent.role === 'orchestrator') return LEAD_COMPACTED;
+  if (agent.role === 'orchestrator') return leadCompacted(agent.name);
   const path = workspace ? agentNotes(workspace, agent) : undefined;
   return compactionText({
+    name: agent.name,
     path,
     written: path !== undefined && isPlainFile(path),
     keepsNotes: agentAccess(agent) === 'read-only',
