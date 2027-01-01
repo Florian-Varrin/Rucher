@@ -1419,7 +1419,13 @@ export function serveMock(
           break;
         return DESTINATION_APPLIES;
       case 'spec.list':
-        return { folders: structuredClone(specFolders) };
+        return { folders: structuredClone(specFolders), groups: [] };
+      case 'spec.summary':
+        return { attachedHere: 0, fromWorkspace: specFolders.length, detachedFromHere: 0 };
+      case 'spec.reattach':
+      case 'spec.forget':
+      case 'spec.restore':
+        return { folder: String(params.folder), place: { level: 'workspace' } };
       case 'spec.attach':
       case 'spec.detach':
       case 'spec.move': {

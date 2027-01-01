@@ -212,6 +212,26 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'Notes no read; a main reads with spec_read',
   },
+  'spec.summary': {
+    action: 'specs.summary',
+    tool: null,
+    reason: "The user's view of the spec folders; a main has their map and spec_read",
+  },
+  'spec.reattach': {
+    action: 'specs.reattach',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.forget': {
+    action: 'specs.forget',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.restore': {
+    action: 'specs.restore',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.

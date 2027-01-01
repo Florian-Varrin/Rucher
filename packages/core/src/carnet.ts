@@ -9,6 +9,7 @@ import {
   RucherError,
   type AgentStopKind,
   type Handover,
+  type SpecHolder,
 } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -235,6 +236,15 @@ import {
   specReadNews,
 } from './specs.ts';
 import { acceptSpecIndex, specPending, type SpecAccepted, type SpecPending } from './spec-job.ts';
+import {
+  forgetSpec,
+  reattachSpec,
+  refuseLosingSpec,
+  restoreSpec,
+  specGroups,
+  specSummary,
+  specWouldKeep,
+} from './spec-groups.ts';
 import { specMap } from './spec-map.ts';
 import type { SpecRefs } from './brief.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -1791,8 +1801,13 @@ export class Carnet {
     // With an agent, the folder is that open agent's own.
     add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
       attachSpecFolder(this.specOwner(session, input.agent), input),
-    remove: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
-      this.write(() => detachSpecFolder(this.specOwner(session, input.agent), input)),
+    remove: (
+      session: string,
+      input: SpecFolderInput & { agent?: string | undefined; record?: boolean | undefined },
+    ) =>
+      this.write(() =>
+        detachSpecFolder(this.specOwner(session, input.agent), input, { record: input.record }),
+      ),
     folders: (session: string, options: { agent?: string | undefined } = {}) =>
       specFolders(this.specOwner(session, options.agent)),
     read: (session: string, options: { agent?: string | undefined } = {}) =>
@@ -1830,12 +1845,38 @@ export class Carnet {
       openSpecs(this.specOwner(session, options.agent)),
     attachToWorkspace: (input: Parameters<typeof attachWorkspaceSpecFolder>[1]) =>
       attachWorkspaceSpecFolder(this.specOwner(''), input),
-    detachFromWorkspace: (input: Parameters<typeof detachWorkspaceSpecFolder>[1]) =>
-      detachWorkspaceSpecFolder(this.specOwner(''), input),
+    detachFromWorkspace: (
+      input: Parameters<typeof detachWorkspaceSpecFolder>[1] & { record?: boolean | undefined },
+    ) => detachWorkspaceSpecFolder(this.specOwner(''), input, { record: input.record }),
     // Every folder of the workspace and of these sessions, for the user.
     panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
     show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>
       showSpecEntry(this.specOwner(''), sessions, asked),
+    groups: (
+      sessions: readonly string[],
+      session?: string,
+      panel?: Parameters<typeof specGroups>[2],
+    ) => specGroups(this.specOwner(''), { sessions, session }, panel),
+    summary: (sessions: readonly string[], session?: string) =>
+      specSummary(this.specOwner(''), sessions, session),
+    reattach: (input: SpecFolderInput & { session?: string | undefined }) =>
+      reattachSpec(this.specOwner(''), input),
+    forget: (input: SpecFolderInput) => forgetSpec(this.specOwner(''), input),
+    restore: (input: SpecFolderInput) => restoreSpec(this.specOwner(''), input),
+    refuseLoss: (
+      sessions: readonly string[],
+      folder: { path: string; indexFile: string },
+      drop: SpecHolder,
+      add: SpecHolder | undefined,
+      confirm?: boolean,
+    ) =>
+      refuseLosingSpec(
+        this.specOwner(''),
+        sessions,
+        folder,
+        (agent) => specWouldKeep(this.specOwner(''), agent, folder, drop, add),
+        confirm,
+      ),
   };
 
   private specRefs(session: string, name: string, specs: OpenSpecs): SpecRefs {

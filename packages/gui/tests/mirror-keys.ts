@@ -65,6 +65,7 @@ export const NO_SCENARIO: Record<string, string> = {
   'apply.status': READS,
   'ref.list': READS,
   'spec.list': READS,
+  'spec.summary': READS,
   agent_list: READS,
   agent_questions: READS,
   agent_report: READS,
@@ -115,6 +116,9 @@ export const STORY_KEYS = {
     'spec.move',
     'spec.read',
     'spec.detach',
+    'spec.reattach',
+    'spec.forget',
+    'spec.restore',
   ],
   agents: [
     'agent.create',

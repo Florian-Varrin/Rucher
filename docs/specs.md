@@ -145,7 +145,7 @@ Each time it reads an index, Rucher keeps a hash of every entry and listed secti
 | Command                            | Effect                                                                                          |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `rucher spec import <folder>`      | attaches the folder to the session, or with `--agent` to one agent; without an index, see below |
-| `rucher spec remove <folder>`      | detaches it                                                                                     |
+| `rucher spec remove <folder>`      | detaches it and keeps the folder as detached; asks for no confirmation                          |
 | `rucher spec index [<folder>]`     | checks the index of the folder, or of each attached one, against its files                      |
 | `rucher spec diff [--since <rev>]` | what changed since a revision or a date; without `--since`, the last change Rucher saw          |
 | `rucher spec regen [<id>…]`        | prints the request that redoes these entries, by default those that need it                     |

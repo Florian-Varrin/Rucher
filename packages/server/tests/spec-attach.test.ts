@@ -5,6 +5,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -168,6 +169,100 @@ test('a broken workspace.json refuses attach and leaves the file', async () => {
     /workspace\.json/,
   );
   expect(written()).toBe('{ broken');
+  expect(await holders()).toEqual([]);
+});
+
+test('reattach refuses a session of another workspace', async () => {
+  const { client, onSession, at } = await served();
+  await client.request('spec.attach', { ...at, holder: onSession });
+  await client.request('spec.detach', { ...at, holder: onSession });
+  const { session: other } = await client.request('session.create', {
+    workspace: 'blog',
+    name: 'post',
+    kind: 'active',
+  });
+  await expect(client.request('spec.reattach', { ...at, session: other.id })).rejects.toThrow(
+    /in workspace shop/,
+  );
+  for (const method of ['spec.list', 'spec.summary'] as const) {
+    await expect(client.request(method, { workspace: 'shop', session: other.id })).rejects.toThrow(
+      /in workspace shop/,
+    );
+  }
+  const blog = await client.request('spec.list', { workspace: 'blog' });
+  expect(blog.folders).toEqual([]);
+});
+
+test('detach and move refuse while a running agent would lose the spec, unless confirmed', async () => {
+  const { client, onSession, at } = await served();
+  await client.request('spec.attach', { ...at, holder: onSession });
+  await client.request('agent.create', {
+    session: onSession.session!,
+    name: 'cart',
+    task: 'Read the checkout spec',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Read the spec',
+    attachments: [{ type: 'doc', path: 'a' }],
+  });
+  await expect(client.request('spec.detach', { ...at, holder: onSession })).rejects.toMatchObject({
+    data: { code: 'SPEC_IN_USE', agents: ['cart'] },
+  });
+  await client.request('spec.detach', { ...at, holder: onSession, confirm: true });
+  await client.request('spec.reattach', { ...at, session: onSession.session });
+  const { session: other } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'order',
+    kind: 'active',
+  });
+  await expect(
+    client.request('spec.move', {
+      ...at,
+      from: onSession,
+      to: { level: 'session', session: other.id },
+    }),
+  ).rejects.toMatchObject({ data: { code: 'SPEC_IN_USE' } });
+  await client.request('spec.move', {
+    ...at,
+    from: onSession,
+    to: { level: 'session', session: other.id },
+    confirm: true,
+  });
+});
+
+// Detached lines of what is attached are hidden: the attachment is dropped by hand to see the row.
+const detachedAfterEdit = async ({ client, file, source }: Awaited<ReturnType<typeof served>>) => {
+  writeFileSync(file, source);
+  const listed = await client.request('spec.list', { workspace: 'shop' });
+  return listed.groups?.find((group) => group.id === 'detached')?.lines;
+};
+
+test('a move records no detached line', async () => {
+  const context = await served();
+  const { client, onSession, at } = context;
+  await client.request('spec.attach', { ...at, holder: onSession });
+  await client.request('spec.move', { ...at, from: onSession, to: onWorkspace });
+  expect(await detachedAfterEdit(context)).toEqual([]);
+});
+
+test('a detach whose workspace.json cannot be written leaves the spec attached', async () => {
+  const context = await served();
+  const { client, holders, definition, at } = context;
+  await client.request('spec.attach', { ...at, holder: onWorkspace });
+  chmodSync(definition, 0o500);
+  cleanups.push(() => chmodSync(definition, 0o700));
+  await expect(client.request('spec.detach', { ...at, holder: onWorkspace })).rejects.toThrow();
+  expect(await holders()).toEqual(['workspace']);
+  chmodSync(definition, 0o700);
+  expect(await detachedAfterEdit(context)).toEqual([]);
+});
+
+test('a linked spelling detaches the folder attached to the workspace', async () => {
+  const { client, root, folder, holders, at } = await served();
+  const link = join(root, 'linked');
+  symlinkSync(folder, link);
+  await client.request('spec.attach', { ...at, holder: onWorkspace });
+  await client.request('spec.detach', { ...at, folder: link, holder: onWorkspace });
   expect(await holders()).toEqual([]);
 });
 

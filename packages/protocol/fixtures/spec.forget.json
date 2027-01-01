@@ -1,0 +1,14 @@
+{
+  "method": "spec.forget",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 144,
+    "method": "spec.forget",
+    "params": { "workspace": "shop", "folder": "/home/dev/specs" }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 144,
+    "result": { "folder": "/home/dev/specs" }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "method": "spec.reattach",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 143,
+    "method": "spec.reattach",
+    "params": { "workspace": "shop", "folder": "/home/dev/specs" }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 143,
+    "result": { "folder": "/home/dev/specs", "place": { "level": "workspace" } }
+  }
+}

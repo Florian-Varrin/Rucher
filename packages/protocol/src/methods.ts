@@ -58,11 +58,17 @@ import {
   SpecAttachParamsSchema,
   SpecChangeResultSchema,
   SpecDetachParamsSchema,
+  SpecForgetParamsSchema,
   SpecMoveParamsSchema,
   SpecListParamsSchema,
   SpecListResultSchema,
   SpecReadParamsSchema,
   SpecReadResultSchema,
+  SpecReattachParamsSchema,
+  SpecReattachResultSchema,
+  SpecRestoreParamsSchema,
+  SpecSummaryParamsSchema,
+  SpecSummaryResultSchema,
 } from './spec-index.ts';
 import {
   ApplyCommitParamsSchema,
@@ -389,6 +395,10 @@ export const METHODS = {
   'spec.attach': finalMethod(SpecAttachParamsSchema, SpecChangeResultSchema),
   'spec.detach': finalMethod(SpecDetachParamsSchema, SpecChangeResultSchema),
   'spec.move': finalMethod(SpecMoveParamsSchema, SpecChangeResultSchema),
+  'spec.summary': finalMethod(SpecSummaryParamsSchema, SpecSummaryResultSchema),
+  'spec.reattach': finalMethod(SpecReattachParamsSchema, SpecReattachResultSchema),
+  'spec.forget': finalMethod(SpecForgetParamsSchema, SpecChangeResultSchema),
+  'spec.restore': finalMethod(SpecRestoreParamsSchema, SpecChangeResultSchema),
   'context.files': draft('context-files'),
 
   find: finalMethod(FindParamsSchema, FindResultSchema),

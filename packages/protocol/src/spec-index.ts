@@ -71,7 +71,10 @@ export type SpecEntry = SpecIndex['entries'][number];
 
 const specWorkspace = z.string().min(1);
 
-export const SpecListParamsSchema = z.object({ workspace: specWorkspace });
+export const SpecListParamsSchema = z.object({
+  workspace: specWorkspace,
+  session: z.string().min(1).optional(),
+});
 
 export const SpecReaderSchema = z.object({
   session: z.string(),
@@ -125,7 +128,45 @@ export const SpecFolderViewSchema = z.object({
 });
 export type SpecFolderView = z.infer<typeof SpecFolderViewSchema>;
 
-export const SpecListResultSchema = z.object({ folders: z.array(SpecFolderViewSchema) });
+export const SPEC_LINE_ACTIONS = [
+  'moveToSession',
+  'moveToWorkspace',
+  'detach',
+  'reattach',
+  'remove',
+] as const;
+export const SpecLineActionSchema = z.enum(SPEC_LINE_ACTIONS);
+export type SpecLineAction = z.infer<typeof SpecLineActionSchema>;
+
+export const SpecPlaceSchema = SpecHolderSchema.extend({
+  sessionName: z.string().optional(),
+});
+export type SpecPlace = z.infer<typeof SpecPlaceSchema>;
+
+export const SpecGroupLineSchema = z.object({
+  folder: z.string(),
+  indexFile: z.string(),
+  name: z.string(),
+  place: SpecPlaceSchema,
+  actions: z.array(SpecLineActionSchema),
+  missing: z.boolean().optional(),
+  was: z.string().optional(),
+  entries: z
+    .array(z.object({ id: z.string(), path: z.string(), description: z.string() }))
+    .optional(),
+});
+export type SpecGroupLine = z.infer<typeof SpecGroupLineSchema>;
+
+export const SpecGroupSchema = z.object({
+  id: z.enum(['session', 'workspace', 'sessions', 'detached']),
+  lines: z.array(SpecGroupLineSchema),
+});
+export type SpecGroup = z.infer<typeof SpecGroupSchema>;
+
+export const SpecListResultSchema = z.object({
+  folders: z.array(SpecFolderViewSchema),
+  groups: z.array(SpecGroupSchema).optional(),
+});
 
 export const SpecReadParamsSchema = z.object({
   workspace: specWorkspace,
@@ -147,9 +188,33 @@ const specAttachment = z.object({
 });
 
 export const SpecAttachParamsSchema = specAttachment.extend({ holder: SpecHolderSchema });
-export const SpecDetachParamsSchema = SpecAttachParamsSchema;
+export const SpecDetachParamsSchema = SpecAttachParamsSchema.extend({
+  confirm: z.boolean().optional(),
+});
 export const SpecMoveParamsSchema = specAttachment.extend({
   from: SpecHolderSchema,
   to: SpecHolderSchema,
+  confirm: z.boolean().optional(),
 });
 export const SpecChangeResultSchema = z.object({ folder: z.string() });
+
+export const SpecSummaryParamsSchema = z.object({
+  workspace: specWorkspace,
+  session: z.string().min(1).optional(),
+});
+export const SpecSummaryResultSchema = z.object({
+  attachedHere: z.number().int().nonnegative(),
+  fromWorkspace: z.number().int().nonnegative(),
+  detachedFromHere: z.number().int().nonnegative(),
+});
+
+export const SpecReattachParamsSchema = specAttachment.extend({
+  session: z.string().min(1).optional(),
+});
+export const SpecReattachResultSchema = z.object({
+  folder: z.string(),
+  place: SpecPlaceSchema,
+});
+
+export const SpecForgetParamsSchema = specAttachment;
+export const SpecRestoreParamsSchema = specAttachment;

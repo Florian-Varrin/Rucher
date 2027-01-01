@@ -100,6 +100,16 @@ story('references', 'the Main line, references and specs', {}, async (h, step) =
   );
   await step('spec.read', () => h.request('spec.read', { ...at, entry: 'checkout' } as never));
   await step('spec.detach', () => h.request('spec.detach', { ...at, holder: workspace } as never));
+  await step('spec.reattach', () =>
+    h.request('spec.reattach', { workspace: 'shop', folder: at.folder, index: at.index } as never),
+  );
+  await h.request('spec.detach', { ...at, holder: workspace } as never);
+  await step('spec.forget', () =>
+    h.request('spec.forget', { workspace: 'shop', folder: at.folder, index: at.index } as never),
+  );
+  await step('spec.restore', () =>
+    h.request('spec.restore', { workspace: 'shop', folder: at.folder, index: at.index } as never),
+  );
 });
 
 story('proposals', 'launch proposals', {}, async (h, step) => {

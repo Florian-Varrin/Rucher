@@ -1447,14 +1447,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   // Keeps only what the level uses, so that two holders of one owner compare equal.
+  function requireSpecSession(workspace: string, session: string): void {
+    if (!specScope(workspace).sessions.includes(session)) {
+      throw new RucherError('INVALID_SPEC', `No session ${session} in workspace ${workspace}`);
+    }
+  }
+
   function specHolder(workspace: string, { level, session, agent }: SpecHolder): SpecHolder {
     if (level === 'workspace') return { level };
     if (!session) {
       throw new RucherError('INVALID_SPEC', 'Pick a session to attach the folder to');
     }
-    if (!specScope(workspace).sessions.includes(session)) {
-      throw new RucherError('INVALID_SPEC', `No session ${session} in workspace ${workspace}`);
-    }
+    requireSpecSession(workspace, session);
     if (level === 'session') return { level, session };
     if (!agent) throw new RucherError('INVALID_SPEC', 'Name the agent that holds the folder');
     return { level, session, agent };
@@ -1491,10 +1495,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     workspace: string,
     input: { path: string; index?: string | undefined },
     { level, session, agent }: SpecHolder,
+    options: { record?: boolean } = {},
   ) {
     const { carnet } = specScope(workspace);
-    if (level === 'workspace') carnet.specs.detachFromWorkspace(input);
-    else carnet.specs.remove(session!, { ...input, agent });
+    if (level === 'workspace')
+      carnet.specs.detachFromWorkspace({ ...input, record: options.record });
+    else carnet.specs.remove(session!, { ...input, agent, record: options.record });
   }
 
   // A version of a plan written by the supervisor: the main is told, and the check answers it.
@@ -2378,9 +2384,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
     },
-    'spec.list': (params: { workspace: string }) => {
+    'spec.list': (params: ParsedMethodParams<'spec.list'>) => {
+      if (params.session) requireSpecSession(params.workspace, params.session);
       const { carnet, sessions } = specScope(params.workspace);
-      return { folders: carnet.specs.panel(sessions) };
+      const folders = carnet.specs.panel(sessions);
+      return {
+        folders,
+        groups: carnet.specs.groups(sessions, params.session, folders),
+      };
     },
     'spec.attach': ({ workspace, folder, index, holder }: ParsedMethodParams<'spec.attach'>) => {
       const input = { path: folder, index };
@@ -2391,27 +2402,41 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       folder,
       index = SPEC_INDEX_FILE,
       holder,
+      confirm,
     }: ParsedMethodParams<'spec.detach'>) => {
-      detachSpec(workspace, { path: folder, index }, specHolder(workspace, holder));
+      const held = specHolder(workspace, holder);
+      const { carnet, sessions } = specScope(workspace);
+      carnet.specs.refuseLoss(
+        sessions,
+        { path: folder, indexFile: index },
+        held,
+        undefined,
+        confirm,
+      );
+      detachSpec(workspace, { path: folder, index }, held);
       return { folder };
     },
     'spec.move': ({
       workspace,
       folder,
       index = SPEC_INDEX_FILE,
+      confirm,
       ...holders
     }: ParsedMethodParams<'spec.move'>) => {
       const input = { path: folder, index };
       const from = specHolder(workspace, holders.from);
       const to = specHolder(workspace, holders.to);
+      const { carnet, sessions } = specScope(workspace);
+      carnet.specs.refuseLoss(sessions, { path: folder, indexFile: index }, from, to, confirm);
       const moved = attachSpec(workspace, input, to);
       const same =
         from.level === to.level && from.session === to.session && from.agent === to.agent;
       if (same) return { folder: moved.folder };
       try {
-        detachSpec(workspace, input, from);
+        detachSpec(workspace, input, from, { record: false });
       } catch (error) {
-        if (moved.added) detachSpec(workspace, { path: moved.folder, index }, to);
+        if (moved.added)
+          detachSpec(workspace, { path: moved.folder, index }, to, { record: false });
         throw error;
       }
       return { folder: moved.folder };
@@ -2419,6 +2444,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'spec.read': ({ workspace, ...asked }: ParsedMethodParams<'spec.read'>) => {
       const { carnet, sessions } = specScope(workspace);
       return carnet.specs.show(sessions, asked);
+    },
+    'spec.summary': ({ workspace, session }: ParsedMethodParams<'spec.summary'>) => {
+      if (session) requireSpecSession(workspace, session);
+      const { carnet, sessions } = specScope(workspace);
+      return carnet.specs.summary(sessions, session);
+    },
+    'spec.reattach': ({
+      workspace,
+      folder,
+      index,
+      session,
+    }: ParsedMethodParams<'spec.reattach'>) => {
+      if (session) requireSpecSession(workspace, session);
+      const { carnet } = specScope(workspace);
+      return carnet.specs.reattach({ path: folder, index, session });
+    },
+    'spec.forget': ({ workspace, folder, index }: ParsedMethodParams<'spec.forget'>) => {
+      const { carnet } = specScope(workspace);
+      return carnet.specs.forget({ path: folder, index });
+    },
+    'spec.restore': ({ workspace, folder, index }: ParsedMethodParams<'spec.restore'>) => {
+      const { carnet } = specScope(workspace);
+      return carnet.specs.restore({ path: folder, index });
     },
     'apply.resolve': async ({ session, ...input }: ParsedMethodParams<'apply.resolve'>) => {
       const { session: found } = runners.resolve(session);

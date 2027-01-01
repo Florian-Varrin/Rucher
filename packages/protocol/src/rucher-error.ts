@@ -68,6 +68,8 @@ export type RucherErrorCode =
   | 'REFERENCE_NOT_FOUND'
   | 'INVALID_SPEC'
   | 'SPEC_NOT_FOUND'
+  // A running agent would lose a spec it read or was given.
+  | 'SPEC_IN_USE'
   // The index changed since its agent started.
   | 'SPEC_CHANGED'
   | 'LAUNCH_PROPOSAL_NOT_FOUND'
