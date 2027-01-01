@@ -512,7 +512,7 @@
               "label": "whisper.cpp"
             }
           ],
-          "version": null,
+          "version": "0.14",
           "error": null,
           "locked": null,
           "unit": null,

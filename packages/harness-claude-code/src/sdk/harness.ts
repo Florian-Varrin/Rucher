@@ -36,7 +36,7 @@ import type {
 } from '@rucher/protocol';
 import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
-import { PROCESS_MARK } from '@rucher/system';
+import { PROCESS_MARK, realPathStrict, rucherPaths } from '@rucher/system';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
 import { withoutWrapper } from '../command-wrapper.ts';
@@ -249,17 +249,31 @@ function inside(path: string, directory: string): boolean {
   return path === directory || path.startsWith(`${directory}/`);
 }
 
+function keysDenied(env: NodeJS.ProcessEnv): string[] {
+  const path = join(rucherPaths(env).config, 'keys.json');
+  try {
+    const real = realPathStrict(path);
+    return real === path ? [path] : [path, real];
+  } catch {
+    return [path];
+  }
+}
+
 // The shell may write only where the agent's contract says.
 // Whether the working directories are writable in the sandbox by default is unverified: the ones
 // holding no root of the agent, the main checkout among them, are denied outright.
-function sandboxOf(opts: StartOpts): NonNullable<Options['sandbox']> {
+function sandboxOf(opts: StartOpts, env: NodeJS.ProcessEnv): NonNullable<Options['sandbox']> {
   const writable = [...opts.roots, ...(opts.commands ? [opts.commands.writable] : [])];
   const denyWrite = opts.dirs.filter((dir) => !opts.roots.some((root) => inside(root, dir)));
   return {
     enabled: true,
     failIfUnavailable: true,
     autoAllowBashIfSandboxed: true,
-    filesystem: { allowWrite: writable, ...(denyWrite.length > 0 ? { denyWrite } : {}) },
+    filesystem: {
+      allowWrite: writable,
+      denyRead: keysDenied(env),
+      ...(denyWrite.length > 0 ? { denyWrite } : {}),
+    },
   };
 }
 
@@ -399,7 +413,7 @@ export function sessionOptions(
     ...(permissionMode === 'auto' ? { askWhenAutoModeCannotCheck: true } : {}),
     canUseTool: runner.canUseTool,
     disallowedTools: BLOCKED_TOOLS,
-    ...(fenced ? { sandbox: sandboxOf(opts) } : {}),
+    ...(fenced ? { sandbox: sandboxOf(opts, harness.env) } : {}),
     hooks: {
       PreToolUse: [{ hooks: [preToolUse] }],
       PostToolUse: [{ hooks: [postToolUse] }],

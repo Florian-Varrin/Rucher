@@ -218,6 +218,7 @@ export {
   type Access,
   type CallContext,
   checkToolCall,
+  keysCallVerdict,
   inside,
   type DenyRule,
   builtInAccess,
@@ -531,6 +532,7 @@ export {
   settingsUndo,
   type HarnessLive,
 } from './settings.ts';
+export { keysReveal, keysSet } from './keys.ts';
 export {
   effectiveRun,
   followedSensors,

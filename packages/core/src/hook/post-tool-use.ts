@@ -5,6 +5,7 @@ import {
   ALLOW,
   checkToolCall,
   deny,
+  keysCallVerdict,
   builtInAccess,
   kindOfAgentType,
   launches,
@@ -52,6 +53,8 @@ export function subagentVerdict(
 ): Verdict {
   const { call } = payload;
   if (!payload.agent_id || !call) return ALLOW;
+  const keys = keysCallVerdict(call, carnet.env);
+  if (!keys.allow) return keys;
   const agent = carnet.agents.confirmSubagent(payload.session_id, payload.agent_id, names);
   if (agent && payload.effort) {
     // Only shown: failing to record it must not open the guard.
@@ -79,7 +82,7 @@ export function subagentVerdict(
         'The named workspace cannot be opened, so writes stay closed.',
       );
     }
-    return ALLOW;
+    return keysCallVerdict(call, carnet.env);
   }
   const refusal = agent && writesOrRuns(call) ? copyRefusal(carnet, agent) : undefined;
   if (refusal) return deny('outside-copy', refusal);
@@ -97,6 +100,7 @@ export function subagentVerdict(
     ...places,
     scratchRoots: notes ? [...scratchRoots, notes] : scratchRoots,
     unpaired: !agent,
+    env: carnet.env,
   });
 }
 
@@ -109,6 +113,8 @@ export function mainLaunchVerdict(
 ): Verdict {
   const { call } = payload;
   if (payload.agent_id || !call) return ALLOW;
+  const keys = keysCallVerdict(call, carnet.env);
+  if (!keys.allow) return keys;
   const session = carnet.sessions.get(payload.session_id);
   const dialect = findHarnessDialect(session?.harness);
   if (!dialect) {
@@ -134,6 +140,7 @@ export function mainLaunchVerdict(
       named,
       pendingPlan: planMode ? carnet.agents.pendingPlan(payload.session_id) : undefined,
     },
+    env: carnet.env,
   });
   if (verdict.allow && named && !planMode) {
     const refusal = copyRefusal(carnet, named);

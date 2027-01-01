@@ -1,6 +1,8 @@
 import {
   globalConfigPath,
+  keysPath,
   loadGlobalConfig,
+  parseKeys,
   workspaceConfig,
   obsoleteKeys,
   parseConfig,
@@ -386,6 +388,14 @@ test('the global file lives in the user config folder and may be missing', () =>
   expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 3');
   writeFileSync(globalConfigPath(env), '{ "a": x }\n');
   expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
+  writeFileSync(globalConfigPath(env), '{ "token": secret-key-not-real }\n');
+  try {
+    loadGlobalConfig(env);
+    expect.unreachable();
+  } catch (error) {
+    expect(String(error)).toContain('invalid JSON at line 1');
+    expect(String(error)).not.toContain('secret-key-not-real');
+  }
   writeFileSync(globalConfigPath(env), '');
   expect(() => loadGlobalConfig(env)).toThrow('invalid JSON at line 1');
 });
@@ -507,6 +517,21 @@ test('new settings keys flatten, and run.allowed is not a kind', () => {
   expect(() =>
     workspaceConfig({ name: 'shop', harness: { 'claude-code': { enabled: false } } }, 'shop'),
   ).toThrow('harness is a setting of the global config');
+});
+
+test('keys.json sits beside config.json and is not a config key', () => {
+  const folder = userFolder();
+  expect(keysPath(folder)).toBe(`${folder}/keys.json`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(globalConfigPath(folder), '{}\n');
+  writeFileSync(keysPath(folder), `${JSON.stringify({ typesafe: 'secret-value-not-real' })}\n`);
+  expect(loadGlobalConfig(folder).has('typesafe')).toBe(false);
+  expect(() => parse({ typesafe: 'secret-value-not-real' })).toThrow('unknown key typesafe');
+  expect(parseKeys({ typesafe: 'secret-value-not-real' }, 'keys.json').get('typesafe')).toBe(
+    'secret-value-not-real',
+  );
+  expect(() => parseKeys(['secret-value-not-real'], 'keys.json')).toThrow('an object of keys');
+  expect(() => parseKeys({ typesafe: '' }, 'keys.json')).toThrow('typesafe is not a key');
 });
 
 test('heavy lists the commands that reserve points, each with its own if set', () => {

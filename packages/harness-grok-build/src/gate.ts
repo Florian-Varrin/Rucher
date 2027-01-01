@@ -1,7 +1,7 @@
 // What is refused whatever the agent's contract says: Grok's own tools and Rucher's start folders.
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { absolute, inside, shellCommands, shellWrites } from '@rucher/core';
-import { lstat, realPathStrict, strictlyInside } from '@rucher/system';
+import { lstat, realPathStrict, rucherPaths, strictlyInside } from '@rucher/system';
 import { grokBuildDialect } from './dialect.ts';
 
 // Any other tool is refused: an unknown one may write or run what the guard cannot read.
@@ -40,6 +40,7 @@ const PROTECTED =
   'Rucher’s own folders cannot be read or changed by a command or a tool that writes. Run your commands in your working directory.';
 const RELATIVE = 'Give the file as an absolute path.';
 const AUTO_REVIEW = 'What auto-review lets run is not yours to change.';
+const KEYS_DENIED = 'keys.json holds secrets and cannot be read';
 
 // Read by auto-review from every folder of the agent.
 const PERMISSIONS = /(^|[\\/])\.cursor[\\/]permissions\.json$/i;
@@ -167,17 +168,39 @@ export function subagentRefusal(): string {
   return NO_SUBAGENT;
 }
 
+function keysFile(env: NodeJS.ProcessEnv): string {
+  return join(rucherPaths(env).config, 'keys.json');
+}
+
+function resolved(path: string): string {
+  try {
+    return realPathStrict(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function readsKeys(path: string, cwd: string, keys: string, search: boolean): boolean {
+  const given = resolved(resolve(absolute(path, cwd)));
+  const target = resolved(keys);
+  return given === target || (search && inside(target, given));
+}
+
 // `cwd` is where the call runs, `folders` holds every start folder.
 export function refusal(
   tool: string,
   input: unknown,
   cwd: string,
   folders: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (tool.startsWith('mcp__')) return undefined;
   if (Object.hasOwn(REFUSED, tool)) return REFUSED[tool];
   if (!KNOWN.has(tool)) return `Rucher does not know the tool ${tool}, so it is refused.`;
   const call = grokBuildDialect.toolCall(tool, input, cwd);
+  const keys = keysFile(env);
+  if (call.filePath && readsKeys(call.filePath, cwd, keys, call.search === true))
+    return KEYS_DENIED;
   if (call.action === 'write-file') {
     if (!call.filePath) return `Rucher cannot tell which file ${tool} writes, so it is refused.`;
     // Grok would take it from the folder the agent starts in.

@@ -511,7 +511,7 @@ export class GrokBuildRunner implements Runner {
       input = { ...given, cwd };
       if (given.cwd !== cwd) rewritten = { input };
     }
-    const refused = refusal(tool, input, cwd, this.folders);
+    const refused = refusal(tool, input, cwd, this.folders, this.host.env);
     if (refused) return { deny: refused };
     const { agent, roots, access } = this.opts;
     const verdict = await this.host.hooks.preToolUse({

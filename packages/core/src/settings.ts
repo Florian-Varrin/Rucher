@@ -30,6 +30,7 @@ import { exists, lstat, readFile, realPath, rucherPaths, writeFileAtomic } from 
 import { createHash } from 'node:crypto';
 import { globalConfigProblem, keepValidGlobal, keepValidWorkspace } from './config-store.ts';
 import { configLevels, definitions, resolvedConfig } from './config.ts';
+import { keySet, keyVariable, keysProblem, keysSet } from './keys.ts';
 import { loadWorkspace, workspaceFilePath } from './workspace/workspace.ts';
 
 type Page = { workspace?: string | undefined };
@@ -48,6 +49,8 @@ interface CatalogRow {
   input?: 'text' | 'number' | null;
   locked?: string | null;
   columns?: SettingColumn[] | null;
+  version?: string | null;
+  keyId?: string;
 }
 
 const CATEGORIES = [
@@ -536,6 +539,82 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
         },
       ],
     },
+    {
+      key: 'decide.model',
+      path: ['decider'],
+      label: 'Decider',
+      explanation: 'Takes the simple decisions, to save tokens.',
+      category: 'systemOne',
+      group: 'Which model does what',
+      control: 'list',
+      version: '0.11',
+    },
+    {
+      key: 'systemOne.light',
+      path: ['systemOne', 'light'],
+      label: 'Small actions',
+      explanation: 'Short texts, such as a title or a one-line summary.',
+      category: 'systemOne',
+      group: null,
+      control: 'list',
+      version: '0.11',
+    },
+    {
+      key: 'systemOne.dictation',
+      path: ['systemOne', 'dictation'],
+      label: 'Dictation',
+      explanation: 'The model that turns speech into text.',
+      category: 'systemOne',
+      group: null,
+      control: 'list',
+      version: '0.14',
+    },
+    {
+      key: 'providers.cloudflare.account',
+      path: ['providers', 'cloudflare', 'account'],
+      label: 'Account',
+      explanation: 'Account that pays for the calls.',
+      category: 'systemOne',
+      group: 'Provider: Cloudflare',
+      control: 'text',
+      globalOnly: true,
+      placeholder: 'account id',
+      input: 'text',
+    },
+    {
+      key: 'providers.cloudflare.token',
+      path: ['providers', 'cloudflare', 'token'],
+      label: 'API key',
+      explanation: 'Kept in its own file, readable only by you, never in the config.',
+      category: 'systemOne',
+      group: null,
+      control: 'key',
+      globalOnly: true,
+      keyId: 'cloudflare',
+    },
+    {
+      key: 'providers.typesafe',
+      path: ['providers', 'typesafe', 'token'],
+      label: 'API key',
+      explanation: 'Kept in its own file, readable only by you, never in the config.',
+      category: 'systemOne',
+      group: 'Provider: Typesafe',
+      control: 'key',
+      globalOnly: true,
+      keyId: 'typesafe',
+    },
+    {
+      key: 'providers.ollama.url',
+      path: ['providers', 'ollama', 'url'],
+      label: 'Server address',
+      explanation: 'Runs on your network, nothing leaves it.',
+      category: 'systemOne',
+      group: 'Provider: Ollama',
+      control: 'text',
+      globalOnly: true,
+      placeholder: 'http://localhost:11434',
+      input: 'text',
+    },
   ];
   return rows;
 }
@@ -548,6 +627,7 @@ type PageLive = { workspace?: string | undefined; live?: HarnessLive | undefined
 
 interface UndoRecord {
   path: string;
+  jsonPath: string[];
   key: string;
   workspace: string | null;
   previous: unknown;
@@ -624,6 +704,15 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
     if (raw === null || raw === undefined || raw === '') return REMOVE;
     if (typeof raw !== 'object' || Array.isArray(raw)) {
       throw new RucherError('CONFIG_INVALID', `${row.key}: a harness, a model and an effort`);
+    }
+    return raw;
+  }
+  if (row.control === 'key' || row.control === 'env') {
+    throw new RucherError('CONFIG_INVALID', `${row.key}: kept in the keys file`);
+  }
+  if (row.control === 'list') {
+    if (typeof raw !== 'string' || raw === '') {
+      throw new RucherError('CONFIG_INVALID', `${row.key}: a value of the list`);
     }
     return raw;
   }
@@ -772,7 +861,49 @@ function valuesOf(
       label: harness,
     }));
   }
+  if (row.key === 'decide.model') {
+    return withCurrent(
+      [
+        { value: 'none', label: 'none' },
+        { value: 'cloudflare/clef-flash', label: 'cloudflare/clef-flash' },
+        { value: 'cloudflare/clef', label: 'cloudflare/clef' },
+        { value: 'typesafe/jev', label: 'typesafe/jev' },
+        { value: 'ollama/d1-omni', label: 'ollama/d1-omni' },
+      ],
+      resolvedValue(env, workspace, row.key).value,
+    );
+  }
+  if (row.key === 'systemOne.light') {
+    return withCurrent(
+      [
+        { value: 'none', label: 'none' },
+        { value: 'harness-small', label: 'small model of the harness' },
+        { value: 'cloudflare/clef-flash', label: 'cloudflare/clef-flash' },
+        { value: 'ollama/d1-omni', label: 'ollama/d1-omni' },
+      ],
+      resolvedValue(env, workspace, row.key).value,
+    );
+  }
+  if (row.key === 'systemOne.dictation') {
+    return withCurrent(
+      [
+        { value: 'none', label: 'none' },
+        { value: 'whisper.cpp', label: 'whisper.cpp' },
+      ],
+      resolvedValue(env, workspace, row.key).value,
+    );
+  }
   return null;
+}
+
+function withCurrent(
+  values: { value: string; label: string }[],
+  current: unknown,
+): { value: string; label: string }[] {
+  if (typeof current === 'string' && !values.some((entry) => entry.value === current)) {
+    return [...values, { value: current, label: current }];
+  }
+  return values;
 }
 
 function typedOf(row: CatalogRow, value: unknown): string | null {
@@ -969,6 +1100,55 @@ function harnessExplain(row: CatalogRow, live: HarnessLive | undefined): string 
   return `${installed} ${row.explanation}`;
 }
 
+function keyRow(
+  env: NodeJS.ProcessEnv,
+  row: CatalogRow,
+): Pick<
+  SettingRow,
+  | 'control'
+  | 'value'
+  | 'explanation'
+  | 'error'
+  | 'changed'
+  | 'reset'
+  | 'source'
+  | 'sourceText'
+  | 'default'
+  | 'inherited'
+> {
+  const id = row.keyId!;
+  const variable = keyVariable(env, id);
+  const problem = keysProblem(env);
+  if (variable) {
+    const found = !!env[variable];
+    return {
+      control: 'env',
+      value: { id, variable, found },
+      explanation: 'Read from a variable of your environment. Rucher never copies it.',
+      error: null,
+      changed: false,
+      reset: null,
+      source: { level: 'global', origin: 'key' },
+      sourceText: 'From this computer.',
+      default: { id, variable: null, found: false },
+      inherited: { id, variable: null, found: false },
+    };
+  }
+  const set = keySet(env, id);
+  return {
+    control: 'key',
+    value: { id, set, variable: null },
+    explanation: row.explanation,
+    error: problem,
+    changed: set,
+    reset: set ? 'Back to default' : null,
+    source: set ? { level: 'global', origin: 'key' } : { level: 'default', origin: 'default' },
+    sourceText: set ? 'Set here.' : 'Default.',
+    default: { id, set: false, variable: null },
+    inherited: { id, set: false, variable: null },
+  };
+}
+
 function rowOf(
   env: NodeJS.ProcessEnv,
   workspace: string | undefined,
@@ -976,6 +1156,37 @@ function rowOf(
   live?: HarnessLive,
 ): SettingRow {
   const page = workspace !== undefined;
+  if (row.control === 'key' && row.keyId) {
+    const special = keyRow(env, row);
+    return {
+      key: row.key,
+      label: row.label,
+      explanation: special.explanation,
+      category: row.category,
+      group: row.group,
+      control: special.control,
+      values: null,
+      value: special.value,
+      source: special.source as SettingRow['source'],
+      default: special.default,
+      inherited: special.inherited,
+      version: null,
+      error: special.error,
+      locked: null,
+      unit: null,
+      placeholder: null,
+      input: null,
+      typed: null,
+      parts: null,
+      columns: null,
+      fixed: null,
+      choices: null,
+      reading: null,
+      sourceText: special.sourceText,
+      changed: special.changed,
+      reset: special.reset,
+    };
+  }
   const billing = row.key === 'harness.claude-code.billing';
   const anthropic = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY !== '';
   const login = row.control === 'login' ? loginValue(row, live) : null;
@@ -1012,7 +1223,7 @@ function rowOf(
       : source) as SettingRow['source'],
     default: fallback ?? null,
     inherited: inherited ?? fallback ?? null,
-    version: null,
+    version: row.version ?? null,
     error: billing && anthropic ? 'ANTHROPIC_API_KEY replaces the Claude subscription.' : null,
     locked: row.locked ?? null,
     unit: row.unit ?? null,
@@ -1123,6 +1334,7 @@ function applyChange(
   const token = `${key}:${++undoSeq}`;
   undos.set(token, {
     path: file.path,
+    jsonPath: written.path,
     key,
     workspace: workspace ?? null,
     previous,
@@ -1152,6 +1364,16 @@ export function settingsSet(
 }
 
 export function settingsReset(env: NodeJS.ProcessEnv, params: Page & { key: string }) {
+  const row = findRow(env, params.workspace, params.key);
+  if (row.control === 'key' && row.keyId) {
+    refuseBroken(env, params.workspace);
+    keysSet(env, { id: row.keyId, value: '' });
+    return {
+      setting: rowOf(env, params.workspace, row),
+      undo: null,
+      message: 'Key removed.',
+    };
+  }
   return applyChange(env, params.workspace, params.key, REMOVE);
 }
 
@@ -1175,6 +1397,17 @@ function deliverWrite(
   value: unknown,
   before: string,
 ): { path: string[]; value: unknown } {
+  if (row.key === 'decide.model') {
+    try {
+      const root = JSON.parse(before) as { decider?: unknown; decide?: { model?: unknown } };
+      if (root.decider === undefined && root.decide?.model !== undefined) {
+        return { path: ['decide', 'model'], value };
+      }
+    } catch {
+      // A broken file is refused before a write.
+    }
+    return { path: ['decider'], value };
+  }
   if (row.key !== 'deliver.level' && row.key !== 'deliver.target') {
     return { path: row.path, value };
   }
@@ -1225,10 +1458,8 @@ export function settingsUndo(env: NodeJS.ProcessEnv, params: Page & { token: str
     throw new RucherError('CONFIG_INVALID', 'The file changed since: nothing was undone');
   }
   const row = findRow(env, params.workspace, record.key);
-  const path =
-    record.key === 'deliver.level' || record.key === 'deliver.target' ? ['deliver'] : row.path;
   const restore: unknown = record.had ? record.previous : REMOVE;
-  const next = editJsonKey(current, path, restore);
+  const next = editJsonKey(current, record.jsonPath, restore);
   checkWrite(env, params.workspace, next);
   if (liveText(record.path) !== current) {
     throw new RucherError('CONFIG_INVALID', 'The file changed since: nothing was undone');

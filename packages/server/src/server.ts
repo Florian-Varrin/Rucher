@@ -2608,7 +2608,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       log: (line) => log.write(line),
     }),
-    ...apiKeyHandlers(),
+    ...apiKeyHandlers(env, () => {
+      broadcast('settings.changed', { workspace: null }, true);
+    }),
   };
 
   // What an orchestrator passed up and still waits, by item id.
@@ -3226,7 +3228,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     mkdirSync(config, { recursive: true });
     watchFolder(config, (filename) => {
-      if (!filename || filename === 'config.json') touched.add(null);
+      if (!filename || filename === 'config.json' || filename === 'keys.json') touched.add(null);
       if (!filename || filename === 'workspaces') watchWorkspaces();
       if (!filename || filename === 'rules') {
         watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));

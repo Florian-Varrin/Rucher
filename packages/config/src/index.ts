@@ -99,6 +99,7 @@ export {
   specIndexLines,
 } from './spec-index.ts';
 export * from './spec-sections.ts';
+export { KEYS_FILE, keysPath, keysText, parseKeys } from './keys.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,

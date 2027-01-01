@@ -294,14 +294,18 @@ test('an agent edits its own roots without an ask, and its shell is sandboxed wh
     enabled: true,
     failIfUnavailable: true,
     autoAllowBashIfSandboxed: true,
-    filesystem: { allowWrite: [dir, file] },
+    filesystem: { allowWrite: [dir, file], denyRead: [expect.stringContaining('keys.json')] },
   });
   const withRepo = sessionOptions(
     { ...harness, writeFence: true },
     { ...startOpts({ cwd: dir, roots: [dir, file], agent }), dirs: ['/repo'] },
     runner,
   );
-  expect(withRepo.sandbox?.filesystem).toEqual({ allowWrite: [dir, file], denyWrite: ['/repo'] });
+  expect(withRepo.sandbox?.filesystem).toEqual({
+    allowWrite: [dir, file],
+    denyRead: [expect.stringContaining('keys.json')],
+    denyWrite: ['/repo'],
+  });
   const pre = fenced.hooks!.PreToolUse![0]!.hooks[0]!;
   const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, cwd: dir };
   await pre(input as unknown as HookInput, 't', { signal: new AbortController().signal });

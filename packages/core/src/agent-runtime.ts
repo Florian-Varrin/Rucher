@@ -286,6 +286,7 @@ export function agentCallContext(
         ...temporaryRoots,
       ],
       roots: fence.roots,
+      env: carnet.env,
     },
   };
 }

@@ -58,7 +58,15 @@ const report = (home: string) =>
 
 test('a copy records when it was made and leaves the worktrees behind', () => {
   const { env, home } = machine();
+  const config = join(env.XDG_CONFIG_HOME!, 'rucher');
+  writeFileSync(join(config, 'config.json'), '{}\n');
+  writeFileSync(
+    join(config, 'keys.json'),
+    `${JSON.stringify({ typesafe: 'secret-value-not-real' })}\n`,
+  );
   expect(clone(env, [home]).status).toBe(0);
+  expect(existsSync(join(home, 'config', 'keys.json'))).toBe(false);
+  expect(existsSync(join(home, 'config', 'config.json'))).toBe(true);
   const marker = JSON.parse(readFileSync(join(home, 'copy.json'), 'utf8')) as { copiedAt: string };
   expect(Date.now() - Date.parse(marker.copiedAt)).toBeLessThan(60_000);
   expect(existsSync(join(home, 'data', 'workspaces', 'shop', 'worktrees'))).toBe(false);

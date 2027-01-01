@@ -1,8 +1,12 @@
-import { notYet } from './not-yet.ts';
+import { keysReveal, keysSet } from '@rucher/core';
 
-export function apiKeyHandlers() {
+export function apiKeyHandlers(env: NodeJS.ProcessEnv, changed: () => void) {
   return {
-    'keys.set': () => notYet('keys.set'),
-    'keys.reveal': () => notYet('keys.reveal'),
+    'keys.set': (params: { id: string; value: string }) => {
+      const result = keysSet(env, params);
+      changed();
+      return result;
+    },
+    'keys.reveal': (params: { id: string }) => keysReveal(env, params),
   };
 }

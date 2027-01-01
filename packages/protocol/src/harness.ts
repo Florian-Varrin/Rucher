@@ -28,6 +28,8 @@ export type ToolAction =
 export interface ToolCall {
   action: ToolAction;
   filePath?: string | undefined;
+  // A search that returns file content, such as Grep.
+  search?: boolean | undefined;
   command?: string | undefined;
   cwd?: string | undefined;
   // What a spawn-agent call starts.
