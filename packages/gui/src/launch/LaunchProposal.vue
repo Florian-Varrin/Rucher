@@ -7,6 +7,7 @@ import type { Chat } from '../chat/store.ts';
 import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
+import type { Notice } from '../shell/notice.ts';
 import { treeOf } from '../tree/tree.ts';
 import Destination from '../ui/Destination.vue';
 import TextEditor from '../ui/TextEditor.vue';
@@ -28,7 +29,12 @@ import {
 } from './launch.ts';
 import type { Launcher } from './store.ts';
 
-const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
+const props = defineProps<{
+  desk: Desk;
+  chat: Chat;
+  launcher: Launcher;
+  notice?: Pick<Notice, 'show'>;
+}>();
 const state = props.launcher.state;
 const form = state.form;
 
@@ -197,7 +203,7 @@ function drop(event: DragEvent): void {
 }
 
 function submit(): void {
-  void submitLaunch(props.desk, props.launcher);
+  void submitLaunch(props.desk, props.launcher, props.notice);
 }
 
 async function dismiss(): Promise<void> {

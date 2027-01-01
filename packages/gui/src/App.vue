@@ -424,7 +424,7 @@ onUnmounted(() => {
         <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
+        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" :notice="notice" />
       </template>
     </TopBar>
     <VersionGate :desk="desk" :save-unsent="saveUnsent" />

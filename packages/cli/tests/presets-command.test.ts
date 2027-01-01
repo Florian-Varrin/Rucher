@@ -85,3 +85,18 @@ test('a skill of the same name warns and leaves the preset resolved', () => {
   expect(presetsCheck(hidden)).toBe(0);
   expect(hidden.errors).toEqual([]);
 });
+
+test('a replaced built-in text is said by list, show and check, each once', () => {
+  const { env, write } = setup();
+  write('user', 'feature', '---\nextends: feature\n---\nMine.\n');
+  const list = makeIo({ env });
+  expect(presetsList(list, { workspace: 'shop' })).toBe(0);
+  expect(list.output.join('')).toContain('replaces the built-in text');
+  expect(list.output.join('')).not.toContain('a command has this name');
+  const show = makeIo({ env });
+  expect(presetsShow(show, 'feature')).toBe(0);
+  expect(show.errors.join('').match(/replaces the built-in text/g)).toHaveLength(1);
+  const check = makeIo({ env });
+  expect(presetsCheck(check)).toBe(0);
+  expect(check.errors.join('').match(/replaces the built-in text/g)).toHaveLength(1);
+});

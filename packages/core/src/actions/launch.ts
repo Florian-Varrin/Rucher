@@ -161,6 +161,7 @@ export interface CreateResult {
   step?: RunStep | undefined;
   // Set for a preset launch.
   preset?: { name: string; sources: LaunchSources } | undefined;
+  warnings?: string[] | undefined;
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
   effects: AgentEffect[];
@@ -738,6 +739,7 @@ function createAgent(
     ...(unapplied ? { unappliedEffort: unapplied } : {}),
     step: runStepOf(carnet, agent),
     ...(presetSources ? { preset: { name: preset.name, sources: presetSources } } : {}),
+    ...(preset?.warnings.length ? { warnings: preset.warnings } : {}),
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };

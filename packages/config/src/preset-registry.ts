@@ -30,9 +30,17 @@ export interface BuiltInPreset {
 
 /** The body of a preset's definition is its text, replaced whole by a child that has one. */
 export type PresetRegistry = Layered<PresetFields> & {
-  /** Presets that resolve, under a name a command or skill file has too. */
-  warnings: LayerProblem[];
+  /** Of presets that resolve. */
+  warnings: PresetWarning[];
 };
+
+export type PresetWarning = LayerProblem & {
+  /** `command`: a command or skill file has the name. `text`: a built-in preset's text is replaced. */
+  about: 'command' | 'text';
+};
+
+const TEXT_REPLACED =
+  'replaces the built-in text and its final verify step: ask for a verify step in yours if you want one';
 
 /** Slash command names, each with what holds it. */
 export interface PresetCommandNames {
@@ -139,16 +147,31 @@ export function loadPresets(
     // What it checks against, kinds and commands, is not in its own folders.
     uncached: true,
   });
-  const warnings = [...layered.resolved.values()].flatMap(({ name, layer, path }) =>
-    files.has(name)
-      ? [{ name, layer, path, message: `name: /${name} is also ${files.get(name)}` }]
-      : [],
-  );
+  const builtIns = new Map(BUILT_IN_PRESETS.map((preset) => [preset.name, preset.text.trim()]));
+  const warnings = [...layered.resolved.values()].flatMap((resolved) => {
+    const { name, layer, path } = resolved;
+    const found: PresetWarning[] = [];
+    if (files.has(name)) {
+      const message = `name: /${name} is also ${files.get(name)}`;
+      found.push({ about: 'command', name, layer, path, message });
+    }
+    const source = textSource(resolved);
+    const builtIn = builtIns.get(name);
+    if (builtIn !== undefined && source && source.body.trim() !== builtIn) {
+      const { layer, path } = source;
+      found.push({ about: 'text', name, layer, path, message: `text: ${TEXT_REPLACED}` });
+    }
+    return found;
+  });
   return { ...layered, warnings };
 }
 
+function textSource(resolved: Resolved<PresetFields>): Definition<PresetFields> | undefined {
+  return resolved.chain.find((definition) => definition.body);
+}
+
 export function presetText(resolved: Resolved<PresetFields>): string {
-  return resolved.chain.find((definition) => definition.body)?.body ?? '';
+  return textSource(resolved)?.body ?? '';
 }
 
 export const PRESET_VALUES = [

@@ -336,6 +336,7 @@ export const AgentCreateResultSchema = z.object({
   step: RunStepSchema.optional(),
   // For a preset launch: where each value came from.
   preset: z.object({ name: z.string(), sources: LaunchSourcesSchema }).optional(),
+  warnings: z.array(z.string()).optional(),
 });
 
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });

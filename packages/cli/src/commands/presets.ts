@@ -21,6 +21,10 @@ export function presetsList(io: Io, options: PresetsOptions = {}): number {
     const presets = definitions(io.env, currentWorkspace(io, options.workspace)).presets();
     const rows = [...presets.top.values()].map((definition) => {
       const resolved = presets.resolved.get(definition.name);
+      const warned = (about: 'command' | 'text') =>
+        presets.warnings.some(
+          (warning) => warning.name === definition.name && warning.about === about,
+        );
       return {
         name: definition.name,
         layer: resolved?.layer ?? definition.layer,
@@ -29,7 +33,8 @@ export function presetsList(io: Io, options: PresetsOptions = {}): number {
         kind: resolved?.value.kind ?? null,
         valid: resolved !== undefined,
         problems: presets.problems.some((problem) => problem.name === definition.name),
-        shared: presets.warnings.some((warning) => warning.name === definition.name),
+        shared: warned('command'),
+        replaces: warned('text'),
       };
     });
     if (options.json) {
@@ -44,9 +49,13 @@ export function presetsList(io: Io, options: PresetsOptions = {}): number {
         ? colors.yellow('  invalid, see rucher presets check')
         : row.problems
           ? colors.yellow('  a definition above is invalid, see rucher presets check')
-          : row.shared
-            ? colors.yellow('  a command has this name too, see rucher presets check')
-            : '';
+          : [
+              row.shared ? 'a command has this name too' : '',
+              row.replaces ? 'replaces the built-in text' : '',
+            ]
+              .filter(Boolean)
+              .map((said) => colors.yellow(`  ${said}, see rucher presets check`))
+              .join('');
       io.stdout(
         `${row.name.padEnd(width)}  ${colors.dim(row.layer.padEnd(layerWidth))}  [${row.kind ?? '?'}]${base}${note}\n`,
       );

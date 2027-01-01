@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
+  BUILT_IN_PRESETS,
   loadKinds,
   loadPresets,
   type PresetCommandNames,
@@ -160,4 +161,39 @@ test('a shipped command refuses its name, a file only warns', () => {
   expect(presets.warnings.map(({ message }) => message)).toEqual([
     'name: /feature is also the skill there',
   ]);
+});
+
+const replaced = (registry: ReturnType<ReturnType<typeof setup>['load']>) =>
+  registry.warnings
+    .filter((warning) => warning.about === 'text')
+    .map(({ name, layer, message }) => `${name} ${layer} ${message}`);
+
+test('a text of its own under a built-in name is warned about, once, by the layer that has it', () => {
+  const { preset, shared, load } = setup();
+  expect(replaced(load())).toEqual([]);
+  preset('feature', PERSONAL);
+  expect(replaced(load())).toEqual([
+    expect.stringMatching(/^feature user text: replaces the built-in text and its final verify/),
+  ]);
+  shared('feature', '---\nextends: feature\nrun: { effort: low }\n---\n');
+  expect(replaced(load())).toEqual([expect.stringMatching(/^feature user /)]);
+  shared('feature', '---\nextends: feature\n---\nOurs.\n');
+  expect(replaced(load())).toEqual([expect.stringMatching(/^feature workspace /)]);
+});
+
+test('a copy of the built-in text is not warned about', () => {
+  const { preset, load } = setup();
+  const { text } = BUILT_IN_PRESETS.find(({ name }) => name === 'feature')!;
+  preset('feature', `---\nkind: plan\n---\n\n${text}\n\n`);
+  expect(load().resolved.get('feature')?.layer).toBe('user');
+  expect(replaced(load())).toEqual([]);
+});
+
+test('keys alone, or another name, replace no built-in text', () => {
+  const { preset, shared, load } = setup();
+  preset('feature', '---\nextends: feature\nrun: { model: opus }\n---\n');
+  shared('feature', '---\nextends: feature\nlevel: 2\n---\n');
+  preset('quick', '---\nextends: feature\n---\nMine.\n');
+  expect(load().problems).toEqual([]);
+  expect(replaced(load())).toEqual([]);
 });

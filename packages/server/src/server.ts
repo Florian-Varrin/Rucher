@@ -2147,6 +2147,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           reportPath: result.reportPath ?? null,
           ...(result.step ? { step: runStepData(result.step) } : {}),
           ...(result.preset ? { preset: result.preset } : {}),
+          ...(result.warnings ? { warnings: result.warnings } : {}),
         };
       }),
     'agent.promote': (params: MethodParams<'agent.promote'>, connection) =>

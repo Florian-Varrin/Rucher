@@ -3,7 +3,7 @@ import { reactive } from 'vue';
 import type { Desk } from '../desk/store.ts';
 import { actionsOf, fullName, type Preset } from './actions.ts';
 import type { Command } from './commands.ts';
-import type { Notice } from './notice.ts';
+import { type Notice, showLaunched } from './notice.ts';
 
 export type PresetsListed = MethodResult<'presets.list'>;
 
@@ -115,14 +115,14 @@ export async function launchPreset(
   message?: string,
 ): Promise<string | null> {
   try {
-    const { agent } = await desk.request('agent.create', {
+    const { agent, warnings } = await desk.request('agent.create', {
       session,
       preset,
       mission,
       typed: mission,
       ...(message === undefined ? {} : { message }),
     });
-    notice.show(`${agent.name} launched`);
+    showLaunched(notice, agent.name, warnings);
     return null;
   } catch (error) {
     return unanswered(error) ? UNANSWERED : (error as Error).message;

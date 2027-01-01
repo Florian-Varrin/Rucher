@@ -631,6 +631,23 @@ test('asking the main and launching both show the main, a refusal moves nothing'
   expect(selected).toHaveLength(2);
 });
 
+test('a proposal launched with a preset says its warnings', async () => {
+  const shown: string[] = [];
+  const launched = (warnings?: string[]) =>
+    submitLaunch(
+      { state: { selected: { session: 's1', agent: null } }, select: () => {} } as never,
+      {
+        state: { session: 's1', step: 'proposal' },
+        ask: () => Promise.resolve(null),
+        launch: () => Promise.resolve({ agent: { name: 'audit' }, warnings }),
+      } as never,
+      { show: (line) => shown.push(line) },
+    );
+  await launched(['Preset feature, text: replaced']);
+  await launched();
+  expect(shown).toEqual(['audit launched. Preset feature, text: replaced']);
+});
+
 test('the launcher opens on the session, with its workspace', async () => {
   const calls: unknown[][] = [];
   const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };

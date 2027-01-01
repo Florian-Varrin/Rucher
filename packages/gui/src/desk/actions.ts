@@ -1,6 +1,7 @@
 import { treeOf } from '../tree/tree.ts';
 import type { LaunchProposalView } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
+import { type Notice, showLaunched } from '../shell/notice.ts';
 import type { Desk } from './store.ts';
 
 export function launchAgent(
@@ -29,10 +30,15 @@ export function spawnAgent(
 export async function submitLaunch(
   desk: Pick<Desk, 'state' | 'select'>,
   launcher: Pick<Launcher, 'state' | 'ask' | 'launch'>,
+  notice?: Pick<Notice, 'show'>,
 ): Promise<void> {
   const { session, step } = launcher.state;
   const result = step === 'request' ? await launcher.ask() : await launcher.launch();
   if (result === null || !session) return;
+  // The thread tells the launch itself.
+  if (notice && typeof result === 'object' && result.warnings?.length) {
+    showLaunched(notice, result.agent.name, result.warnings);
+  }
   if (desk.state.selected?.session !== session) desk.select({ session, agent: null });
 }
 
