@@ -24,7 +24,7 @@ import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, answeredPlan, planAsAnswered } from './brief.ts';
 import { absolute, inside } from './guard.ts';
-import { sessionFiles } from './harnesses/registry.ts';
+import { contextFiles } from './harnesses/registry.ts';
 import {
   applicableRoutes,
   nextSteps,
@@ -127,11 +127,11 @@ export function mainContext(
 ): { tokens: number; coldAbove?: number | undefined } | undefined {
   const session = carnet.sessions.get(sessionId);
   if (!session) return undefined;
-  const launch = sessionFiles(session);
-  const transcript = launch
-    ?.transcriptFiles(session, carnet.env)
+  const files = contextFiles(session);
+  const transcript = files
+    ?.transcriptFiles({ ...session, id: session.harnessRef ?? session.id }, carnet.env)
     .find((path) => path.endsWith('.jsonl'));
-  const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
+  const tokens = transcript ? files?.lastContext?.(transcript) : undefined;
   if (!tokens) return undefined;
   return { tokens, coldAbove: coldAboveSetting(carnet) };
 }

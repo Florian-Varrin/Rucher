@@ -97,6 +97,33 @@ export function compactionBrief(agent: Pick<Agent, 'role' | 'name' | 'kindDef'>)
   return compactionBriefText(def.root ?? def.name);
 }
 
+/** The built-in a kind follows, or `orchestrator`. */
+export function kindRoot(agent: Pick<Agent, 'role' | 'name' | 'kindDef'>): string {
+  if (agent.role === 'orchestrator') return 'orchestrator';
+  const def = kindDefOf(agent);
+  return def.root ?? def.name;
+}
+
+/** The type whose brief a marked wake compact uses, when this agent is of that root. */
+export function compactWhen(
+  agent: Pick<Agent, 'role' | 'name' | 'kindDef'>,
+  root: string,
+): string | undefined {
+  return kindRoot(agent) === root ? root : undefined;
+}
+
+/** Mission, type brief and reminder, for a harness that gives no state after a compaction. */
+export function afterCompactText(
+  workspace: RunDirectoryOwner | null,
+  agent: Agent,
+  specs = false,
+): string {
+  const mission = agent.mission?.trim() || agent.task || '';
+  return [mission, compactionBrief(agent), compactionReminder(workspace, agent, specs)]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 /** What an agent near a compaction is told; undefined when it keeps no notes. */
 export function contextWarning(
   workspace: RunDirectoryOwner | null,

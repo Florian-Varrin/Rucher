@@ -16,6 +16,22 @@ import {
   found,
 } from './verify-step-fixture.ts';
 
+test('an implement above the soft threshold is compacted before a verify round', async () => {
+  const s = await verified([implement('s1', 'alpha'), verify('v', ['s1'])], ['alpha']);
+  s.host.harness.live = {
+    turnTokens: 0,
+    context: { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true },
+  };
+  await s.handIn('check', { findings: [big('send back')] });
+  await s.call('review_decide', {
+    name: 'check',
+    decisions: [{ n: 1, decision: 'sent', agent: 'alpha' }],
+  });
+  await expect.poll(() => s.told('alpha').length, soon).toBe(1);
+  const woken = s.runnersOf('alpha').at(-1)!;
+  expect(woken.compactions).toBe(1);
+});
+
 test('a finding that names no implement waits for whoever leads the job', async () => {
   const s = await verified([implement('s1', 'alpha'), verify('v', ['s1'])], ['alpha']);
   await s.handIn('check', { findings: [big('send back')] });

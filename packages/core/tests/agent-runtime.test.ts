@@ -443,6 +443,7 @@ test('findings sent back wake their target with the list, and the review closes'
       type: 'wake',
       agent: target.agent.id,
       message: expect.stringContaining('1. [blocking] cart.ts:3: never expires'),
+      compact: 'implement',
     },
     { type: 'close', agent: review.agent.id },
   ]);

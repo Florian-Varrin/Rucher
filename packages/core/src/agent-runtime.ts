@@ -86,8 +86,8 @@ export interface PassOn {
  */
 export type AgentEffect =
   | { type: 'launch'; agent: number }
-  | { type: 'wake'; agent: number; message: string }
-  | { type: 'restart'; agent: number; message: string }
+  | { type: 'wake'; agent: number; message: string; compact?: string | undefined }
+  | { type: 'restart'; agent: number; message: string; compact?: string | undefined }
   | { type: 'close'; agent: number }
   // Untold: whoever asked knows, so nothing says the agent stopped short.
   | { type: 'interrupt'; agent: number; untold?: boolean | undefined }
@@ -114,9 +114,9 @@ export interface AgentRuntime {
       ) => Promise<PendingAnswer>)
     | undefined;
   launch(agent: number): Promise<void>;
-  wake(agent: number, message: string): Promise<void>;
+  wake(agent: number, message: string, compact?: string): Promise<void>;
   held(agent: number, line: number): Promise<void>;
-  restart(agent: number, message: string): Promise<void>;
+  restart(agent: number, message: string, compact?: string): Promise<void>;
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
@@ -214,11 +214,11 @@ export async function applyEffects(
         await runtime.launch(effect.agent);
         break;
       case 'wake':
-        await runtime.wake(effect.agent, effect.message);
+        await runtime.wake(effect.agent, effect.message, effect.compact);
         if (unpauses) await runtime.unpause?.(effect.agent);
         break;
       case 'restart':
-        await runtime.restart(effect.agent, effect.message);
+        await runtime.restart(effect.agent, effect.message, effect.compact);
         if (unpauses) await runtime.unpause?.(effect.agent);
         break;
       case 'close':

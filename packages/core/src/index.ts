@@ -82,8 +82,8 @@ export {
   questionAnswersText,
   questionSkippedText,
 } from '@rucher/render';
-export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
-export { compactionBrief, compactionReminder, contextWarning } from './notes.ts';
+export { AGENT_BRIEF_HINT, compactionBriefText, forkStartContext, jobText } from '@rucher/render';
+export { afterCompactText, compactionBrief, compactionReminder, contextWarning } from './notes.ts';
 export { hasSpecs } from './spec-map.ts';
 export {
   compactLimit,

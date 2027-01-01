@@ -16,6 +16,7 @@ import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '
 import { type RunStep, runStepOf } from '../chain-steps.ts';
 import { requireOpenAgent, step as stepAgent } from './agents.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { compactWhen } from '../notes.ts';
 import { findingsSentMessage } from '@rucher/render';
 import { syncDiscussionStatus } from './discussions.ts';
 import { openRound } from '../loop.ts';
@@ -79,7 +80,15 @@ function sendBack(
   if (target.status !== 'running') {
     stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
   }
-  return [{ type: 'wake', agent: target.id, message: findingsSentMessage(review.name, sent) }];
+  const compact = compactWhen(target, 'implement');
+  return [
+    {
+      type: 'wake',
+      agent: target.id,
+      message: findingsSentMessage(review.name, sent),
+      ...(compact ? { compact } : {}),
+    },
+  ];
 }
 
 function hasChangesLeft(carnet: Carnet, id: number): boolean {

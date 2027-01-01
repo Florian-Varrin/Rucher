@@ -212,6 +212,17 @@ export class Outbox {
     });
   }
 
+  /** One of the server's own sent behind a compaction waits, though its runner was idle. */
+  holdBack(conversation: Conversation, messageId: string): void {
+    const item = this.of(conversation).find((held) => held.messageId === messageId);
+    if (item?.silent) item.shown = false;
+  }
+
+  /** Dropped without a word: it is sent again. */
+  discard(conversation: Conversation, messageId: string): void {
+    this.take(conversation, messageId);
+  }
+
   read(conversation: Conversation, messageId: string, before?: string): void {
     const item = this.take(conversation, messageId);
     item?.onRead?.();

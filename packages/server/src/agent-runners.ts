@@ -6,9 +6,13 @@ import {
   type Carnet,
   type CarnetStore,
   type AgentLiveResources,
+  afterCompactText,
+  compactionBriefText,
   contextSettings,
   contextWarning,
+  hasSpecs,
   pastCompactAtShare,
+  pastSoftCompact,
   copyRefusal,
   type Discussion,
   endedContext,
@@ -32,6 +36,7 @@ import {
   type Session,
   sessionFiles,
   conversationFiles,
+  contextFiles,
   substituteFor,
   temporaryPlace,
   askedSince,
@@ -136,6 +141,8 @@ const BOOT_SIGNS: ReadonlySet<RunnerEvent['type']> = new Set([
   'progress',
   'usage',
   'turn-end',
+  // Its start slot must not last as long as a compaction.
+  'compacting',
 ]);
 const NOTE_LIMIT = 60;
 const GAUGE_READ_MS = 30_000;
@@ -207,6 +214,10 @@ interface AgentLive extends CompactionState, ProgressState {
   // When this runner started, in milliseconds since the epoch.
   startedAt: number;
   tools: Set<string>;
+  // Marked messages its start has still to send.
+  toSend?: Input[] | undefined;
+  // Marked working for a wake, while no turn of it was under way.
+  claimed?: boolean | undefined;
   // Set while it is paused; `toolsDone` ends its wait for the call in progress.
   pausing?: Promise<void> | undefined;
   // The pause is an emergency's: it takes what a hand in left too.
@@ -217,7 +228,7 @@ interface AgentLive extends CompactionState, ProgressState {
   // Its turn is being cut: what it says of it is not the agent's end.
   cutting?: boolean;
   // Those sent with an id it has not said it read.
-  sent: Map<string, RunnerInput>;
+  sent: Map<string, Input>;
   // The spec changes a sent message carries, until it is read.
   news: Map<string, SpecNews>;
   // Those of them a pause keeps for the next runner.
@@ -320,9 +331,11 @@ interface Row {
   kept: Kept;
 }
 
-interface Wake {
+// `compact` names the type whose brief a compaction ahead of it takes; no runner sees it.
+type Input = RunnerInput & { compact?: string | undefined };
+
+interface Wake extends Input {
   id: string;
-  text: string;
 }
 
 export interface AgentRunnersOptions {
@@ -517,6 +530,10 @@ export class AgentRunners {
   private readonly closes = new Map<string, number>();
   // Outlives the runner; null when the transcript had none.
   private readonly lastTokens = new Map<number, number | null>();
+  // Sent behind a compaction to a process that died before reading it: the next start sends it.
+  private readonly cutOff = new Map<number, Input[]>();
+  // Compacted, and still to be told what its harness does not give again.
+  private readonly restate = new Set<number>();
   private readonly lastEffort = new Map<number, string>();
   private stopCause = SESSION_CLOSED_CAUSE;
   private stopping = false;
@@ -734,7 +751,9 @@ export class AgentRunners {
   }
 
   private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
-    const { files, transcript } = this.agentTranscript(carnet, agent, ref);
+    const main = carnet.sessions.require(agent.session);
+    const own = agent.harness && agent.harness !== main.harness ? undefined : contextFiles(main);
+    const { files, transcript } = this.agentTranscript(carnet, agent, ref, own);
     return transcript ? files?.lastContext?.(transcript) : undefined;
   }
 
@@ -772,13 +791,14 @@ export class AgentRunners {
     const warning = this.warning(live);
     const news = this.specNewsOf(live);
     news?.told();
+    const restated = this.takeRestate(live);
     const now = Date.now();
     if (!live.gaugeReading && now - (live.gaugeReadAt ?? -Infinity) >= GAUGE_READ_MS) {
       live.gaugeReading = true;
       live.gaugeReadAt = now;
       void this.refresh(id).finally(() => (live.gaugeReading = false));
     }
-    return [warning, news?.text].filter(Boolean).join('\n\n') || undefined;
+    return [restated, warning, news?.text].filter(Boolean).join('\n\n') || undefined;
   }
 
   private specNewsOf(live: AgentLive): SpecNews | undefined {
@@ -918,6 +938,8 @@ export class AgentRunners {
 
   // It did not reach the agent. One left by an earlier run waits for the next chance.
   private giveUp(id: number, messageId: string): void {
+    // The next start sends it.
+    if (this.cutOff.get(id)?.some((input) => input.id === messageId)) return;
     if (this.recovered.has(`${id}:${messageId}`)) this.inHand.delete(`${id}:${messageId}`);
     else this.forget(id, messageId);
   }
@@ -1529,12 +1551,18 @@ export class AgentRunners {
   }
 
   // In the files of the agent's own harness, which may not be its session's.
-  private agentTranscript(carnet: Carnet, agent: Agent, ref: string) {
+  private agentTranscript(
+    carnet: Carnet,
+    agent: Agent,
+    ref: string,
+    own?: ReturnType<typeof conversationFiles>,
+  ) {
     const main = carnet.sessions.require(agent.session);
     const files =
-      agent.harness && agent.harness !== main.harness
+      own ??
+      (agent.harness && agent.harness !== main.harness
         ? conversationFiles(agent.harness)
-        : sessionFiles(main);
+        : sessionFiles(main));
     const transcript = files
       ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
       .find((path) => path.endsWith('.jsonl'));
@@ -2087,6 +2115,7 @@ export class AgentRunners {
     const effort = this.takenEffort(agent);
     this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
+    if (sessionId) this.restate.delete(agent.id);
     const { compactAt, harnessMemory } = contextSettings(carnet);
     const owner = { session: agent.session, agent: agent.id };
     const opts: StartOpts = {
@@ -2143,6 +2172,7 @@ export class AgentRunners {
       tools: new Set(),
       sent: new Map(),
       news: new Map(),
+      toSend: messages.filter((message: Input) => message.compact),
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -2166,9 +2196,27 @@ export class AgentRunners {
       // it.
       if (how !== 'resume') await this.refresh(agent.id);
       const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
-      const inputs = [...first.map((text) => ({ text })), ...messages];
+      // A runner already gone leaves them to the next.
+      const current = this.live.get(agent.id) === live && !live.closing;
+      const lost = current ? (this.cutOff.get(agent.id) ?? []) : [];
+      if (current) this.cutOff.delete(agent.id);
+      // One it is given again, as after a pause, goes once.
+      const again = lost.filter((input) => !messages.some((message) => message.id === input.id));
+      for (const input of again) {
+        const conversation = { session: agent.session, agent: agent.name };
+        const { id: messageId, text } = input;
+        const at = new Date().toISOString();
+        this.options.outbox.add(
+          { ...conversation, silent: true, messageId: messageId!, text, at },
+          true,
+        );
+      }
+      const inputs: Input[] = [...first.map((text) => ({ text })), ...again, ...messages];
       const ended = this.endedAway.get(agent.id);
-      for (const input of how === 'resume' ? this.telling(carnet, agent, inputs) : inputs) {
+      const told = how === 'resume' ? this.telling(carnet, agent, inputs) : inputs;
+      if (current) live.toSend = told.filter((input: Input) => input.compact);
+      for (const input of told) {
+        await this.compactBefore(live, input);
         if (live.closing || this.live.get(agent.id) !== live) {
           if (messages.length === 0) break;
           throw new ProtocolError(
@@ -2177,6 +2225,7 @@ export class AgentRunners {
           );
         }
         await this.sendTo(live, input);
+        live.toSend = live.toSend?.filter((one) => one.id !== input.id);
         // Another may have ended as it closes.
         if (this.endedAway.get(agent.id) === ended) this.endedAway.delete(agent.id);
         // The first one of a start is its brief, which a resume never sends.
@@ -2269,7 +2318,7 @@ export class AgentRunners {
   }
 
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  async send(id: number, message: string | RunnerInput, options: SendOptions = {}): Promise<void> {
+  async send(id: number, message: string | Input, options: SendOptions = {}): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
     const messageId = input.id ?? randomUUID();
     // Written before anything is awaited. What the server sends by itself it works out again.
@@ -2286,7 +2335,10 @@ export class AgentRunners {
     try {
       await this.dispatch(id, input, messageId, kept, options);
     } catch (error) {
-      if (kept && !this.keeps(this.locate(id).agent.session)) this.giveUp(id, messageId);
+      if (kept && !this.keeps(this.locate(id).agent.session)) {
+        this.keepUnstarted(id, kept.input);
+        this.giveUp(id, messageId);
+      }
       throw error;
     }
   }
@@ -2429,9 +2481,12 @@ export class AgentRunners {
 
   // At work from the send on, which the runner only reports later: a message that follows waits,
   // and its runner is not closed with it unread.
-  private async sendTo(live: AgentLive, input: RunnerInput): Promise<void> {
+  private async sendTo(live: AgentLive, marked: Input): Promise<void> {
+    const input: Input = { ...marked };
+    delete input.compact;
     const idle = live.activity === 'idle';
     live.activity = 'working';
+    live.claimed = false;
     live.toldFailure = false;
     live.failure = undefined;
     live.toldBlock = false;
@@ -2440,16 +2495,19 @@ export class AgentRunners {
     if (live.compaction === 'running') live.compaction = 'followed';
     this.endRest(live);
     try {
-      if (input.id !== undefined) live.sent.set(input.id, input);
+      if (input.id !== undefined) live.sent.set(input.id, marked);
       // A start's first message carries the specs as they are.
       const news =
         live.unsent || slashName(input.text) !== null ? undefined : this.specNewsOf(live);
       // Marked before the send: the runner may report the read before it resolves.
       news?.told();
       if (news && input.id !== undefined) live.news.set(input.id, news);
+      const restated = slashName(input.text) === null ? this.takeRestate(live) : undefined;
+      const headed = [restated, news?.ahead(input.text) ?? input.text].filter(Boolean).join('\n\n');
       try {
-        await live.runner.send(news ? { ...input, text: news.ahead(input.text) } : input);
+        await live.runner.send(headed === input.text ? input : { ...input, text: headed });
       } catch (error) {
+        if (restated) this.restate.add(live.id);
         news?.untold();
         if (input.id !== undefined) live.news.delete(input.id);
         throw error;
@@ -2497,6 +2555,10 @@ export class AgentRunners {
           changed = true;
           await change;
           continue;
+        }
+        if (await this.compactBefore(live, input)) {
+          // A pause or a close may have come meanwhile.
+          if (this.live.get(id) !== live || live.closing || live.pausing) continue;
         }
         await this.sendTo(live, input);
         return;
@@ -2639,7 +2701,12 @@ export class AgentRunners {
   private deliver(id: number, wakes: Wake[], before?: () => Promise<void>): Promise<void> {
     if (wakes.length === 0) return Promise.resolve();
     this.delivering.add(id);
-    const input = { id: randomUUID(), text: wakes.map((wake) => wake.text).join('\n\n') };
+    const compact = wakes.find((wake) => wake.compact)?.compact;
+    const input: Wake = {
+      id: randomUUID(),
+      text: wakes.map((wake) => wake.text).join('\n\n'),
+      ...(compact ? { compact } : {}),
+    };
     this.persist(
       id,
       input.id,
@@ -2650,7 +2717,10 @@ export class AgentRunners {
     const waits = before ? undefined : this.waitsBehind(id);
     // Taken before any await, so a thread message cannot pass before the runner reports it.
     const live = this.live.get(id);
-    if (live && !live.closing) live.activity = 'working';
+    if (live && !live.closing) {
+      live.claimed ||= live.activity === 'idle';
+      live.activity = 'working';
+    }
     return this.guarded(id, before ? 'did not restart' : 'did not resume', async () => {
       try {
         await before?.();
@@ -2704,8 +2774,8 @@ export class AgentRunners {
     }
   }
 
-  wake(id: number, message: string): Promise<void> {
-    const wake = { id: randomUUID(), text: message };
+  wake(id: number, message: string, compact?: string): Promise<void> {
+    const wake = { id: randomUUID(), text: message, ...(compact ? { compact } : {}) };
     if (!this.threads.has(id)) return this.deliver(id, [wake]);
     return this.guarded(id, 'did not resume', async () => {
       const held = this.held.get(id) ?? { session: this.locate(id).agent.session, messages: [] };
@@ -2718,8 +2788,8 @@ export class AgentRunners {
   }
 
   // Where it runs changed: its runner stops, and its conversation resumes there.
-  restart(id: number, message: string): Promise<void> {
-    const wake = { id: randomUUID(), text: message };
+  restart(id: number, message: string, compact?: string): Promise<void> {
+    const wake = { id: randomUUID(), text: message, ...(compact ? { compact } : {}) };
     return this.deliver(id, [...this.takeHeld(id), wake], () => this.stop(id));
   }
 
@@ -2783,6 +2853,8 @@ export class AgentRunners {
 
   async close(id: number): Promise<void> {
     this.deferred.delete(id);
+    this.restate.delete(id);
+    this.cutOff.delete(id);
     this.discardHeld(id);
     const queued = this.unqueue(id);
     if (queued) this.abandon(id);
@@ -3472,6 +3544,7 @@ export class AgentRunners {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, live.name, false);
+    if (!live.closing && !live.lead) this.keepCutOff(live);
     this.options.outbox.stopped({ session: live.session, agent: live.name }, live.carried);
     this.unhear(live);
     if (live.unsent) this.forgetConversation(live);
@@ -3495,6 +3568,30 @@ export class AgentRunners {
     clearTimeout(live.resting);
     // Its room is free: not from within the stop that freed it.
     setImmediate(() => this.options.room.pump());
+  }
+
+  // A start that failed before it had a runner to release.
+  private keepUnstarted(id: number, input: Input): void {
+    if (!input.compact || this.live.has(id) || this.locate(id).agent.status === 'closed') return;
+    const kept = this.cutOff.get(id) ?? [];
+    if (!kept.some((one) => one.id === input.id)) this.cutOff.set(id, [...kept, input]);
+  }
+
+  private keepCutOff(live: AgentLive): void {
+    const conversation = { session: live.session, agent: live.name };
+    const unread = this.options.outbox
+      .pending(conversation)
+      .flatMap((id) => live.sent.get(id) ?? []);
+    const lost = new Map(
+      [...(live.toSend ?? []), ...unread.filter((input) => input.compact)].map((input) => [
+        input.id!,
+        input,
+      ]),
+    );
+    if (lost.size === 0) return;
+    const kept = this.cutOff.get(live.id) ?? [];
+    this.cutOff.set(live.id, [...kept.filter((input) => !lost.has(input.id!)), ...lost.values()]);
+    for (const id of lost.keys()) this.options.outbox.discard(conversation, id);
   }
 
   // It never hands in, so its turns are counted as its runners stop.
@@ -3699,14 +3796,67 @@ export class AgentRunners {
     { id, trigger, preTokens, postTokens }: Extract<RunnerEvent, { type: 'compacted' }>,
   ): void {
     live.compactions++;
+    // Unknown until measured again.
+    delete live.context;
     live.gaugeStale = true;
     live.warned = false;
+    // Kept as unknown: the files may still give the size from before.
+    this.lastTokens.set(live.id, null);
     try {
       const agent = carnet.agents.byId(live.id);
       if (agent) carnet.events.compacted(agent, [{ uuid: id, trigger, preTokens, postTokens }]);
     } catch (error) {
       this.options.log(`agent ${live.name} compaction not counted: ${(error as Error).message}`);
     }
+  }
+
+  private takeRestate(live: AgentLive): string | undefined {
+    if (!this.restate.delete(live.id)) return undefined;
+    try {
+      const { carnet, agent } = this.locate(live.id);
+      const specs = hasSpecs(carnet, agent.session, agent.name);
+      return afterCompactText(carnet.workspace, agent, specs);
+    } catch (error) {
+      this.options.log(`agent ${live.name} not restated: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  // Asked only for a message that starts work, which is then read after it. True once it waited.
+  private async compactBefore(live: AgentLive, { compact, id }: Input): Promise<boolean> {
+    // Again after the size is read: another message may have opened a turn.
+    const starts = () =>
+      !live.closing &&
+      !live.compaction &&
+      this.live.get(live.id) === live &&
+      (live.activity === 'idle' || !!live.claimed);
+    if (!compact || !starts()) return false;
+    await this.refresh(live.id);
+    if (!starts() || live.gaugeStale) return true;
+    // A resumed runner may have no gauge before its first turn.
+    const tokens =
+      live.context?.tokens ?? (live.how === 'resume' ? this.contextTokens(live.id) : undefined);
+    if (tokens === undefined) return true;
+    const { compactAbove } = contextSettings(this.locate(live.id).carnet);
+    if (!pastSoftCompact(tokens, compactAbove, live.context ?? {})) return true;
+    if (!live.runner.compact) {
+      this.options.log(`agent ${live.name} not compacted: the harness cannot compact`);
+      return true;
+    }
+    const focus =
+      live.harness.capabilities.compactFocus === false ? undefined : compactionBriefText(compact);
+    live.compaction = 'running';
+    // So a pause takes it back.
+    if (id !== undefined) {
+      this.options.outbox.holdBack({ session: live.session, agent: live.name }, id);
+    }
+    try {
+      await live.runner.compact(focus);
+    } catch (error) {
+      live.compaction = undefined;
+      this.options.log(`agent ${live.name} not compacted: ${(error as Error).message}`);
+    }
+    return true;
   }
 
   // For a harness that leaves it to the server: before any message goes, so it runs between turns.
@@ -3857,6 +4007,9 @@ export class AgentRunners {
               }
               log(`agent ${live.name} compacted (${event.trigger})`);
               this.noteCompaction(carnet, live, event);
+              if (!live.harness.givesSessionState) this.restate.add(live.id);
+            } else if (event.error) {
+              log(`agent ${live.name} not compacted: ${event.error}`);
             }
             forwardCompaction(
               emit,

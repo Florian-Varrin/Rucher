@@ -75,6 +75,7 @@ import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
 import { providerData } from '../code/provider-data.ts';
 import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime.ts';
+import { compactWhen, kindRoot } from '../notes.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
 import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
@@ -1161,7 +1162,11 @@ function effortOf({ run, ignoredEffort }: CreateResult): Pick<PromoteResult, 'ef
 // A runner is fenced where it started, and a cold one's prompt holds its contract: both restart it.
 function promoteEffects(carnet: Carnet, current: Agent, agent: Agent): AgentEffect[] {
   const message = promotionMessage(carnet, agent);
-  return agent.context === 'cold' || agent.isolatedSpace !== current.isolatedSpace
-    ? [{ type: 'restart', agent: agent.id, message }]
-    : [{ type: 'wake', agent: agent.id, message }];
+  const compact =
+    compactWhen(current, 'review') && kindRoot(agent) === 'implement' ? 'review' : undefined;
+  const effect =
+    agent.context === 'cold' || agent.isolatedSpace !== current.isolatedSpace
+      ? { type: 'restart' as const, agent: agent.id, message }
+      : { type: 'wake' as const, agent: agent.id, message };
+  return [{ ...effect, ...(compact ? { compact } : {}) }];
 }

@@ -63,6 +63,12 @@ export class FakeRunner implements Runner {
     this.id = resumed ?? opts.sessionId ?? randomUUID();
     this.harnessRef = Promise.resolve(this.id);
     this.effort = opts.effort;
+    const push = this.output.push.bind(this.output);
+    this.output.push = (event) => {
+      if (event.type === 'activity') this.turnOpen = true;
+      if (event.type === 'turn-end') this.turnOpen = false;
+      push(event);
+    };
   }
 
   // As the Claude adapter tells a limit that refused the turn under way.
@@ -112,9 +118,13 @@ export class FakeRunner implements Runner {
   }
 
   withdraw(id: string): Promise<boolean> {
-    const index = this.unread.findIndex((input) => input.id === id);
-    if (index >= 0) this.unread.splice(index, 1);
-    return Promise.resolve(index >= 0);
+    for (const queue of [this.unread, this.after]) {
+      const index = queue.findIndex((input) => input.id === id);
+      if (index < 0) continue;
+      queue.splice(index, 1);
+      return Promise.resolve(true);
+    }
+    return Promise.resolve(false);
   }
 
   async send(input: RunnerInput): Promise<void> {
@@ -154,6 +164,7 @@ export class FakeRunner implements Runner {
 
   private async take(input: RunnerInput): Promise<void> {
     if (this.mute && input.id === undefined) return;
+    this.taken.push(input);
     this.output.push({ type: 'activity', activity: 'working' });
     if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
@@ -331,6 +342,9 @@ export class FakeRunner implements Runner {
   compactHeld = false;
   compactions = 0;
   private compaction: 'asked' | 'running' | undefined;
+  private turnOpen = false;
+  // What its model has read, in order.
+  readonly taken: RunnerInput[] = [];
   private readonly after: RunnerInput[] = [];
 
   // Its process ends by itself.
@@ -348,17 +362,19 @@ export class FakeRunner implements Runner {
     for (const input of this.after.splice(0)) await this.take(input);
   }
 
-  compactFails(error: string): void {
+  async compactFails(error: string): Promise<void> {
     this.compaction = undefined;
     this.output.push({ type: 'compacting', active: false, error });
     this.output.push({ type: 'turn-end', reason: 'failed' });
+    for (const input of this.after.splice(0)) await this.take(input);
   }
 
   compact(focus?: string): Promise<void> {
     this.compactions++;
     if (this.compactHeld) {
-      this.compaction = 'asked';
+      this.compaction = this.turnOpen ? 'asked' : 'running';
       this.output.push({ type: 'activity', activity: 'working' });
+      if (this.compaction === 'running') this.output.push({ type: 'compacting', active: true });
       return Promise.resolve();
     }
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
@@ -392,7 +408,7 @@ export class FakeRunner implements Runner {
 
   async readUsage(): Promise<LiveUsage> {
     await this.usageGate;
-    return this.live ?? { turnTokens: 0 };
+    return this.live ?? (this.gauge ? { turnTokens: 0, context: this.gauge } : { turnTokens: 0 });
   }
 
   events(): AsyncIterable<RunnerEvent> {

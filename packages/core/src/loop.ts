@@ -6,6 +6,7 @@ import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { requireOpenAgent } from './actions/agents.ts';
 import { stepAgent } from './steps.ts';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
+import { compactWhen } from './notes.ts';
 import { FOR_MAIN_SECTIONS } from './brief.ts';
 import { canSendBack } from './next-steps.ts';
 import { extractSection, readReport } from './report.ts';
@@ -109,12 +110,22 @@ export function sendBackRound(
   if (target.status !== 'running') {
     stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
   }
+  const compact = compactWhen(target, 'implement');
   return {
     agent: carnet.agents.require(session, name),
     target: target.name,
     round,
     message,
-    effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: target.id, message }] : [],
+    effects: runsAgents(carnet, session)
+      ? [
+          {
+            type: 'wake',
+            agent: target.id,
+            message,
+            ...(compact ? { compact } : {}),
+          },
+        ]
+      : [],
   };
 }
 

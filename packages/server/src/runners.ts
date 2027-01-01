@@ -51,6 +51,7 @@ import {
   doneBlockers,
   sessionExtras,
   sessionFiles,
+  contextFiles,
   takeMainContext,
   wakeLabel,
   agentFence,
@@ -815,9 +816,9 @@ export class Runners {
     heard: (agent) => this.agents.heardUser(agent),
     ask: (session, question, input) => this.ask(session, question, input),
     launch: (agent) => this.agents.launch(agent),
-    wake: (agent, message) => this.agents.wake(agent, message),
+    wake: (agent, message, compact) => this.agents.wake(agent, message, compact),
     held: (agent, line) => this.agents.tellHeld(agent, line),
-    restart: (agent, message) => this.agents.restart(agent, message),
+    restart: (agent, message, compact) => this.agents.restart(agent, message, compact),
     close: (agent) => this.agents.close(agent),
     interrupt: (agent, options) => this.agents.interrupt(agent, options),
     interruptEach: (agents, stop) => this.agents.interruptEach(agents, stop),
@@ -1069,7 +1070,7 @@ export class Runners {
   }
 
   private transcriptTokens(session: Session): number | undefined {
-    const files = sessionFiles(session);
+    const files = contextFiles(session);
     const transcript = files
       ?.transcriptFiles({ ...session, id: session.harnessRef ?? session.id }, this.options.env)
       .find((path) => path.endsWith('.jsonl'));
@@ -1655,6 +1656,8 @@ export class Runners {
             if (event.type === 'compacted') {
               this.options.log(`session ${session} compacted (${event.trigger})`);
               live.measured = false;
+              delete live.context;
+              this.lastTokens.set(session, { tokens: null, at: null });
               if (!live.harness.givesSessionState) {
                 delete live.restating;
                 setRestateDue(carnet, session, true);
