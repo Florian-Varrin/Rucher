@@ -46,6 +46,11 @@ export function machineCapacity({ processors, memory }: { processors: number; me
   return { cpu: processors / POINT_THREADS, memory: memory / POINT_MEMORY };
 }
 
+/** What so many points are worth in processor threads and GiB of memory. */
+export function pointsWorth(points: number): { threads: number; gibibytes: number } {
+  return { threads: points * POINT_THREADS, gibibytes: (points * POINT_MEMORY) / 1024 ** 3 };
+}
+
 /** The level of an agent nothing else gives one: its kind's, else more when it may change code. */
 export function defaultLevel(access: readonly KindAccess[], kindLevel?: Level): Level {
   return kindLevel ?? (access.includes('isolated') ? 2 : 1);

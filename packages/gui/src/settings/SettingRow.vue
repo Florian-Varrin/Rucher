@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { SettingRow, SettingRun } from '@rucher/protocol';
+import { useRoom } from './room.ts';
 import type { Settings } from './store.ts';
 import Select from '../ui/Select.vue';
 
@@ -17,6 +18,8 @@ interface RecordRow {
   added: boolean;
 }
 
+const room = useRoom(props);
+const roomShown = room.shown;
 const draft = ref(textOf(props.row));
 const triple = ref(partsOf(props.row));
 const records = ref(savedRecords(props.row));
@@ -153,11 +156,10 @@ function pickList(row: SettingRow, index: string): void {
   if (choice) void write(choice.value);
 }
 
-function columnOptions(column: NonNullable<SettingRow['columns']>[number]) {
-  return (column.values ?? []).map((choice) => ({
-    value: String(choice.value),
-    label: choice.label,
-  }));
+function columnOptions(column: NonNullable<SettingRow['columns']>[number], current = '') {
+  return (column.values ?? [])
+    .filter((choice) => !choice.kept || String(choice.value) === current)
+    .map((choice) => ({ value: String(choice.value), label: choice.label }));
 }
 
 function columnChoice(column: NonNullable<SettingRow['columns']>[number], raw: string): unknown {
@@ -209,7 +211,10 @@ function saveTriple(): void {
 
 function filled(record: RecordRow): boolean {
   return (props.row.columns ?? []).every(
-    (column) => column.readOnly || (record.cells[column.id] ?? '').trim() !== '',
+    (column) =>
+      column.readOnly ||
+      (record.cells[column.id] ?? '').trim() !== '' ||
+      column.values?.some((choice) => choice.value === ''),
   );
 }
 
@@ -380,6 +385,13 @@ function removeKey(): void {
       <p v-if="row.locked" class="lock">{{ row.locked }}</p>
       <p v-if="row.error" class="error" role="alert">{{ row.error }}</p>
       <p v-if="row.reading" class="reading">{{ row.reading }}</p>
+      <div v-if="row.room && roomShown" class="reading" data-testid="room-told">
+        <p v-if="!row.room.custom">{{ row.room.automatic }}</p>
+        <template v-else>
+          <p>{{ roomShown.text }}</p>
+          <p v-if="roomShown.note">{{ roomShown.note }}</p>
+        </template>
+      </div>
     </div>
     <div class="control">
       <button
@@ -406,6 +418,46 @@ function removeKey(): void {
         :data-testid="`list-${row.key}`"
         @change="pickList(row, $event)"
       />
+
+      <div v-else-if="row.room && roomShown" class="room" data-testid="room">
+        <div class="modes" role="group" :aria-labelledby="`label-${row.key}`">
+          <button
+            type="button"
+            :aria-pressed="!row.room.custom"
+            :disabled="blocked"
+            data-testid="room-automatic"
+            @click="room.automatic()"
+          >
+            Automatic
+          </button>
+          <button
+            type="button"
+            :aria-pressed="row.room.custom"
+            :disabled="blocked"
+            data-testid="room-custom"
+            @click="room.custom()"
+          >
+            Custom
+          </button>
+        </div>
+        <div v-if="row.room.custom" class="slider">
+          <input
+            type="range"
+            min="20"
+            max="100"
+            step="10"
+            :value="roomShown.position"
+            :disabled="blocked"
+            aria-label="Maximum, percent of the machine"
+            :aria-valuetext="`${roomShown.percent}%. ${roomShown.text}`"
+            data-testid="room-slider"
+            @keydown="room.push($event.key)"
+            @input="room.drag(Number(($event.target as HTMLInputElement).value))"
+            @change="room.release(Number(($event.target as HTMLInputElement).value))"
+          />
+          <strong data-testid="room-percent">{{ roomShown.percent }}%</strong>
+        </div>
+      </div>
 
       <label v-else-if="row.control === 'text'" class="text">
         <input
@@ -573,7 +625,7 @@ function removeKey(): void {
                   :disabled="blocked || column.readOnly"
                   :aria-label="column.label"
                   :value="record.cells[column.id] ?? ''"
-                  :options="columnOptions(column)"
+                  :options="columnOptions(column, record.cells[column.id])"
                   @change="setCell(record, column.id, $event)"
                 />
                 <input
@@ -689,6 +741,49 @@ function removeKey(): void {
   border-radius: 10px;
   background: var(--panel-3);
   padding: 0 12px;
+}
+.reading p {
+  margin: 0;
+}
+.room {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.modes {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+.modes button {
+  height: 42px;
+  border: 0;
+  background: transparent;
+  padding: 0 16px;
+}
+.modes button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 500;
+}
+.modes button:focus-visible {
+  outline-offset: -3px;
+}
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.slider input {
+  width: 220px;
+  height: 36px;
+  accent-color: var(--fg);
+}
+.slider strong {
+  min-width: 5ch;
+  text-align: right;
 }
 .switch {
   width: 60px;

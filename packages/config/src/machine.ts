@@ -1,4 +1,10 @@
-import { LEVEL_POINTS, type LevelDescription, LEVELS, machineCapacity } from '@rucher/protocol';
+import {
+  LEVEL_POINTS,
+  type LevelDescription,
+  LEVELS,
+  machineCapacity,
+  pointsWorth,
+} from '@rucher/protocol';
 import { RUCHER_DEFAULTS } from './defaults.ts';
 import { parseConfig, type Source } from './schema.ts';
 
@@ -64,6 +70,21 @@ export function limitPercent(points: number, computed: number): number {
 /** The highest limit offered to anyone. */
 export function mostOffered(computed: number): number {
   return Math.floor((computed * MOST_OFFERED_PERCENT) / 100);
+}
+
+/** The machine in whole GiB, as told to a person. */
+export function machineGibibytes({ memory }: MachineSize): number {
+  return Math.round(memory / 1024 ** 3);
+}
+
+/** What these points are worth, never more than the machine has until they go over its capacity. */
+export function roomWorth(points: number, size: MachineSize): ReturnType<typeof pointsWorth> {
+  const worth = pointsWorth(points);
+  if (points > computedLimit(size)) return worth;
+  return {
+    threads: Math.min(worth.threads, size.processors),
+    gibibytes: Math.min(worth.gibibytes, machineGibibytes(size)),
+  };
 }
 
 const DEFAULTS = parseConfig(RUCHER_DEFAULTS, 'Rucher defaults');

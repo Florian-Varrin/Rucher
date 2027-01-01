@@ -4,14 +4,18 @@ import {
   editJsonKey,
   GESTURES,
   globalConfigPath,
+  limitPercent,
+  machineGibibytes,
   machineProblems,
   machineSettings,
   parseConfig,
+  pointsLimit,
   readJsonKey,
   REMOVE,
   kindBases,
   resolveConfig,
   resolveDeliver,
+  roomWorth,
   sensorLevel,
   sensorOverride,
   sensorProblem,
@@ -26,10 +30,14 @@ import {
   EFFORTS,
   HARNESS_IDS,
   INTERFACES,
+  LEVEL_POINTS,
+  LEVEL_WORDS,
+  LEVELS,
   RucherError,
   type SettingCategory,
   type SettingColumn,
   type SettingControl,
+  type SettingRoom,
   type SettingRow,
   SettingsListResultSchema,
   type HarnessLoginStatus,
@@ -41,6 +49,7 @@ import { globalConfigProblem, keepValidGlobal, keepValidWorkspace } from './conf
 import { configLevels, definitions, resolvedConfig } from './config.ts';
 import { type EditorCatalogue, editorRunChoices } from './editor-choices.ts';
 import { keySet, keyVariable, keysProblem, keysSet } from './keys.ts';
+import { COMMAND_POINTS } from './points.ts';
 import { loadWorkspace, workspaceFilePath } from './workspace/workspace.ts';
 
 interface CatalogRow {
@@ -695,14 +704,18 @@ function machineRows(): CatalogRow[] {
     input: 'number',
   });
   return [
-    number(
-      'machine.points',
-      ['machine', 'points'],
-      'Point limit',
-      'Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.',
-      'Load',
-      'points',
-    ),
+    {
+      key: 'machine.points',
+      path: ['machine', 'points'],
+      label: 'Maximum room',
+      explanation:
+        'How much of this machine agents and heavy commands can reserve. Rucher goes lower by itself when the machine is hot or busy.',
+      category: 'machine',
+      group: 'Load',
+      control: 'text',
+      globalOnly: true,
+      input: 'text',
+    },
     ...(['1', '2', '3', '4'] as const).map((level): CatalogRow => ({
       key: `machine.levels.${level}`,
       path: ['machine', 'levels', level],
@@ -965,6 +978,7 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
     }
     return parsed;
   }
+  if (row.key === 'machine.points' && typeof raw === 'string' && /^\d+%$/.test(raw)) return raw;
   if (
     row.key === 'context.coldAbove' ||
     row.key === 'context.compactAbove' ||
@@ -992,7 +1006,7 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
       throw new RucherError('CONFIG_INVALID', `${row.key}: ${parsed.error.issues[0]?.message}`);
     return parsed.data;
   }
-  if (row.input === 'number') {
+  if (row.input === 'number' || row.key === 'machine.points') {
     if (typeof raw !== 'number' && typeof raw !== 'string') {
       throw new RucherError('CONFIG_INVALID', `${row.key}: a number`);
     }
@@ -1595,6 +1609,65 @@ function asMachine(text: string): Record<string, unknown> {
   return {};
 }
 
+const ROOM_PERCENTS = [20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+// `set` is what the file holds, absent when the room is automatic.
+function settingRoom(set: number | string | undefined, machine: MachineLive): SettingRoom {
+  const computed = computedLimit(machine);
+  const size = `${machine.processors} threads and ${machineGibibytes(machine)} GiB`;
+  const told = (points: number) => {
+    const { threads, gibibytes } = roomWorth(points, machine);
+    return `Up to about ${threads} threads and ${gibibytes} GiB, on a machine with ${size}`;
+  };
+  const points = pointsLimit(set, computed);
+  const percent =
+    typeof set === 'string' ? Number.parseInt(set, 10) : limitPercent(points, computed);
+  const onSlider =
+    set === undefined || (typeof set === 'string' && ROOM_PERCENTS.includes(percent));
+  const notes = [
+    ...(onSlider ? [] : ['Set in your config file.']),
+    ...(points > computed ? ['This goes over the real capacity of the machine.'] : []),
+  ];
+  return {
+    custom: set !== undefined,
+    automatic: `Worked out from ${size}`,
+    choices: ROOM_PERCENTS.map((choice) => ({
+      percent: choice,
+      text: told(pointsLimit(`${choice}%`, computed)),
+    })),
+    current: { percent, text: told(points), note: notes.join(' ') || null },
+    position: Math.min(100, Math.max(20, Math.round(percent / 10) * 10)),
+  };
+}
+
+// A heavy command says its room as a load; its file holds the points of the level.
+function loadColumn(heavy: unknown): SettingColumn {
+  const loads = LEVELS.map((level) => ({
+    value: LEVEL_POINTS[level] as number | string,
+    label: LEVEL_WORDS[level],
+  }));
+  const usual = LEVELS.find((level) => LEVEL_POINTS[level] === COMMAND_POINTS)!;
+  const byHand = (Array.isArray(heavy) ? heavy : [])
+    .map((entry) => (entry as { points?: number }).points)
+    .filter((points) => points !== undefined && !loads.some((load) => load.value === points));
+  return {
+    id: 'points',
+    label: 'Load',
+    control: 'list',
+    values: [
+      ...loads,
+      { value: '', label: `${LEVEL_WORDS[usual]}, by default`, kept: true },
+      ...[...new Set(byHand)].map((points) => ({
+        value: points!,
+        label: 'set by hand',
+        kept: true,
+      })),
+    ],
+    unit: null,
+    readOnly: false,
+  };
+}
+
 function machineReading(row: CatalogRow, machine?: MachineLive): string | null {
   if (!machine) return null;
   if (row.key === 'machine.close.cpu' && machine.cpu !== undefined) {
@@ -1986,14 +2059,7 @@ function rowOf(
               unit: null,
               readOnly: false,
             },
-            {
-              id: 'points',
-              label: 'Points',
-              control: 'text',
-              values: null,
-              unit: null,
-              readOnly: false,
-            },
+            loadColumn(shown),
           ]
         : null),
     fixed: row.control === 'records' ? (row.fixed ?? false) : null,
@@ -2007,7 +2073,21 @@ function rowOf(
         ? 'From this computer.'
         : sourceText(source, page, changed),
     changed,
-    reset: changed ? (page ? 'Use the inherited value' : 'Back to default') : null,
+    // The room has its own Automatic choice.
+    reset:
+      changed && row.key !== 'machine.points'
+        ? page
+          ? 'Use the inherited value'
+          : 'Back to default'
+        : null,
+    ...(row.key === 'machine.points' && machine
+      ? {
+          room: settingRoom(
+            source.origin === 'key' ? (value as number | string) : undefined,
+            machine,
+          ),
+        }
+      : {}),
     item: row.item ?? null,
   };
 }

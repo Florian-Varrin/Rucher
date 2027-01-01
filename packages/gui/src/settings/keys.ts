@@ -61,7 +61,13 @@ export function isTextField(target: EventTarget | null): boolean {
   if (element.isContentEditable || element.tagName === 'TEXTAREA') return true;
   if (element.tagName !== 'INPUT') return false;
   const type = (element as HTMLInputElement).type;
-  return type !== 'button' && type !== 'checkbox' && type !== 'radio' && type !== 'submit';
+  return (
+    type !== 'button' &&
+    type !== 'checkbox' &&
+    type !== 'radio' &&
+    type !== 'submit' &&
+    type !== 'range'
+  );
 }
 
 export function stepCategory<T>(list: readonly T[], current: T, delta: 1 | -1): T {

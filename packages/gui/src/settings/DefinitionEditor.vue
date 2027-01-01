@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { LEVEL_WORDS, LEVELS } from '@rucher/protocol';
 import type { Settings } from './store.ts';
 import Select from '../ui/Select.vue';
 
@@ -81,6 +82,19 @@ const follow = computed(() => {
     : 'Not changed, so not copied in your file: it follows the updates of Rucher.';
 });
 
+function loadField(unset: string, resolved: number | null | undefined) {
+  return {
+    key: 'level',
+    label: 'Load',
+    kind: 'select' as const,
+    options: [
+      { value: '', label: unset },
+      ...LEVELS.map((level) => ({ value: String(level), label: LEVEL_WORDS[level] })),
+    ],
+    value: text(fieldOf('level') ?? resolved),
+  };
+}
+
 const kindFields = computed(() => {
   const kind = state.kind?.kind;
   const from = file.value?.extends;
@@ -114,6 +128,7 @@ const kindFields = computed(() => {
       ]),
       value: text(fieldOf('mode') ?? (from ? '' : kind?.mode)),
     },
+    loadField(inherited || 'From its access', from ? undefined : kind?.level),
     {
       key: 'access',
       label: 'Access',
@@ -219,6 +234,7 @@ const presetFields = computed(() => {
       ],
       value: text(fieldOf('mode') ?? ''),
     },
+    loadField('From the type', preset?.level),
   ];
 });
 
@@ -317,6 +333,10 @@ async function changeField(key: string, value: string): Promise<void> {
       delete run.effort;
     }
     await props.settings.setField('run', Object.keys(run).length ? run : undefined);
+    return;
+  }
+  if (key === 'level') {
+    await props.settings.setField(key, value && Number(value));
     return;
   }
   await props.settings.setField(key, state.category === 'presets' ? value : parseKind(key, value));

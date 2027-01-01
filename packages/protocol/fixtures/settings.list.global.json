@@ -152,12 +152,18 @@
               "control": "text"
             },
             {
-              "values": null,
+              "values": [
+                { "value": 1, "label": "light" },
+                { "value": 2, "label": "medium" },
+                { "value": 4, "label": "heavy" },
+                { "value": 8, "label": "very heavy" },
+                { "value": "", "label": "heavy, by default", "kept": true }
+              ],
               "unit": null,
               "readOnly": false,
               "id": "points",
-              "label": "Points",
-              "control": "text"
+              "label": "Load",
+              "control": "list"
             }
           ],
           "choices": null,
@@ -893,8 +899,8 @@
         },
         {
           "key": "machine.points",
-          "label": "Point limit",
-          "explanation": "Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.",
+          "label": "Maximum room",
+          "explanation": "How much of this machine agents and heavy commands can reserve. Rucher goes lower by itself when the machine is hot or busy.",
           "category": "machine",
           "group": "Load",
           "control": "text",
@@ -909,9 +915,9 @@
           "version": null,
           "error": null,
           "locked": null,
-          "unit": "points",
+          "unit": null,
           "placeholder": null,
-          "input": "number",
+          "input": "text",
           "typed": "8",
           "parts": null,
           "columns": null,
@@ -921,6 +927,54 @@
           "sourceText": "Default.",
           "changed": false,
           "reset": null,
+          "room": {
+            "custom": false,
+            "automatic": "Worked out from 16 threads and 31 GiB",
+            "choices": [
+              {
+                "percent": 20,
+                "text": "Up to about 4 threads and 8 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 30,
+                "text": "Up to about 4 threads and 8 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 40,
+                "text": "Up to about 6 threads and 12 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 50,
+                "text": "Up to about 8 threads and 16 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 60,
+                "text": "Up to about 8 threads and 16 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 70,
+                "text": "Up to about 10 threads and 20 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 80,
+                "text": "Up to about 12 threads and 24 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 90,
+                "text": "Up to about 14 threads and 28 GiB, on a machine with 16 threads and 31 GiB"
+              },
+              {
+                "percent": 100,
+                "text": "Up to about 16 threads and 31 GiB, on a machine with 16 threads and 31 GiB"
+              }
+            ],
+            "current": {
+              "percent": 100,
+              "text": "Up to about 16 threads and 31 GiB, on a machine with 16 threads and 31 GiB",
+              "note": null
+            },
+            "position": 100
+          },
           "item": null
         },
         {

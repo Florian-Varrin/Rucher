@@ -157,12 +157,18 @@
               "control": "text"
             },
             {
-              "values": null,
+              "values": [
+                { "value": 1, "label": "light" },
+                { "value": 2, "label": "medium" },
+                { "value": 4, "label": "heavy" },
+                { "value": 8, "label": "very heavy" },
+                { "value": "", "label": "heavy, by default", "kept": true }
+              ],
               "unit": null,
               "readOnly": false,
               "id": "points",
-              "label": "Points",
-              "control": "text"
+              "label": "Load",
+              "control": "list"
             }
           ],
           "choices": null,

@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 import type { Client, MethodResult } from '@rucher/protocol';
 import settingsListGlobal from '@rucher/protocol/fixtures/settings.list.global.json' with { type: 'json' };
-import { createApp, nextTick } from 'vue';
+import { createApp, effectScope, nextTick, reactive } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { LONG } from '../../system/tests/patience.ts';
 import { createTimes } from '../src/chat/times.ts';
 import { createLayout } from '../src/layout/layout.ts';
 import Settings from '../src/settings/Settings.vue';
-import { settingsKey } from '../src/settings/keys.ts';
+import { isTextField, settingsKey } from '../src/settings/keys.ts';
 import { matches, visibleRows } from '../src/settings/search.ts';
+import { useRoom } from '../src/settings/room.ts';
 import { createSettings } from '../src/settings/store.ts';
 import { createVim } from '../src/ui/vim.ts';
 import { choose, openSelect } from './select-helpers.ts';
@@ -201,8 +202,8 @@ function refusingIncomplete(base: Client): Client {
       if (method === 'settings.set' && params.key === 'heavy') {
         const rows = params.value as { command?: unknown; points?: unknown }[];
         const blank = (value: unknown) => value == null || value === '';
-        if (rows.some((row) => blank(row.command) || blank(row.points))) {
-          throw new Error('Each heavy command needs a command and points.');
+        if (rows.some((row) => blank(row.command))) {
+          throw new Error('Each heavy command needs a command.');
         }
       }
       return base.request(method as never, params as never);
@@ -876,7 +877,7 @@ test('focus stays in the dialog after Remove, the last record, and Check again',
   app2.unmount();
 });
 
-test('Add keeps a heavy row until every cell is filled, even if incomplete rows are refused', async () => {
+test('a heavy row added is saved once it has its command, then takes a load', async () => {
   const settings = createSettings(device());
   settings.attach(refusingIncomplete(fakeClient(pageOf())));
   await settings.show();
@@ -886,35 +887,37 @@ test('Add keeps a heavy row until every cell is filled, even if incomplete rows 
   const app = createApp(Settings, { settings, pages: [] });
   app.mount(host);
   await flush();
+  const rows = () => host.querySelectorAll('[data-testid="records-heavy"] tbody tr');
+  const saved = () => settings.rows().find((row) => row.key === 'heavy')?.value;
+  const load = () => rows()[1]!.querySelector<HTMLElement>('[aria-label="Load"]')!;
 
   host.querySelector<HTMLButtonElement>('[data-testid="records-heavy"] > button.ghost')!.click();
   await flush();
-  const added = host.querySelectorAll('[data-testid="records-heavy"] tbody tr');
-  expect(added.length).toBe(2);
-  const command = added[1]!.querySelector<HTMLInputElement>('input')!;
+  expect(saved()).toEqual([{ command: 'pnpm test', points: 4 }]);
+  expect((await openSelect(load())).map((option) => option.textContent?.trim())).toEqual([
+    'light',
+    'medium',
+    'heavy',
+    'very heavy',
+    'heavy, by default',
+  ]);
+
+  const command = rows()[1]!.querySelector<HTMLInputElement>('input')!;
   command.value = 'pnpm lint';
   command.dispatchEvent(new Event('input'));
   command.dispatchEvent(new Event('change'));
   await flush();
-  expect(host.querySelectorAll('[data-testid="records-heavy"] tbody tr').length).toBe(2);
-  expect(
-    host
-      .querySelectorAll<HTMLInputElement>('[data-testid="records-heavy"] tbody tr')[1]!
-      .querySelector('input')!.value,
-  ).toBe('pnpm lint');
-  expect(settings.state.error).toBeNull();
-
-  const points = host
-    .querySelectorAll('[data-testid="records-heavy"] tbody tr')[1]!
-    .querySelectorAll('input')[1]!;
-  points.value = '2';
-  points.dispatchEvent(new Event('input'));
-  points.dispatchEvent(new Event('change'));
-  await flush();
-  expect(settings.rows().find((row) => row.key === 'heavy')?.value).toEqual([
-    { command: 'pnpm test', points: '4' },
-    { command: 'pnpm lint', points: '2' },
+  expect(saved()).toEqual([
+    { command: 'pnpm test', points: 4 },
+    { command: 'pnpm lint', points: '' },
   ]);
+  await choose(load(), '2');
+  await flush();
+  expect(saved()).toEqual([
+    { command: 'pnpm test', points: 4 },
+    { command: 'pnpm lint', points: 2 },
+  ]);
+  expect(settings.state.error).toBeNull();
   app.unmount();
 });
 
@@ -959,31 +962,17 @@ test('an unfinished record does not hold back the saved ones', async () => {
   const table = () => host.querySelector('[data-testid="records-heavy"]')!;
   const inputs = () => [...table().querySelectorAll<HTMLInputElement>('tbody input')];
   const saved = () => settings.rows().find((row) => row.key === 'heavy')?.value;
-  const type = async (at: number, value: string) => {
-    const input = inputs()[at]!;
-    input.value = value;
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new Event('change'));
-    await flush();
-  };
 
   table().querySelector<HTMLButtonElement>(':scope > button')!.click();
   await flush();
-  await type(2, 'pnpm lint');
-  expect(saved()).toEqual([{ command: 'pnpm test', points: 4 }]);
+  await choose(table().querySelector<HTMLElement>('[aria-label="Load"]')!, '1');
+  await flush();
+  expect(saved()).toEqual([{ command: 'pnpm test', points: 1 }]);
 
-  await type(1, '');
-  expect(saved()).toEqual([{ command: 'pnpm test', points: '' }]);
-  expect(inputs().map((input) => input.value)).toEqual(['pnpm test', '', 'pnpm lint', '']);
-
-  table().querySelector<HTMLButtonElement>('tbody button')!.click();
+  table().querySelector<HTMLButtonElement>('tbody button.ghost')!.click();
   await flush();
   expect(saved()).toEqual([]);
-  expect(inputs().map((input) => input.value)).toEqual(['pnpm lint', '']);
-
-  await type(1, '2');
-  expect(saved()).toEqual([{ command: 'pnpm lint', points: '2' }]);
-  expect(inputs()).toHaveLength(2);
+  expect(inputs().map((input) => input.value)).toEqual(['']);
   app.unmount();
 });
 
@@ -1000,7 +989,7 @@ test('a refused removal puts the saved record back beside the unfinished one', a
   const table = host.querySelector('[data-testid="records-heavy"]')!;
   table.querySelector<HTMLButtonElement>(':scope > button')!.click();
   await flush();
-  table.querySelector<HTMLButtonElement>('tbody button')!.click();
+  table.querySelector<HTMLButtonElement>('tbody button.ghost')!.click();
   await vi.waitFor(() => {
     expect(settings.state.loading).toBe(false);
     expect(settings.state.error).toBe('The server refused.');
@@ -1008,7 +997,8 @@ test('a refused removal puts the saved record back beside the unfinished one', a
   await flush();
   expect(settings.state.error).toBe('The server refused.');
   const values = [...table.querySelectorAll<HTMLInputElement>('tbody input')];
-  expect(values.map((input) => input.value)).toEqual(['pnpm test', '4', '', '']);
+  expect(values.map((input) => input.value)).toEqual(['pnpm test', '']);
+  expect(table.querySelector('[aria-label="Load"]')!.textContent).toContain('heavy');
   app.unmount();
 });
 
@@ -1251,4 +1241,139 @@ test('Escape on an open list closes the list and leaves Settings open', async ()
   await escape();
   expect(settings.state.open).toBe(false);
   app.unmount();
+});
+
+function roomPage(): Page {
+  const page = pageOf();
+  const row = page.settings.find((item) => item.key === 'machine.points')!;
+  row.value = '75%';
+  row.room = {
+    ...row.room!,
+    custom: true,
+    current: { percent: 75, text: 'About the file.', note: 'Set in your config file.' },
+    position: 80,
+  };
+  return page;
+}
+
+test('the room slider says each share while it moves and writes it on release', async () => {
+  const writes: unknown[] = [];
+  const base = fakeClient(roomPage());
+  const settings = createSettings(device());
+  settings.attach({
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set' || method === 'settings.reset') writes.push(params.value);
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client);
+  await settings.show();
+  await settings.setCategory('machine');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const find = <T extends HTMLElement>(id: string) =>
+    host.querySelector<T>(`[data-testid="${id}"]`)!;
+  const slider = find<HTMLInputElement>('room-slider');
+  const told = () => find('room-told').textContent;
+
+  expect(find('room-percent').textContent).toBe('75%');
+  expect(told()).toContain('Set in your config file.');
+  slider.value = '50';
+  slider.dispatchEvent(new Event('input'));
+  await flush();
+  expect(find('room-percent').textContent).toBe('50%');
+  expect(told()).toContain('Up to about 8 threads');
+  expect(told()).not.toContain('config file');
+  expect(writes).toEqual([]);
+
+  slider.dispatchEvent(new Event('change'));
+  await flush();
+  expect(writes).toEqual(['50%']);
+
+  find<HTMLButtonElement>('room-automatic').click();
+  await flush();
+  expect(writes).toEqual(['50%', undefined]);
+  app.unmount();
+});
+
+test('a refused room write puts the slider back', async () => {
+  const settings = createSettings(device());
+  settings.attach(refusing(fakeClient(roomPage())));
+  await settings.show();
+  await settings.setCategory('machine');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const slider = host.querySelector<HTMLInputElement>('[data-testid="room-slider"]')!;
+
+  slider.value = '30';
+  slider.dispatchEvent(new Event('input'));
+  slider.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
+  await flush();
+  expect(slider.value).toBe('80');
+  expect(host.querySelector('[data-testid="room-percent"]')!.textContent).toBe('75%');
+  app.unmount();
+});
+
+function roomOf(percent: number, position: number) {
+  const row = roomPage().settings.find((item) => item.key === 'machine.points')!;
+  row.value = `${percent}%`;
+  row.room = { ...row.room!, current: { percent, text: 'Now.', note: null }, position };
+  const props = reactive({ row, settings: { change: vi.fn(async () => true) } });
+  const scope = effectScope();
+  const room = scope.run(() => useRoom(props as never))!;
+  return { props, room, scope };
+}
+
+test('a slider dragged back to its start hides no later value', async () => {
+  const { props, room, scope } = roomOf(80, 80);
+  room.drag(50);
+  expect(room.shown.value).toMatchObject({ percent: 50, position: 50 });
+  // No change event follows.
+  room.drag(80);
+  props.row.value = '100%';
+  props.row.room = {
+    ...props.row.room!,
+    current: { percent: 100, text: 'All.', note: null },
+    position: 100,
+  };
+  expect(room.shown.value).toMatchObject({ percent: 100, position: 100 });
+
+  room.drag(50);
+  props.row.value = '70%';
+  props.row.room = {
+    ...props.row.room,
+    current: { percent: 70, text: 'Less.', note: null },
+    position: 70,
+  };
+  await nextTick();
+  expect(room.shown.value).toMatchObject({ percent: 70, position: 70 });
+  scope.stop();
+});
+
+test('a key pushed against the end brings a value past it back to that end', () => {
+  const { props, room, scope } = roomOf(182, 100);
+  room.push('ArrowLeft');
+  room.push('Tab');
+  expect(props.settings.change).not.toHaveBeenCalled();
+  room.push('End');
+  expect(props.settings.change).toHaveBeenCalledWith('machine.points', '100%');
+  scope.stop();
+
+  const at = roomOf(100, 100);
+  at.room.push('End');
+  expect(at.props.settings.change).not.toHaveBeenCalled();
+  at.scope.stop();
+});
+
+test('Ctrl+Z undoes from the slider', () => {
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  expect(isTextField(slider)).toBe(false);
 });
