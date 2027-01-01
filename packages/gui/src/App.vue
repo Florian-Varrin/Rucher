@@ -468,17 +468,6 @@ onUnmounted(() => {
             @palette="openPalette"
           />
         </div>
-        <SpecsPanel
-          ref="specsView"
-          :specs="specs"
-          :layout="layout"
-          :workspace="workspace"
-          :away="!workspaces.active.value"
-          :offline="state.connection !== 'open'"
-          :can-launch="selectedSession?.can.message === true"
-          :session="selectedSession?.id ?? null"
-          :platform="desk.platform"
-        />
       </div>
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
       <main class="center" data-testid="panel-center">
@@ -515,8 +504,8 @@ onUnmounted(() => {
                 type="button"
                 class="toggle"
                 data-testid="toggle-jobs"
-                :aria-label="layout.hidden.right ? 'Show jobs' : 'Hide jobs'"
-                title="Jobs (Alt+D)"
+                :aria-label="layout.hidden.right ? 'Show jobs and specs' : 'Hide jobs and specs'"
+                title="Jobs and specs (Alt+D)"
                 @click="layout.toggle('right')"
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
@@ -542,22 +531,35 @@ onUnmounted(() => {
       />
       <div
         v-show="!layout.hidden.right"
-        class="panel"
+        class="panel column"
         :style="{ width: `${layout.widths.right}px` }"
         data-testid="panel-right"
       >
-        <JobsPanel
-          ref="jobsView"
-          :desk="desk"
-          :chat="chat"
-          :notice="notice"
-          :session="selectedSession"
-          :current="openedItem?.id"
-          :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
-          @open="(item) => open(item.id)"
-          @agent="openAgent"
-          @plan="openPlan"
-          @graph="openJob"
+        <div class="agents">
+          <JobsPanel
+            ref="jobsView"
+            :desk="desk"
+            :chat="chat"
+            :notice="notice"
+            :session="selectedSession"
+            :current="openedItem?.id"
+            :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
+            @open="(item) => open(item.id)"
+            @agent="openAgent"
+            @plan="openPlan"
+            @graph="openJob"
+          />
+        </div>
+        <SpecsPanel
+          ref="specsView"
+          :specs="specs"
+          :layout="layout"
+          :workspace="workspace"
+          :away="!workspaces.active.value"
+          :offline="state.connection !== 'open'"
+          :can-launch="selectedSession?.can.message === true"
+          :session="selectedSession?.id ?? null"
+          :platform="desk.platform"
         />
       </div>
     </div>
@@ -723,7 +725,12 @@ dialog::backdrop {
 }
 .sessions {
   flex: 1 1 0;
-  min-height: 260px;
+  min-height: 0;
+}
+.agents {
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow: hidden;
 }
 .center {
   flex: 1;

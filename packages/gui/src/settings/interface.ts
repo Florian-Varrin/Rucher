@@ -33,7 +33,7 @@ const ROWS: {
   {
     key: 'gui.right',
     label: 'Jobs panel',
-    explanation: 'Show what is waiting and the jobs on the right. Alt+D does the same.',
+    explanation: 'Show what is waiting, the jobs and the specs on the right. Alt+D does the same.',
     on: (device) => !device.layout.hidden.right,
   },
   {

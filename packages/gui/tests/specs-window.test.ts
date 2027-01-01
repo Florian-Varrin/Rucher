@@ -64,9 +64,14 @@ test('each command shows the panel and focuses its control', async () => {
     [{ to: 'move' }, 'specs-move'],
   ] as const) {
     layout.hidden.left = true;
+    layout.hidden.right = true;
     layout.specs.folded = true;
     await view.open(at);
-    expect([layout.hidden.left, layout.specs.folded]).toEqual([false, false]);
+    expect([layout.hidden.left, layout.hidden.right, layout.specs.folded]).toEqual([
+      true,
+      false,
+      false,
+    ]);
     expect(focused()).toBe(control);
   }
 });
@@ -89,11 +94,11 @@ test('a folded or hidden panel reads nothing until it shows again', async () => 
   await nextTick();
   props.offline = false;
   await nextTick();
-  layout.hidden.left = true;
+  layout.hidden.right = true;
   layout.specs.folded = false;
   await nextTick();
   expect(listed).toEqual([]);
-  layout.hidden.left = false;
+  layout.hidden.right = false;
   await nextTick();
   expect(listed).toEqual(['blog']);
 });

@@ -23,7 +23,7 @@ const state = props.specs.state;
 
 const panel = useTemplateRef<HTMLElement>('panel');
 const folded = computed(() => props.layout.specs.folded);
-const onScreen = computed(() => !props.away && !props.layout.hidden.left && !folded.value);
+const onScreen = computed(() => !props.away && !props.layout.hidden.right && !folded.value);
 const form = ref(false);
 const path = ref('');
 const chosen = ref<'session' | 'workspace'>('session');
@@ -66,7 +66,7 @@ onMounted(() => read());
 async function open(at?: SpecsAt): Promise<void> {
   const { workspace, layout } = props;
   if (!workspace) return;
-  layout.hidden.left = false;
+  layout.hidden.right = false;
   layout.specs.folded = false;
   if (at?.to === 'attach') {
     form.value = true;
