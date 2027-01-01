@@ -1,5 +1,18 @@
 # @rucher/protocol
 
+## 0.6.0-beta.0
+
+### Minor Changes
+
+- be89e5b: Agents of the Rucher server can run on Grok Build (`harness: grok-build`), with your account's models and efforts, the `default` and `auto` permission modes, Rucher's guard, messages read in the turn at work and compaction. Rucher starts no Grok login yet: connect the account outside Rucher or set `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`. The SDK is an optional dependency of the CLI: without it, everything else works.
+- be89e5b: A whole session of the Rucher server can run on Grok Build: it launches and follows agents, asks you its questions and applies their work, and its plans keep its harness. In `auto`, it edits the files of your workspace's repositories without asking. A Grok session has no terminal to move to: it stays in the server.
+- be89e5b: Choose the harness, model and effort of a new session, a launch or a plan step in the app. What would be refused is greyed, with the reason.
+- 816711a: Full test suites, end-to-end tests and large builds reserve their own points with `rucher run -- <command>`, wait for room, then give them back when they end. Agents, orchestrators and sessions are told to use it, and a command of the new `heavy` list of the config is refused without it. A waiting one can be started by hand.
+- 123ddb2: The graph of a job opens from its step count for a job started without a plan too.
+- 816711a: The room follows the machine: its total goes down when other programs or heat take their share, and comes back slowly, never over `machine.points`. When that limit alone keeps work waiting for more than an hour over 7 days, Rucher asks you whether to raise it.
+- 816711a: An agent holds points for what it really uses: its level only says how many it starts with, then they go up after 30 seconds of more use and down after 2 minutes of less, so agents that only think no longer keep others waiting. The app and `rucher status` show the points in use and why something waits.
+- be89e5b: A question that no approved step covers is yours to answer: the session no longer answers it for you, unless `gestures.question` is `auto`. A plan shows which answers the session or an orchestrator gave.
+
 ## 0.5.0
 
 ### Minor Changes

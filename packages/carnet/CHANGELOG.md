@@ -1,5 +1,18 @@
 # @rucher/carnet
 
+## 0.9.0-beta.0
+
+### Minor Changes
+
+- 816711a: Full test suites, end-to-end tests and large builds reserve their own points with `rucher run -- <command>`, wait for room, then give them back when they end. Agents, orchestrators and sessions are told to use it, and a command of the new `heavy` list of the config is refused without it. A waiting one can be started by hand.
+- 123ddb2: The graph of a job opens from its step count for a job started without a plan too.
+- 816711a: The room follows the machine: its total goes down when other programs or heat take their share, and comes back slowly, never over `machine.points`. When that limit alone keeps work waiting for more than an hour over 7 days, Rucher asks you whether to raise it.
+- be89e5b: A session and its agents can no longer edit, with a file tool, the worktree, sandbox or report of another session's open agent.
+- 816711a: An agent holds points for what it really uses: its level only says how many it starts with, then they go up after 30 seconds of more use and down after 2 minutes of less, so agents that only think no longer keep others waiting. The app and `rucher status` show the points in use and why something waits.
+- be89e5b: A question that no approved step covers is yours to answer: the session no longer answers it for you, unless `gestures.question` is `auto`. A plan shows which answers the session or an orchestrator gave.
+- a8a239b: Temporary sessions stay in the lists longer: they are folded after 2 active days instead of 1, and hidden after 4 instead of 3. A config that sets only `sessions.age.tmp.dormant` to `2` must now set `past` to `1` too.
+- be89e5b: What waits on you is no longer lost or late: an agent hidden by an older Main line is listed again, an apply freed by a review reaches you at once, and after a compaction the session is told every agent that waits and why.
+
 ## 0.8.0
 
 ### Minor Changes
