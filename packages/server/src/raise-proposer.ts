@@ -2,9 +2,10 @@ import {
   type Carnet,
   followsOn,
   nearHeatFor,
-  RAISE_POINTS,
+  overOffered,
   RAISE_WAITED_MS,
   RAISE_WINDOW_MS,
+  raiseTarget,
   roomSettings,
   type SpareWaitInput,
   spareLoad,
@@ -32,7 +33,7 @@ export interface RaiseProposerOptions {
 
 /**
  * Adds up the time agents and commands wait for points while the machine has plenty left, and
- * proposes a higher `machine.points` once it is long. It never writes the config.
+ * proposes a higher limit once it is long. It never writes the config.
  */
 export class RaiseProposer {
   // Not known to be of no use yet: a pause may still follow.
@@ -82,7 +83,7 @@ export class RaiseProposer {
     if (now - this.writtenAt < WRITE_MS) return;
     this.writtenAt = now;
     const settled = now - Math.max(STRAIN_AFTER_MS, settings.close.seconds * 1000);
-    this.propose(settings.points, this.write(settled), now);
+    this.propose(settings, this.write(settled), now);
   }
 
   private forgetSince(time: number): void {
@@ -113,12 +114,16 @@ export class RaiseProposer {
     return [...new Set(settled.map(({ session }) => session))];
   }
 
-  private propose(points: number, waiting: readonly string[], now: number): void {
+  private propose(
+    { points, computed }: { points: number; computed: number },
+    waiting: readonly string[],
+    now: number,
+  ): void {
     const { loadJournal, raiseProposals } = this.options.carnet();
     const last = raiseProposals.last();
     if (last?.answer === null) {
-      // The limit was changed by hand: the question is about another one.
-      if (last.from !== points) raiseProposals.drop(last.id);
+      // About another limit than the present one, or over what may be offered.
+      if (last.from !== points || overOffered(last, computed)) raiseProposals.drop(last.id);
       else if (waiting.some((session) => !last.sessions.includes(session))) {
         raiseProposals.askIn(last.id, [...new Set([...last.sessions, ...waiting])]);
       }
@@ -130,8 +135,10 @@ export class RaiseProposer {
     const since = new Date(Math.max(now - RAISE_WINDOW_MS, answered)).toISOString();
     const spare = loadJournal.spareWaits(since, points);
     if (!spare || spare.waited <= RAISE_WAITED_MS) return;
-    raiseProposals.add({ ...spare, from: points, to: points + RAISE_POINTS });
-    this.options.log(`raising machine.points from ${points} to ${points + RAISE_POINTS} proposed`);
+    const to = raiseTarget(points, computed);
+    if (to === undefined) return;
+    raiseProposals.add({ ...spare, from: points, to });
+    this.options.log(`raising machine.points from ${points} to ${to} proposed`);
   }
 
   private now(): number {

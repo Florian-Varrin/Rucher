@@ -24,6 +24,7 @@ afterEach(() => {
 const MINUTE = 60;
 const DAY = 24 * 60 * MINUTE;
 const STEP_MS = 5000;
+const GIB = 1024 ** 3;
 const HOST = { forkUnavailable: null, closed: false, permissions: [] };
 
 // One agent holds the whole room and another waits, on a machine with plenty left.
@@ -43,14 +44,24 @@ function shared(machine: Record<string, unknown> = {}) {
     writeFileSync(path, JSON.stringify({ machine: { points: 4, ...machine, ...over } }));
   config();
   const clock = { now: Date.parse('2026-12-01T10:00:00.000Z') };
-  const store = openCarnetStore({ env, now: () => new Date(clock.now) });
+  const store = openCarnetStore({
+    env,
+    now: () => new Date(clock.now),
+    machineSize: () => ({ processors: load.processors, memory: 32 * GIB }),
+  });
   cleanups.unshift(() => store.close());
   const carnet = store.workspace('shop');
   const session = (name: string) =>
     prepareServerNew(carnet, { kind: 'active', name, harness: 'claude-code', env }).session.id;
   const cart = session('cart');
 
-  const load = { cpu: 0.3 as number | undefined, available: 60, temperature: 50, near: 0 };
+  const load = {
+    cpu: 0.3 as number | undefined,
+    available: 60,
+    temperature: 50,
+    near: 0,
+    processors: 16,
+  };
   const monitor: MachineMonitor = {
     start: () => undefined,
     stop: () => undefined,
@@ -58,8 +69,8 @@ function shared(machine: Record<string, unknown> = {}) {
     reading: (): MachineReading => ({
       at: clock.now,
       ...(load.cpu === undefined ? {} : { cpu: load.cpu }),
-      processors: 16,
-      memory: { total: 100, available: load.available },
+      processors: load.processors,
+      memory: { total: 32 * GIB, available: (load.available / 100) * 32 * GIB },
       // Its first limit is 92 °C.
       sensors: [{ id: 'z', name: 'board', temperature: load.temperature, critical: 100 }],
     }),
@@ -140,13 +151,16 @@ test('over an hour of waits with the machine far from its limits: asked with fig
   s.load.available = 41;
   s.pass(8 * MINUTE);
   const item = s.asked()!;
-  expect(item).toMatchObject({ title: 'Raise the room to 6 points?', author: 'server' });
-  expect(item.text).toContain("waited 1.0 h in all for the room's 4 points");
+  expect(item).toMatchObject({
+    title: 'Raise the maximum room from 50% to 75%?',
+    author: 'server',
+  });
+  expect(item.text).toContain('waited 1.0 h in all for a maximum room of 50% of the machine');
   expect(item.text).toContain('processors at 48 % at most, 41 % of the memory available at least');
   expect(item.expected?.who).toBe('human');
   expect(item.options.map(({ id, label }) => [id, label])).toEqual([
-    ['raise:accept', 'Raise to 6'],
-    ['raise:refuse', 'Keep 4'],
+    ['raise:accept', 'Raise to 75%'],
+    ['raise:refuse', 'Keep 50%'],
   ]);
   s.pass(60 * MINUTE);
   expect(s.asked()!.id).toBe(item.id);
@@ -158,7 +172,7 @@ test('accepted, it writes the global config, and the next one needs another hour
   s.waits(2);
   s.pass(80 * MINUTE);
   s.answer('raise:accept');
-  expect(JSON.parse(s.read())).toEqual({ machine: { points: 6 } });
+  expect(JSON.parse(s.read())).toEqual({ machine: { points: '75%' } });
   expect(s.asked()).toBeUndefined();
   expect(s.room.contents()).toMatchObject({ total: 6, limit: 6 });
   s.pass(30 * MINUTE);
@@ -175,7 +189,7 @@ test('a raise undone by hand is not asked again without another hour of waits', 
   s.pass(50 * MINUTE);
   expect(s.asked()).toBeUndefined();
   s.pass(20 * MINUTE);
-  expect(s.asked()).toMatchObject({ title: 'Raise the room to 6 points?' });
+  expect(s.asked()).toMatchObject({ title: 'Raise the maximum room from 50% to 75%?' });
 });
 
 test('refused, it writes nothing and stays away 7 days', () => {
@@ -287,7 +301,7 @@ test('it is asked in every session that waited, and goes when the limit is chang
   expect(s.asked(ship)!.id).toBe(s.asked()!.id);
   expect(s.asked(idle)).toBeUndefined();
   s.config({ points: 5 });
-  expect(() => s.answer('raise:accept')).toThrow('machine.points is now 5');
+  expect(() => s.answer('raise:accept')).toThrow('now 63% of the machine, not 50%');
   expect(JSON.parse(s.read())).toEqual({ machine: { points: 5 } });
   s.pass(MINUTE);
   expect(s.asked()).toBeUndefined();
@@ -326,4 +340,46 @@ test('the pauser tells each pause', async () => {
   expect(paused).toEqual([1]);
   expect(strained.length).toBeGreaterThan(0);
   pauser.stop();
+});
+
+test('an offer over 100 % says so, and is written as its share', () => {
+  const s = shared({ points: '100%' });
+  s.load.processors = 8;
+  s.config({ points: 4 });
+  s.waits(2);
+  s.pass(80 * MINUTE);
+  const item = s.asked()!;
+  expect(item.title).toBe(
+    'Raise the maximum room from 100% to 125%, over the real capacity of the machine?',
+  );
+  expect(item.text).toContain('agents may reserve more than it has');
+  s.answer('raise:accept');
+  expect(JSON.parse(s.read())).toEqual({ machine: { points: '125%' } });
+  expect(s.room.contents()).toMatchObject({ limit: 5 });
+  s.pass(3 * 60 * MINUTE);
+  expect(s.asked()).toBeUndefined();
+});
+
+test('no offer on a machine of 2 points', () => {
+  const s = shared({ points: 2 });
+  s.load.processors = 4;
+  s.waits(2);
+  s.pass(80 * MINUTE);
+  expect(s.waited(2)).toBeGreaterThan(60 * MINUTE);
+  expect(s.asked()).toBeUndefined();
+});
+
+test('an open offer over 125 % is dropped', () => {
+  const s = shared({ points: 10 });
+  s.carnet.raiseProposals.add({
+    from: 10,
+    to: 12,
+    waited: 2 * 60 * MINUTE * 1000,
+    cpu: 0.3,
+    memory: 0.6,
+    sessions: [s.cart],
+  });
+  expect(s.asked()).toBeUndefined();
+  s.pass(MINUTE + 5);
+  expect(s.carnet.raiseProposals.last()).toBeUndefined();
 });

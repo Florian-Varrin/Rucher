@@ -6,7 +6,7 @@ import {
   type SessionView,
   type TokenLimit,
 } from '@rucher/carnet';
-import { globalConfigPath } from '@rucher/config';
+import { computedLimit, globalConfigPath, limitPercent } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import {
   LATER,
@@ -143,6 +143,7 @@ import {
 } from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
 import { isSpecAgent } from './spec-job.ts';
+import { overOffered } from './raise-limit.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -1247,7 +1248,11 @@ function raiseEntries({ carnet, session }: Scope): Entry[] {
   if (!runsAgents(carnet, session)) return [];
   const proposal = carnet.raiseProposals.last();
   if (proposal?.answer !== null || !proposal.sessions.includes(session)) return [];
-  const { id, at, from, to } = proposal;
+  const computed = computedLimit(carnet.machineSize());
+  if (overOffered(proposal, computed)) return [];
+  const { id, at } = proposal;
+  const from = limitPercent(proposal.from, computed);
+  const to = limitPercent(proposal.to, computed);
   return [
     {
       later: false,
@@ -1258,8 +1263,11 @@ function raiseEntries({ carnet, session }: Scope): Entry[] {
         author: 'server',
         agent: null,
         job: null,
-        title: raiseTitle(to),
-        text: raiseText(proposal, globalConfigPath(rucherPaths(carnet.env).config)),
+        title: raiseTitle(from, to),
+        text: raiseText(
+          { ...proposal, from, to },
+          globalConfigPath(rucherPaths(carnet.env).config),
+        ),
         note: null,
         options: [
           option(RAISE_OPTION.accept, RAISE_LABELS.accept(to), { recommended: true }),

@@ -145,8 +145,18 @@ const description = z.string().trim().min(1).optional();
 const sensorDegrees = within(20, 150, '°C').optional();
 const sensorSchema = z.strictObject({ close: sensorDegrees, brake: sensorDegrees });
 
+const MACHINE_POINTS = 'a positive whole number, or a percentage from "1%" to "125%"';
+
 const machineSchema = z.strictObject({
-  points: z.number().int().positive().optional(),
+  points: z
+    .union(
+      [
+        z.number().int(MACHINE_POINTS).positive(MACHINE_POINTS),
+        z.string().regex(/^([1-9]\d?|1[01]\d|12[0-5])%$/, MACHINE_POINTS),
+      ],
+      { error: MACHINE_POINTS },
+    )
+    .optional(),
   levels: z
     .strictObject({ '1': description, '2': description, '3': description, '4': description })
     .optional(),

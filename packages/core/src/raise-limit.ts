@@ -1,7 +1,10 @@
 import {
   followedSensors,
   globalConfigPath,
+  limitPercent,
   type MachineSettings,
+  mostOffered,
+  pointsLimit,
   sensorLevel,
 } from '@rucher/config';
 import type { RaiseProposal } from '@rucher/carnet';
@@ -62,22 +65,42 @@ export function nearHeatFor(
   return longest >= settings.close.seconds * 1000 ? longest : undefined;
 }
 
-/** Writes the accepted `machine.points` in the global config, the rest of it kept as it is. */
+/** The limit to offer over `from`; 100 % at most from under it. */
+export function raiseTarget(from: number, computed: number): number | undefined {
+  const most = from < computed ? computed : mostOffered(computed);
+  const to = Math.min(from + RAISE_POINTS, most);
+  return to > from ? to : undefined;
+}
+
+/** Whether an offer, of an older version, goes further than one made now. */
+export function overOffered(
+  { from, to }: Pick<RaiseProposal, 'from' | 'to'>,
+  computed: number,
+): boolean {
+  return to > (raiseTarget(from, computed) ?? from);
+}
+
+/** Writes the accepted limit in the global config, the rest of it kept as it is. */
 export function raisePoints(
   env: NodeJS.ProcessEnv,
   { from, to }: Pick<RaiseProposal, 'from' | 'to'>,
+  computed: number,
 ): void {
-  const set = globalConfig(env).get('machine.points');
-  if (set !== undefined && set !== from) {
+  const set = globalConfig(env).get('machine.points') as number | string | undefined;
+  const now = pointsLimit(set, computed);
+  if (now !== from) {
+    const percent = (points: number) => `${limitPercent(points, computed)}%`;
     throw new RucherError(
       'PENDING_GONE',
-      `machine.points is now ${JSON.stringify(set)}, not ${from}: nothing was changed`,
+      `The maximum room is now ${percent(now)} of the machine, not ${percent(from)}: nothing was changed`,
     );
   }
   const path = globalConfigPath(rucherPaths(env).config);
   const text = exists(path) ? readFile(path) : '{}\n';
   const config = JSON.parse(text) as { machine?: Record<string, unknown> };
-  config.machine = { ...config.machine, points: to };
+  config.machine = { ...config.machine };
+  if (to === computed) delete config.machine.points;
+  else config.machine.points = `${limitPercent(to, computed)}%`;
   const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? 2;
   const end = text.endsWith('\n') ? '\n' : '';
   // Through a link, the file it names is written.

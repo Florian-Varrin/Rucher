@@ -65,23 +65,26 @@ A full test suite, end-to-end tests or a large build reserves its own points bef
 
 ### The total
 
-The total is what the room offers now. [`machine.points`](../config.md#the-machine) is its limit: the total goes under it when the machine has less to give, never over it. A lower total stops no agent; it only keeps new ones from starting.
+The total is what the room offers now. It goes under its limit when the machine has less to give, never over it. A lower total stops no agent; it only keeps new ones from starting.
 
-- **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as `machine.points`, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
+The computed limit is the real capacity of the machine: the smaller of its processor threads / 2, rounded down, and its memory in GiB / 4, rounded to the nearest whole (a machine sold with 16 or 32 GB reports a little less), never under 2. 22 threads and 61 GiB give 11, 8 threads and 15.5 GiB give 4. [`machine.points`](../config.md#the-machine) sets another limit, as a number or as a percentage of the computed one.
+
+- **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as the limit, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
 - **Heat**: each heat limit passed, [close or emergency](#pause-and-emergency-brake), takes 2 points at once.
 - **Back up**: 1 point for every 3 calm minutes, with no heat limit passed and other programs leaving more than the total.
 - **Server restart**: a total that heat had lowered stays lowered, and comes back the same way.
-- **Never under 2 points**, or `machine.points` when that is less.
+- **Never under 2 points**, or the limit when that is less.
 - **Not measured**: other programs are measured on Linux only, and lower nothing elsewhere. If their measure fails after they lowered the total, what they took comes back only once they are measured again; what heat took comes back as usual.
 
 ### Raising the limit
 
-The server never goes over `machine.points` by itself. When the limit alone keeps work waiting on a machine with plenty left, it asks you whether to raise it, with its figures.
+The server never goes over the limit by itself. When the limit alone keeps work waiting on a machine with plenty left, it asks you whether to raise it, with its figures.
 
 - **When**: agents and heavy commands waited more than an hour in all over the last 7 days, under the present limit. Each one's wait counts, so two that wait 30 minutes together make an hour.
 - **What counts**: only time with the total at its limit, processors under 60 %, more than 30 % of the memory available, and no sensor that stayed within 10 °C of its first limit for `machine.close.seconds` (a shorter peak is ignored). Time from 2 minutes before a pause or a freeze to 10 minutes after it does not count, nor do the first 10 minutes of a server, which does not know what the one before it paused.
-- **The question** offers 2 points more. It shows in each session that waited, with one notification. Accepted, it writes `machine.points` in the global config and changes nothing else there; the new limit applies at once, and only waits after your answer count from then on, even if you put the old limit back by hand. Refused, it writes nothing and is not asked again for 7 days.
-- **If the limit is changed by hand** meanwhile, the question goes away.
+- **The offer** is 2 points more, or what is left: up to 100 % of the computed limit when it starts under it, else up to 125 %, rounded down to whole points. None is made once that is reached, so none on a machine of 2 points.
+- **The question** speaks of the maximum room in percent of the machine, as in "Raise the maximum room from 73% to 91%?". Over 100 % it says that it goes over the real capacity of the machine, so agents may reserve more than it has. It shows in each session that waited, with one notification. Accepted, it writes in `machine.points` of the global config the percentage that gives the new limit, or removes the key at 100 %, and changes nothing else there; the new limit applies at once, and only waits after your answer count from then on, even if you put the old limit back by hand. Refused, it writes nothing and is not asked again for 7 days.
+- **If the limit is changed by hand** meanwhile, the question goes away, as does one of an older version that goes further than an offer made now would.
 
 The heat, memory and processor limits do not change.
 

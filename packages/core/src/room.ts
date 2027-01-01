@@ -2,6 +2,7 @@ import {
   followedSensors,
   type MachineLimit,
   machineSettings,
+  type MachineSize,
   type MachineSettings,
   type MachineStage,
   sensorLevel,
@@ -153,9 +154,14 @@ export function machineConfig(env: NodeJS.ProcessEnv): MachineConfig {
   }
 }
 
-export function roomSettings(env: NodeJS.ProcessEnv, monitor: MachineMonitor): MachineSettings {
+/** Absent until the machine is read. */
+export function readSize(monitor: MachineMonitor): MachineSize | undefined {
   const reading = monitor.reading();
-  const size = { processors: reading?.processors ?? 0, memory: reading?.memory.total ?? 0 };
+  return reading && { processors: reading.processors, memory: reading.memory.total };
+}
+
+export function roomSettings(env: NodeJS.ProcessEnv, monitor: MachineMonitor): MachineSettings {
+  const size = readSize(monitor) ?? { processors: 0, memory: 0 };
   return machineSettings(machineConfig(env).global, size);
 }
 

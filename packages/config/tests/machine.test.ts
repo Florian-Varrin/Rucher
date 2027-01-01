@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
-  defaultPoints,
+  computedLimit,
   followedSensors,
+  limitPercent,
+  mostOffered,
   loadGlobalConfig,
   machineProblems,
   machineSettings,
@@ -16,23 +18,48 @@ import {
 } from '../src/index.ts';
 
 const GIB = 1024 ** 3;
-const SIZE = { processors: 22, memory: 62 * GIB };
+const SIZE = { processors: 22, memory: 61 * GIB };
 
 test.each([
-  [22, 62, 8],
+  [22, 61, 11],
+  [8, 15.5, 4],
   [16, 31, 8],
-  [16, 16, 4],
-  [8, 15.4, 4],
-  [8, 8, 2],
-  [4, 64, 2],
+  [4, 7.7, 2],
+  [2, 2, 2],
+  [64, 256, 32],
 ])('%i processors and %f GiB give room for %i points', (processors, memory, points) => {
-  expect(defaultPoints({ processors, memory: memory * GIB })).toBe(points);
+  expect(computedLimit({ processors, memory: memory * GIB })).toBe(points);
+});
+
+test.each([
+  [7, 7],
+  [40, 40],
+  ['1%', 2],
+  ['50%', 5],
+  ['100%', 11],
+  ['119%', 13],
+  ['125%', 13],
+])('machine.points %s on a computed limit of 11 gives %i', (set, points) => {
+  const global = parseConfig({ machine: { points: set } }, 'config.json');
+  expect(machineSettings(global, SIZE)).toMatchObject({ points, computed: 11 });
+});
+
+test.each(['0%', '126%', '50', '12.5%', 1.5, 0])('machine.points %s is refused', (points) => {
+  expect(() => parseConfig({ machine: { points } }, 'config.json')).toThrow(
+    'config.json: machine.points: a positive whole number, or a percentage from "1%" to "125%"',
+  );
+});
+
+test('a share gives back its points, and 125 % is the most offered', () => {
+  expect([8, 10, 11, 13].map((points) => limitPercent(points, 11))).toEqual([73, 91, 100, 119]);
+  expect([2, 4, 11].map(mostOffered)).toEqual([2, 5, 13]);
 });
 
 test('without a config, the levels, the limits and no ignored sensor', () => {
   const settings = machineSettings(new Map(), SIZE);
   expect(settings).toMatchObject({
-    points: 8,
+    points: 11,
+    computed: 11,
     close: { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 },
     brake: { margin: 4, seconds: 20, availableMemory: 6 },
     ignoredSensors: [],

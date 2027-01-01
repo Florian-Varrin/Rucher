@@ -88,7 +88,7 @@ export interface RoomContents {
   used: number;
   // Offered now, never over the limit.
   total: number;
-  // `machine.points`.
+  // The most the room may hold.
   limit: number;
   // Why the total is under the limit.
   lowered?: RoomLowered;

@@ -1,4 +1,4 @@
-import { LEVEL_POINTS, type LevelDescription, LEVELS } from '@rucher/protocol';
+import { LEVEL_POINTS, type LevelDescription, LEVELS, machineCapacity } from '@rucher/protocol';
 import { RUCHER_DEFAULTS } from './defaults.ts';
 import { parseConfig, type Source } from './schema.ts';
 
@@ -28,6 +28,8 @@ export type MachineStage = 'close' | 'brake';
 export interface MachineSettings {
   // The room for agents, in points.
   points: number;
+  // What the machine gives with no `machine.points`: 100 % in every share.
+  computed: number;
   levels: LevelDescription[];
   // Nothing new starts while one is passed.
   close: MachineLimit & { cpu: number };
@@ -38,13 +40,30 @@ export interface MachineSettings {
   sensors: Record<string, SensorOverride>;
 }
 
-const GIB = 1024 ** 3;
+const LEAST_LIMIT = 2;
+const MOST_OFFERED_PERCENT = 125;
 
-// A machine sold with 16 or 32 GB reports a little less.
-export function defaultPoints({ processors, memory }: MachineSize): number {
-  if (processors >= 16 && memory >= 30 * GIB) return 8;
-  if (processors >= 8 && memory >= 15 * GIB) return 4;
-  return 2;
+/** The real capacity of the machine, in points. */
+export function computedLimit(size: MachineSize): number {
+  const { cpu, memory } = machineCapacity(size);
+  // A machine sold with 16 or 32 GB reports a little less.
+  return Math.max(LEAST_LIMIT, Math.min(Math.floor(cpu), Math.round(memory)));
+}
+
+/** The limit `machine.points` gives: a number of points, or a share of the computed limit. */
+export function pointsLimit(set: number | string | undefined, computed: number): number {
+  if (typeof set !== 'string') return set ?? computed;
+  return Math.max(LEAST_LIMIT, Math.floor((computed * Number.parseInt(set, 10)) / 100));
+}
+
+/** The share that gives back these points. */
+export function limitPercent(points: number, computed: number): number {
+  return Math.ceil((points * 100) / computed);
+}
+
+/** The highest limit offered to anyone. */
+export function mostOffered(computed: number): number {
+  return Math.floor((computed * MOST_OFFERED_PERCENT) / 100);
 }
 
 const DEFAULTS = parseConfig(RUCHER_DEFAULTS, 'Rucher defaults');
@@ -95,8 +114,10 @@ export function machineSettings(global: Source, size: MachineSize): MachineSetti
     seconds: value(`${name}.seconds`),
     availableMemory: value(`${name}.availableMemory`),
   });
+  const computed = computedLimit(size);
   return {
-    points: value<number | undefined>('points') ?? defaultPoints(size),
+    points: pointsLimit(value('points'), computed),
+    computed,
     levels: levelDescriptions(global),
     close: { ...limit('close'), cpu: value('close.cpu') },
     brake: limit('brake'),

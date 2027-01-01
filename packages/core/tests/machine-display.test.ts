@@ -233,8 +233,8 @@ test('the Machine page lists the code keys and defaults, with live readings and 
   ]);
   expect(rows.find((row) => row.key === 'machine.pause')).toBeUndefined();
   expect(rows.find((row) => row.key === 'machine.points')).toMatchObject({
-    value: 8,
-    default: 8,
+    value: 11,
+    default: 11,
   });
   expect(rows.find((row) => row.key === 'machine.close.margin')?.value).toBe(8);
   expect(rows.find((row) => row.key === 'machine.brake.margin')?.value).toBe(4);

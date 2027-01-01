@@ -1,5 +1,5 @@
 import {
-  defaultPoints,
+  computedLimit,
   deliverProblems,
   editJsonKey,
   GESTURES,
@@ -1182,7 +1182,7 @@ function resolvedValue(
   if (key === 'machine.points' && !resolved.values.has(key)) {
     return {
       value: machine
-        ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+        ? computedLimit({ processors: machine.processors, memory: machine.memory })
         : null,
       source: { level: 'default', origin: 'default' },
     };
@@ -1289,7 +1289,7 @@ function defaultValue(key: string, machine?: MachineLive): unknown {
   if (key === 'tokens.equivalents') return {};
   if (key === 'machine.points') {
     return machine
-      ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+      ? computedLimit({ processors: machine.processors, memory: machine.memory })
       : null;
   }
   if (key.startsWith('machine.')) {

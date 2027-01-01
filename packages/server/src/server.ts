@@ -111,6 +111,7 @@ import {
   jobLeader,
   moveLead,
   sensorOverride,
+  readSize,
   roomSettings,
   forceCommandQuestion,
   roomView,
@@ -2869,7 +2870,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   try {
-    store = openCarnetStore({ env, ...(options.clock ? { now: options.clock } : {}) });
+    store = openCarnetStore({
+      env,
+      machineSize: () => readSize(machine),
+      ...(options.clock ? { now: options.clock } : {}),
+    });
     catchUpJobs();
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);

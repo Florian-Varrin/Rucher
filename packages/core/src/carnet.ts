@@ -128,7 +128,7 @@ import {
 } from '@rucher/carnet';
 import { type SchedulerHost, startPlanStep } from './actions/plan-step.ts';
 import type { KindDefinition } from '@rucher/protocol';
-import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { type KindRegistry, loadKinds, type MachineSize, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
 import { endJob, type JobEndInput } from './job-end.ts';
 import { resolvedConfig } from './config.ts';
@@ -252,7 +252,14 @@ import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
-import { databasePath, processAlive, rm, rucherPaths, processMatches } from '@rucher/system';
+import {
+  databasePath,
+  machineSize,
+  processAlive,
+  rm,
+  rucherPaths,
+  processMatches,
+} from '@rucher/system';
 import { openCarnetFile } from './carnet-file.ts';
 import {
   type EventType,
@@ -605,6 +612,8 @@ const DETACHED_CAUSE = 'its session was detached';
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  // Absent, or giving nothing, the computer's own.
+  machineSize?: (() => MachineSize | undefined) | undefined;
 }
 
 export interface ClosedAgent extends Agent {
@@ -614,6 +623,7 @@ export interface ClosedAgent extends Agent {
 export class Carnet {
   readonly db: DatabaseSync;
   readonly env: NodeJS.ProcessEnv;
+  readonly machineSize: () => MachineSize;
   private readonly ctx: Ctx;
 
   constructor(
@@ -623,6 +633,7 @@ export class Carnet {
   ) {
     this.db = db;
     this.env = options.env ?? process.env;
+    this.machineSize = () => options.machineSize?.() ?? machineSize();
     this.ctx = {
       db,
       now: options.now ?? (() => new Date()),

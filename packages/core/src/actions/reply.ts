@@ -47,6 +47,7 @@ import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
 import type { ServerGesture } from './next.ts';
 import { jobLeader, startLeader } from '../orchestrator.ts';
+import { computedLimit } from '@rucher/config';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -785,7 +786,10 @@ function limitReply({ carnet, item, chosen }: Call): Done {
 
 function raiseReply({ carnet, item, chosen }: Call): Done {
   const accepted = chosen!.id === RAISE_OPTION.accept;
-  if (accepted) raisePoints(carnet.env, carnet.raiseProposals.last()!);
+  if (accepted) {
+    const computed = computedLimit(carnet.machineSize());
+    raisePoints(carnet.env, carnet.raiseProposals.last()!, computed);
+  }
   carnet.raiseProposals.answer(Number(item.id.split(':')[1]), accepted ? 'accepted' : 'refused');
   return { line: { to: toServer, text: chosen!.label } };
 }
