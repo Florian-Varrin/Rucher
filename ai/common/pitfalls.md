@@ -8,9 +8,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`harnesses` in `workspace.json` is not the on/off switch.** That key already holds per-harness workspace settings. The switch is `harness.<id>.enabled` in the global config.
 - **`harness` is a partial map.** A config that names only one harness is valid: `z.record` with an enum key would require every id.
 - **A provider token in the config is `env:NAME`.** The secret itself goes in `keys.json` beside `config.json`. An environment key is shown by the variable's name and is never copied into that file. Mode 600 does not keep an agent out: agents run as the same user, so the guard refuses a file-tool read of `keys.json`. A JSON error must not quote the source, or a key pasted into `config.json` without quotes would appear on the settings page.
-- **A broken `workspace.json` used to hide the workspace.** Readers now keep the last valid copy in the state folder. A workspace that has never loaded still disappears from the list.
+- **A `workspace.json` that cannot be read and has never loaded hides its workspace from the list.** Once it has loaded, the last valid copy in the state folder keeps it there.
 - **On Linux, Node's recursive `fs.watch` goes silent for a file replaced by a rename.** Settings saves that way (`writeFileAtomic`). The server watches the config folder, `workspaces`, each workspace folder, the `profiles`, `kinds`, `presets` and `rules` folders, each workspace `repos` folder and each repo folder, without recursive, and adds a folder that appears later. A folder deleted and made again can reuse its inode number: the watcher is closed and opened again when the inode or birth time changes, and a workspace no longer listed loses its watchers.
-- **`lenientSetting` used to fall back to defaults in silence** when a file was broken. It now takes the state folder and uses the last valid copy.
+- **`lenientSetting` without the state folder falls back to the default in silence** when `config.json` is broken. Pass `rucherPaths(env).state`, so that it reads the last valid copy.
 
 ## SQLite and migrations
 
