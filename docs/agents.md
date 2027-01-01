@@ -95,7 +95,7 @@ An agent that works in a worktree has a `deliver`: a level and a target, resolve
 | ------ | -------------------------------------------------------------------------------------------------------------- |
 | `main` | your checkout (the default)                                                                                    |
 | `own`  | the agent's own branch, never applied: the main commits there after your gesture, then pushes and opens the PR |
-| `task` | a task branch in an integration worktree, run by the Rucher server: an interactive session refuses it          |
+| `task` | the job's destination branch, in a server session: refused for a job without one, and never with `pr`          |
 
 Written `deliver: isolated` (a level on `main`) or `deliver: { level: pr, target: own }`. It resolves like `run`: the kind's `deliver` (`{ level: apply, target: main }` for `implement` and for a `free` agent with a worktree), then the [configuration](config.md) (`deliver.kinds.<kind>`, the nearest kind of its `extends` chain first, else `deliver`), then `deliver` at `agent_start` or `agent_promote`, which the main passes only when you name it. An agent without a worktree has none. `pr` on `main` and `apply` on `own` are refused.
 

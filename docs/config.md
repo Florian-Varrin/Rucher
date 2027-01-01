@@ -63,7 +63,7 @@ A write from the settings screen changes only its key and keeps the rest of the 
 **Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove`, `branches.prefix` and `autonomy.budget.timeout` act in the claude-code interface:**
 
 - a cold research or review gets its model from `run`;
-- an isolated agent's next steps follow its `deliver`, and target `task` is refused at launch, `bot`'s included;
+- an isolated agent's next steps follow its `deliver`, and target `task` is refused at launch for a job without a destination, `bot`'s included;
 - a fork keeps the main's model;
 - `agent_start` suggests `--cold` above `context.coldAbove`;
 - `ISOLATION_REQUIRED` names the agent's branch under `branches.prefix`;

@@ -11,11 +11,12 @@ import {
   worktreesDirectory,
 } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
-import type { WorkspaceProvider } from '../workspace-provider.ts';
+import type { Aim, WorkspaceProvider } from '../workspace-provider.ts';
 import { ApplyRefusal } from '../apply-provider.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
 import { resolveFor } from './deliver.ts';
+import { destinationFolder, destinationOf, takeDestination, takeIn } from './destination.ts';
 import { holdsSnapshot, mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
@@ -92,15 +93,18 @@ export function createAgentWorktree(
     baseCommit?: string | undefined;
     repo?: string | undefined;
     integrated?: boolean | undefined;
+    // The folder of the repo it starts from, when not the main one.
+    from?: string | undefined;
   },
 ): AgentWorktree {
   const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   const { branch, path } = worktreePlaceFor(carnet, session, input.name);
   refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${input.name}`, path));
   try {
+    const source = input.from ?? repo;
     const start =
-      input.baseCommit ?? (input.integrated ? integratedCommit(repo, carnet.env) : 'HEAD');
-    const base = git(repo, ['rev-parse', '--verify', `${start}^{commit}`]).trim();
+      input.baseCommit ?? (input.integrated ? integratedCommit(source, carnet.env) : 'HEAD');
+    const base = git(source, ['rev-parse', '--verify', `${start}^{commit}`]).trim();
     git(repo, ['worktree', 'add', '-b', branch, path, base]);
     return { path, branch, base, repo };
   } catch (error) {
@@ -310,7 +314,59 @@ function releaseSpace(
   return undefined;
 }
 
+function aim(
+  carnet: Carnet,
+  session: string,
+  { job, destination }: Parameters<WorkspaceProvider['aim']>[2],
+): Aim | undefined {
+  const held = job === undefined ? undefined : destinationOf(carnet.jobs.require(session, job));
+  if (!held) {
+    if (!destination) return undefined;
+    const placed =
+      job !== undefined &&
+      carnet.agents.list(session).find((agent) => agent.job === job && agent.isolatedSpace);
+    if (placed) {
+      throw new RucherError(
+        'INVALID_INPUT',
+        `${placed.name} already works for the main checkout in this job: launch in a new job to give it a destination`,
+      );
+    }
+  }
+  const taken = destination
+    ? takeDestination(carnet, held, destination)
+    : { destination: held!, discard: () => {} };
+  return {
+    name: taken.destination.name,
+    job,
+    data: taken.destination,
+    record(id) {
+      carnet.jobs.update(session, id, { destination: this.data });
+    },
+    discard: () => taken.discard(),
+  };
+}
+
+// The destination's folder in this repo, which takes the branch first when it is new to the job.
+function aimedFolder(carnet: Carnet, session: string, target: Aim, repo: string) {
+  const taken = takeIn(carnet, destinationOf({ destination: target.data })!, [repo]);
+  try {
+    const folder = destinationFolder(carnet, session, target.job, repo, taken.destination);
+    target.data = taken.destination;
+    return {
+      path: folder.path,
+      discard: () => {
+        folder.discard();
+        taken.discard();
+      },
+    };
+  } catch (error) {
+    taken.discard();
+    throw error;
+  }
+}
+
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
+  aim,
   sameRefusal: (carnet, session, one, other) =>
     sameReason(one, other, sessionLabel(carnet.sessions.require(session))),
   unapplied: unappliedWork,
@@ -328,16 +384,34 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
   },
   provide: (carnet, session, input) => {
     const definition = input.definition ?? carnet.kindDefinition(input.kind);
-    const target = resolveFor(carnet, definition, input.deliver).target;
-    const worktree = createAgentWorktree(carnet, session, {
-      ...input,
-      baseCommit: input.base,
-      integrated: input.integrated || target === 'main',
-    });
+    const { target } = resolveFor(carnet, definition, input.deliver, input.aim?.name);
+    const folder =
+      input.aim &&
+      aimedFolder(
+        carnet,
+        session,
+        input.aim,
+        worktreeRepo(carnet, session, input.name, input.kind, input.repo),
+      );
+    let worktree: AgentWorktree;
+    try {
+      worktree = createAgentWorktree(carnet, session, {
+        ...input,
+        baseCommit: input.base,
+        integrated: input.integrated || target !== 'own',
+        from: folder?.path,
+      });
+    } catch (error) {
+      folder?.discard();
+      throw error;
+    }
     return {
       path: worktree.path,
       data: { baseCommit: worktree.base, branch: worktree.branch },
-      discard: () => removeAgentWorktree(worktree),
+      discard: () => {
+        removeAgentWorktree(worktree);
+        folder?.discard();
+      },
     };
   },
   required: (carnet, session, input) => {

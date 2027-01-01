@@ -108,6 +108,10 @@ export function compactionText(agent: {
   return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
 }
 
+export function taskWithoutDestination(deliver: string, name: string): string {
+  return `deliver ${deliver} for ${name}: target task delivers to the job's destination and this job has none; give the job a destination, or pass deliver with target main or own`;
+}
+
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.

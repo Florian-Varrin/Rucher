@@ -289,6 +289,7 @@ export const CLEARABLE_LAUNCH_FIELDS = [
   'effort',
   'mission',
   'attachments',
+  'destination',
 ] as const;
 
 export const AgentCreateParamsSchema = z.object({

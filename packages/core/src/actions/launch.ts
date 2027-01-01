@@ -5,6 +5,7 @@ import {
   type LaunchBriefInput,
   LaunchBriefSchema,
   type DeliverInput,
+  type DestinationInput,
   type Effort,
   type LaunchSources,
   type Level,
@@ -15,7 +16,7 @@ import {
   type SpecLaunch,
   type MethodParams,
 } from '@rucher/protocol';
-import type { KindDefinition } from '@rucher/protocol';
+import { type KindDefinition, kindDefOf } from '@rucher/protocol';
 import { type Attachment, type AttachmentInput, type ProviderData, kindWord } from '@rucher/carnet';
 import {
   type Agent,
@@ -34,7 +35,7 @@ import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { reviewTargetRepos, reviewTargetText } from '../review-target.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
-import { findJob, jobOf } from '../jobs.ts';
+import { findJob, jobOf, joinedJob } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
 import type { StepRunHost } from '../step-run.ts';
 import {
@@ -73,11 +74,12 @@ import {
 } from '../chain-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
+import { destinationOf } from '../code/destination.ts';
 import { providerData } from '../code/provider-data.ts';
 import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime.ts';
 import { compactWhen, kindRoot } from '../notes.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
-import type { ProvidedWorkspace } from '../workspace-provider.ts';
+import type { Aim, ProvidedWorkspace } from '../workspace-provider.ts';
 import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
 import { refuseWithoutRepo } from '../no-repo.ts';
 import {
@@ -126,6 +128,8 @@ export interface CreateAgentInput {
   budget?: LaunchBriefInput['budget'];
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
+  // Where the job delivers, instead of the default.
+  destination?: DestinationInput | undefined;
   // The workspace repo the server makes the isolated space from, when there are several.
   repo?: string | undefined;
   // The agent this new one takes over from.
@@ -268,14 +272,63 @@ function refuseLeadFix(
   if (!about) throw new RucherError('INVALID_INPUT', LEAD_FIX);
 }
 
-// A workspace the server made for a launch that then failed goes with it.
-function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T): T {
+// What was made for a launch that then failed goes with it.
+function withSpace<T>(
+  aim: Aim | undefined,
+  provide: () => ProvidedWorkspace | undefined,
+  run: (made: ProvidedWorkspace | undefined) => T,
+): T {
+  let made: ProvidedWorkspace | undefined;
   try {
-    return run();
+    made = provide();
+    return run(made);
   } catch (error) {
-    workspace?.discard();
+    made?.discard();
+    aim?.discard();
     throw error;
   }
+}
+
+// Where a launch in this job delivers. A destination that cannot be honoured is refused before
+// anything is written, never ignored.
+function aimFor(
+  carnet: Carnet,
+  session: string,
+  {
+    job,
+    destination,
+    definition,
+    isolated,
+    baseCommit,
+  }: {
+    job: number | undefined;
+    destination?: DestinationInput | undefined;
+    definition: KindDefinition;
+    isolated?: string | false | undefined;
+    baseCommit?: string | undefined;
+  },
+): Aim | undefined {
+  const held = job !== undefined && carnet.jobs.require(session, job).destination;
+  if (!destination && !held) return undefined;
+  const needed = WORKSPACE_PROVIDER.needed(definition);
+  const path = typeof isolated === 'string';
+  if (!runsAgents(carnet, session)) {
+    if (!destination && !needed && !path) return undefined;
+    throw new RucherError('INVALID_INPUT', 'A destination needs the agents of a server session');
+  }
+  const elsewhere =
+    path || (needed && isolated === false)
+      ? 'isolated'
+      : needed && baseCommit
+        ? 'base_commit'
+        : undefined;
+  if (elsewhere) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      `The job has its own destination, which the server starts the agent from: leave ${elsewhere} out`,
+    );
+  }
+  return WORKSPACE_PROVIDER.aim(carnet, session, { job, destination });
 }
 
 function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
@@ -313,6 +366,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     budget: input.budget ?? stored.budget,
     attachments: input.attachments ?? stored.attachments,
     deliver: input.deliver ?? stored.deliver,
+    destination: input.destination ?? stored.destination,
     level: input.level ?? stored.level,
     repo: input.repo ?? stored.repo,
     cold: input.cold ?? (mode === 'cold' ? true : undefined),
@@ -382,14 +436,32 @@ export function create(
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
-  let made: ProvidedWorkspace | undefined;
-  if (named.isolated === undefined && WORKSPACE_PROVIDER.needed(definition)) {
+  const chainJob = chainStart && 'job' in chainStart.chain ? chainStart.chain.job : undefined;
+  const said = launchSubject(carnet, session, named, definition, chainJob, byLead);
+  const aim = aimFor(carnet, session, {
+    job: joinedJob(carnet, session, {
+      job: chainJob ?? named.job,
+      name: named.name,
+      task,
+      previous: chainStart?.previous,
+      origin: named.origin,
+      target: said.subject.target,
+      attachments: said.attachments,
+    }),
+    destination: named.destination,
+    definition,
+    isolated: named.isolated,
+    baseCommit: named.baseCommit,
+  });
+  const provide = () => {
+    if (named.isolated !== undefined || !WORKSPACE_PROVIDER.needed(definition)) return undefined;
     const place = {
       name: named.name,
       kind,
       base: named.baseCommit,
       repo: named.repo,
       deliver: named.deliver,
+      aim,
     };
     if (!server) {
       throw new RucherError(
@@ -397,9 +469,9 @@ export function create(
         WORKSPACE_PROVIDER.required(carnet, session, place),
       );
     }
-    made = WORKSPACE_PROVIDER.provide(carnet, session, place);
-  }
-  return withWorkspace(made, () => {
+    return WORKSPACE_PROVIDER.provide(carnet, session, place);
+  };
+  return withSpace(aim, provide, (made) => {
     const created = createAgent(carnet, session, named, {
       kind,
       definition,
@@ -407,9 +479,12 @@ export function create(
       preset,
       isolatedSpace: made?.path ?? (named.isolated || undefined),
       providerData: providerData(made?.data, named.baseCommit),
+      destination: aim?.name,
       server,
       byLead,
+      said,
     });
+    aim?.record(created.agent.job!);
     // Its own findings attachment may have marked it already.
     if (
       named.proposal !== undefined &&
@@ -445,6 +520,28 @@ function specLaunch(
   return { job, mission: [specMission(job), input.mission?.trim()].filter(Boolean).join('\n\n') };
 }
 
+// What the launch is about: its documents, and its target as the server reads it.
+function launchSubject(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  definition: KindDefinition,
+  chainJob: number | undefined,
+  byLead: boolean,
+) {
+  const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
+  const subject = byLead
+    ? subjectOf(
+        carnet,
+        session,
+        chainJob ?? (input.job === undefined ? undefined : findJob(carnet, session, input.job)),
+        input.target,
+        definition,
+      )
+    : { target: input.target, refs: [], said: false };
+  return { attachments, specRefs, subject };
+}
+
 function createAgent(
   carnet: Carnet,
   session: string,
@@ -455,29 +552,24 @@ function createAgent(
     chainStart: ReturnType<typeof planChainStart>;
     isolatedSpace: string | undefined;
     providerData: ProviderData | undefined;
+    // The name of the job's destination.
+    destination?: string | undefined;
     server: boolean;
     preset?: LaunchPreset | undefined;
     // The one a new agent takes over with its predecessor's work.
     carried?: PresetSnapshot | undefined;
     refs?: readonly string[] | undefined;
     byLead?: boolean | undefined;
+    said?: ReturnType<typeof launchSubject> | undefined;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
   const { kind, definition, chainStart, preset } = resolved;
   const spec = specLaunch(carnet, session, input, definition);
   if (spec) input = { ...input, mission: spec.mission };
-  const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
   const chainJob = chainStart && 'job' in chainStart.chain ? chainStart.chain.job : undefined;
-  const subject = resolved.byLead
-    ? subjectOf(
-        carnet,
-        session,
-        chainJob ?? (input.job === undefined ? undefined : findJob(carnet, session, input.job)),
-        input.target,
-        definition,
-      )
-    : { target: input.target, refs: [], said: false };
+  const { attachments, specRefs, subject } =
+    resolved.said ?? launchSubject(carnet, session, input, definition, chainJob, !!resolved.byLead);
   input = { ...input, target: subject.target };
   const refs = [...(resolved.refs ?? []), ...subject.refs, ...specRefs];
   refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
@@ -488,6 +580,7 @@ function createAgent(
     definition,
     resolved.isolatedSpace,
     input.deliver,
+    resolved.destination,
   );
   // A step's loop sends back to its target, whatever the kind asks of one.
   const targeted = kindDef.target === 'required' || (!!chainStart && !!step?.loop);
@@ -688,25 +781,36 @@ export function startInSpace(
   },
 ): { agent: Agent; discard: () => void } {
   const { name, definition, deliver } = input;
-  const made = WORKSPACE_PROVIDER.needed(definition)
-    ? WORKSPACE_PROVIDER.provide(carnet, session, {
-        name,
-        kind: definition.name,
-        definition,
-        repo: input.repo(),
-        deliver,
-      })
-    : undefined;
-  const agent = withWorkspace(made, () =>
-    carnet.agents.start(session, {
+  const { job } = input.agent;
+  const aim = aimFor(carnet, session, { job: job ?? undefined, definition });
+  const provide = () =>
+    WORKSPACE_PROVIDER.needed(definition)
+      ? WORKSPACE_PROVIDER.provide(carnet, session, {
+          name,
+          kind: definition.name,
+          definition,
+          repo: input.repo(),
+          deliver,
+          aim,
+        })
+      : undefined;
+  return withSpace(aim, provide, (made) => {
+    const agent = carnet.agents.start(session, {
       ...input.agent,
       name,
-      kindDef: withDeliver(carnet, name, definition, made?.path, deliver),
+      kindDef: withDeliver(carnet, name, definition, made?.path, deliver, aim?.name),
       isolatedSpace: made?.path,
       providerData: providerData(made?.data, undefined),
-    }),
-  );
-  return { agent, discard: () => made?.discard() };
+    });
+    aim?.record(agent.job!);
+    return {
+      agent,
+      discard: () => {
+        made?.discard();
+        aim?.discard();
+      },
+    };
+  });
 }
 
 export interface PromoteResult {
@@ -811,6 +915,7 @@ export function promote(
     );
   }
   const reviewed = reviewedSpace(carnet, session, current, definition, given);
+  if (reviewed) requireSameDestination(carnet, session, current, reviewed.reviewed);
   const space = reviewed?.isolatedSpace ?? (given.isolated || current.isolatedSpace);
   refuseSpaceOutsideCopy(carnet, name, space);
   const input = reviewed
@@ -820,6 +925,18 @@ export function promote(
     definition && input.isolated === undefined && !current.isolatedSpace
       ? WORKSPACE_PROVIDER.needed(definition)
       : false;
+  // A promotion that keeps its kind can still be given another space or base.
+  const respaced =
+    given.isolated !== undefined || given.baseCommit ? kindDefOf(current) : undefined;
+  const aimed = definition ?? respaced;
+  const aim =
+    aimed &&
+    aimFor(carnet, session, {
+      job: current.job ?? undefined,
+      definition: aimed,
+      isolated: given.isolated,
+      baseCommit: given.baseCommit,
+    });
   if (startsNew && needsSpace && !server) {
     throw new RucherError(
       'ISOLATION_REQUIRED',
@@ -830,7 +947,7 @@ export function promote(
       }),
     );
   }
-  const made =
+  const provide = () =>
     server && needsSpace
       ? WORKSPACE_PROVIDER.provide(carnet, session, {
           name: newName,
@@ -838,15 +955,27 @@ export function promote(
           definition,
           base: input.baseCommit,
           deliver: input.deliver,
+          aim,
           ...fromReviewed(carnet, current, input.repo),
         })
       : undefined;
-  return withWorkspace(made, () => {
+  return withSpace(aim, provide, (made) => {
     if (givesPlan) carnet.steps.dropPlan(current.id);
     const placed = made ? { ...input, isolated: made.path, providerData: made.data } : input;
     const result = startsNew
-      ? promoteAsNew(carnet, session, current, newName, placed, definition!, step, server)
-      : promoteAgent(carnet, session, current, placed, definition, server);
+      ? promoteAsNew(
+          carnet,
+          session,
+          current,
+          newName,
+          placed,
+          definition!,
+          step,
+          server,
+          aim?.name,
+        )
+      : promoteAgent(carnet, session, current, placed, definition, server, aim?.name);
+    if (current.job !== null) aim?.record(current.job);
     if (!reviewed) return result;
     carnet.steps.hand(reviewed.reviewed.id, result.agent.id);
     // One agent carries an isolated space to its apply: the reviewed one hands it over.
@@ -858,6 +987,22 @@ export function promote(
     const close = server ? [{ type: 'close' as const, agent: dropped.id }] : [];
     return { ...result, handedOver: dropped.name, effects: [...close, ...result.effects] };
   });
+}
+
+// A worktree holds the work of one destination, the main checkout being one.
+function requireSameDestination(
+  carnet: Carnet,
+  session: string,
+  current: Agent,
+  reviewed: Agent,
+): void {
+  const of = ({ job }: Agent) =>
+    job === null ? undefined : destinationOf(carnet.jobs.require(session, job))?.name;
+  if (of(current) === of(reviewed)) return;
+  throw new RucherError(
+    'INVALID_INPUT',
+    `${current.name} cannot take the worktree of ${reviewed.name}, whose job delivers elsewhere: promote in the job of ${reviewed.name}`,
+  );
 }
 
 // An agent that reviewed the job or a range goes on from what the checkout holds, in the repo it
@@ -914,6 +1059,7 @@ function promoteAgent(
   input: PromoteInput,
   definition: KindDefinition | undefined,
   server: boolean,
+  destination: string | undefined,
 ): PromoteResult {
   const { name } = current;
   // A promotion keeps the isolated space it had: false only spares asking for a new one.
@@ -926,6 +1072,7 @@ function promoteAgent(
       definition,
       definition.access.includes('isolated') ? isolatedSpace : undefined,
       input.deliver,
+      destination,
     );
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
@@ -1060,6 +1207,7 @@ function promoteAsNew(
   definition: KindDefinition,
   step: RunStep | undefined,
   server: boolean,
+  destination: string | undefined,
 ): PromoteResult {
   const isolatedSpace = input.isolated || current.isolatedSpace || undefined;
   const asked = carnet.agents.taskBrief(current);
@@ -1114,6 +1262,7 @@ function promoteAsNew(
       chainStart: undefined,
       isolatedSpace,
       providerData: keptData,
+      destination,
       server,
       carried: carnet.agents.preset(current.id),
       refs: asked.refs,

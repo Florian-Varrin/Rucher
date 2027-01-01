@@ -2045,6 +2045,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
               : undefined,
           then: params.then,
           job: params.job,
+          destination: params.destination,
           target: params.target,
           baseCommit: params.baseCommit,
           isolated: params.isolated,

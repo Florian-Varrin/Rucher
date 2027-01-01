@@ -1,5 +1,5 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import type { Deliver, DeliverInput, KindDefinition } from '@rucher/protocol';
+import type { Deliver, DeliverInput, DestinationInput, KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 
 export interface WorkspaceInput {
@@ -13,6 +13,18 @@ export interface WorkspaceInput {
   integrated?: boolean | undefined;
   // What the launch says of how far the space goes.
   deliver?: DeliverInput | undefined;
+  // Where the job delivers, when not the default: the space starts from there.
+  aim?: Aim | undefined;
+}
+
+export interface Aim {
+  readonly name: string;
+  readonly job: number | undefined;
+  // What the domain keeps on the job.
+  data: ProviderData;
+  record(job: number): void;
+  // Takes back what was made for it when the launch fails.
+  discard(): void;
 }
 
 export interface ProvidedWorkspace {
@@ -28,6 +40,13 @@ export interface WorkspaceProvider {
   needed(definition: KindDefinition): boolean;
   // How far the space of an agent launched now would go; undefined without one.
   delivery(carnet: Carnet, definition: KindDefinition): Deliver | undefined;
+  // Where a launch in this job delivers, what is said added to what the job holds; undefined for the
+  // default. Throws when it cannot be honoured.
+  aim(
+    carnet: Carnet,
+    session: string,
+    input: { job?: number | undefined; destination?: DestinationInput | undefined },
+  ): Aim | undefined;
   // Throws what provide would refuse, without making anything.
   check(carnet: Carnet, session: string, input: WorkspaceInput): void;
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;

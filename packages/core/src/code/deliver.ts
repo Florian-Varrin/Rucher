@@ -8,7 +8,7 @@ import {
 import type { KindDefinition } from '@rucher/protocol';
 import { type Agent, deliverOf } from '@rucher/carnet';
 import { type ConfigLevels, kindBases, resolveDeliver } from '@rucher/config';
-import type { Delivery } from '@rucher/render';
+import { type Delivery, taskWithoutDestination } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { configLevels } from '../config.ts';
 import { currentBranch, holdsSnapshot, mainBranch } from './git-branches.ts';
@@ -19,15 +19,21 @@ export function resolveFor(
   carnet: Carnet,
   kindDef: KindDefinition,
   launch: DeliverInput | undefined,
+  destination?: string,
 ): Deliver {
+  // A job with a destination never delivers to the main checkout.
+  const aimed = (deliver: Deliver): Deliver =>
+    destination && deliver.target === 'main' ? { ...deliver, target: 'task' } : deliver;
   const resolve = (config?: Omit<ConfigLevels, 'session'>) =>
-    resolveDeliver({
-      kind: kindDef.name,
-      bases: kindBases(carnet.kinds(), kindDef.name),
-      kindDefault: kindDef.deliver,
-      launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
-      config,
-    }).value;
+    aimed(
+      resolveDeliver({
+        kind: kindDef.name,
+        bases: kindBases(carnet.kinds(), kindDef.name),
+        kindDefault: kindDef.deliver,
+        launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
+        config,
+      }).value,
+    );
   // A verification reads the integrated state: the configured default does not move it.
   if (kindDef.root === 'verify') return resolve();
   try {
@@ -46,6 +52,7 @@ export function withDeliver(
   kindDef: KindDefinition,
   worktree: string | undefined,
   launch: DeliverInput | undefined,
+  destination?: string,
 ): KindDefinition {
   const { deliver: _, ...rest } = kindDef;
   if (!worktree) {
@@ -57,11 +64,14 @@ export function withDeliver(
     }
     return rest;
   }
-  const value = resolveFor(carnet, kindDef, launch);
-  if (value.target === 'task') {
+  const value = resolveFor(carnet, kindDef, launch, destination);
+  if (value.target === 'task' && !destination) {
+    throw new RucherError('DELIVER_UNAVAILABLE', taskWithoutDestination(deliverText(value), name));
+  }
+  if (value.target === 'task' && value.level === 'pr') {
     throw new RucherError(
       'DELIVER_UNAVAILABLE',
-      `deliver ${deliverText(value)} for ${name}: target task needs the Rucher server's integration worktree; pass deliver with target main or own`,
+      `deliver ${deliverText(value)} for ${name}: no pull request is opened from a destination; pass level commit, or target own`,
     );
   }
   if (value.target === 'own' && holdsSnapshot(worktree)) {
@@ -70,7 +80,7 @@ export function withDeliver(
       `deliver ${deliverText(value)} for ${name}: its worktree starts from your uncommitted work, which its branch would publish; deliver it to main, or launch a new agent`,
     );
   }
-  const base = value.target === 'own' ? mainBranch(worktree) : undefined;
+  const base = value.target === 'own' ? (destination ?? mainBranch(worktree)) : undefined;
   return { ...rest, deliver: base ? { ...value, base } : value };
 }
 
