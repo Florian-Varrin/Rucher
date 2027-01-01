@@ -6,7 +6,7 @@ import {
   EFFORTS,
   QUESTION_TOOL,
   ChainStepSchema,
-  LevelSchema,
+  LoadSchema,
   type Deliver,
   type DeliverLevel,
   type DeliverTarget,
@@ -278,8 +278,8 @@ function budgetInput(words: string | undefined): LaunchBrief['budget'] {
 const launchFields = {
   name: agentName.describe('Short, no path or kind word'),
   task: z.string().min(1).describe('One-line task given to fork'),
-  kind: z.string().min(1).optional().describe('Kind: research, plan, implement, review, free…'),
-  then: z.array(ChainStepSchema).optional().describe('With kind: next steps, fixed now'),
+  kind: z.string().min(1).optional().describe('research, plan, implement, review, free…'),
+  then: z.array(ChainStepSchema).optional().describe('With kind: fixed next steps'),
   target: z.string().optional().describe('Agent name or main[:<range>]'),
   job: z
     .union([z.number().int(), z.string().min(1)])
@@ -292,7 +292,7 @@ const launchFields = {
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
   person: z.literal(true).optional().describe('Person named the run'),
   effort: z.enum(EFFORTS).optional(),
-  level: LevelSchema.optional().describe('1 light to 4 heaviest'),
+  load: LoadSchema.optional(),
   // Checked at launch: a full schema would not fit the tools' budget.
   spec: z.unknown().optional(),
   mission: z.string().optional().describe('Goal. Required if cold'),
@@ -333,7 +333,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     fork: args.fork,
     ...ownerRun(args),
     effort: args.effort,
-    level: args.level,
+    level: args.load,
     mission: args.mission,
     why: args.why,
     done: args.done,
@@ -425,7 +425,7 @@ const proposalSchema = z.object({
   harness: z.enum(HARNESSES).optional(),
   person: z.literal(true).optional().describe('Person named the run'),
   effort: z.enum(EFFORTS).optional(),
-  level: LevelSchema.optional(),
+  load: LoadSchema.optional(),
   repo,
   then: launchFields.then,
   target: launchFields.target,
@@ -451,7 +451,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     harness: args.harness,
     person: args.person,
     effort: args.effort,
-    level: args.level,
+    level: args.load,
     repo: args.repo,
     mission: args.mission,
     why: args.why,
@@ -559,7 +559,7 @@ const planSave = defineTool({
   schema: z.object({
     name: agentName,
     content: z.string().min(1),
-    base: z.number().int().min(0).describe('Version edited; 0 or older returns current plan'),
+    base: z.number().int().min(0).describe('Version edited; 0 or old: current plan'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     try {

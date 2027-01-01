@@ -157,6 +157,7 @@ const launched: Record<string, Rule> = {
   harness: free,
   person: free,
   effort: free,
+  load: free,
   level: free,
   repo: free,
 };

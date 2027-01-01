@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { RucherError, type RunPair, RunPairSchema } from '@rucher/protocol';
+import {
+  LEVEL_WORDS,
+  LoadSchema,
+  RucherError,
+  type RunPair,
+  RunPairSchema,
+} from '@rucher/protocol';
 import { unsafeStepText } from '@rucher/render';
 import { isMap, isScalar, isSeq, type Node, type Pair, type Scalar, type YAMLMap } from 'yaml';
 import type { RunField } from './plan-check.ts';
@@ -188,7 +194,7 @@ function splicesOf(
 }
 
 interface Read {
-  root: { steps: { run?: unknown }[] };
+  root: { steps: Record<string, unknown>[] };
   index: number;
   step: YAMLMap;
 }
@@ -210,6 +216,15 @@ function readStep(block: StepsBlock, id: string): Read | undefined {
   }
 }
 
+// From the end, so that no splice moves another.
+const spliced = (content: string, splices: readonly Splice[]): string =>
+  [...splices]
+    .sort((a, b) => b.from - a.from)
+    .reduce(
+      (text, splice) => text.slice(0, splice.from) + splice.text + text.slice(splice.to),
+      content,
+    );
+
 // The block's data, the run of the step at `index` read in any of its forms.
 function meaning({ root, index }: Pick<Read, 'root' | 'index'>): unknown {
   const steps = root.steps.map((step, at) =>
@@ -218,15 +233,11 @@ function meaning({ root, index }: Pick<Read, 'root' | 'index'>): unknown {
   return { ...root, steps };
 }
 
-/**
- * The plan's text with one field of a step's run written, or removed with a null value. Only the
- * lines of that setting change; refused when the way the step is written does not allow it.
- */
-export function editStepRun(
+// Writes one setting of a step into the text, then reads it back: nothing else may differ.
+function editStep(
   content: string,
   id: string,
-  field: RunField,
-  value: string | null,
+  change: (source: Source, read: Read, data: Record<string, unknown>) => Splice[] | undefined,
 ): string {
   const block = planBlock(content);
   const read = block && readStep(block, id);
@@ -240,23 +251,12 @@ export function editStepRun(
     if (!own(step) || step.items.some(({ key }) => !isScalar(key) || key.value === '<<')) {
       throw new Unsafe(at);
     }
-    const written = root.steps[index]!.run;
-    const current = written === undefined ? {} : RunPairSchema.safeParse(written).data;
-    if (!current) throw new Unsafe(at);
-    const next: Record<string, unknown> = { ...current };
-    if (value === null) delete next[field];
-    else next[field] = value;
-    const splice = splicesOf(source, content, step, field, value, next as RunPair);
-    if (!splice) return content;
-    const result = content.slice(0, splice.from) + splice.text + content.slice(splice.to);
-
-    // What was written is read back: nothing but the asked setting may differ.
+    const expected = structuredClone(root);
+    const splices = change(source, read, expected.steps[index]!);
+    if (!splices) return content;
+    const result = spliced(content, splices);
     const after = planBlock(result);
     const found = after && readStep(after, id);
-    const expected = structuredClone(root);
-    const changed = expected.steps[index]!;
-    if (Object.keys(next).length === 0) delete changed.run;
-    else changed.run = next;
     if (!found || !isDeepStrictEqual(meaning(found), meaning({ root: expected, index }))) {
       throw new Unsafe(at);
     }
@@ -269,4 +269,114 @@ export function editStepRun(
     const line = block.line + source.at(offset).line + 1;
     throw new RucherError('INVALID_INPUT', unsafeStepText(id, line));
   }
+}
+
+/**
+ * The plan's text with one field of a step's run written, or removed with a null value. Only the
+ * lines of that setting change; refused when the way the step is written does not allow it.
+ */
+export function editStepRun(
+  content: string,
+  id: string,
+  field: RunField,
+  value: string | null,
+): string {
+  return editStep(content, id, (source, { root, index, step }, data) => {
+    const written = root.steps[index]!['run'];
+    const current = written === undefined ? {} : RunPairSchema.safeParse(written).data;
+    if (!current) throw new Unsafe(rangeOf(step)[0]);
+    const next: Record<string, unknown> = { ...current };
+    if (value === null) delete next[field];
+    else next[field] = value;
+    const splice = splicesOf(source, content, step, field, value, next as RunPair);
+    if (!splice) return undefined;
+    if (Object.keys(next).length === 0) delete data['run'];
+    else data['run'] = next;
+    return [splice];
+  });
+}
+
+const isPlain = (node: unknown): boolean => (node as Scalar).type === 'PLAIN';
+
+const loadPairs = (step: YAMLMap): Pair[] =>
+  ['load', 'level'].flatMap((key) => pairOf(step, key) ?? []);
+
+// `load: <word>` over the key and value of a load written either way.
+function writeLoad(source: Source, pair: Pair, word: string): Splice[] {
+  const key = pair.key as Scalar;
+  // As in `{"level":4}`, where a bare word would not read as a value.
+  const against = rangeOf(pair.value)[0] === rangeOf(key)[1] + 1;
+  const bare = against ? JSON.stringify(word) : word;
+  return [
+    ...(key.value === 'load' ? [] : [replaceValue(source, key, requote(key, 'load'))]),
+    replaceValue(source, pair.value, isPlain(pair.value) ? bare : requote(pair.value, word)),
+  ];
+}
+
+/** As `editStepRun`, for the load of a step: a word, or null to leave it out. */
+export function editStepLoad(content: string, id: string, value: string | null): string {
+  const level = value === null ? undefined : LoadSchema.safeParse(value);
+  if (level && !level.success) {
+    throw new RucherError('INVALID_INPUT', level.error.issues[0]!.message);
+  }
+  const word = level && LEVEL_WORDS[level.data];
+  return editStep(content, id, (source, { step }, data) => {
+    const pairs = loadPairs(step);
+    if (pairs.length > 1) throw new Unsafe(rangeOf(step)[0]);
+    const [pair] = pairs;
+    if (word === undefined && !pair) return undefined;
+    delete data['level'];
+    delete data['load'];
+    if (word === undefined) return [removeKey(source, content, step, pair!)];
+    data['load'] = word;
+    if (pair) return writeLoad(source, pair, word);
+    const after = pairOf(step, 'kind') ?? pairOf(step, 'preset') ?? pairOf(step, 'id');
+    if (!after) throw new Unsafe(rangeOf(step)[0]);
+    return [addKey(source, step, after, `load: ${word}`)];
+  });
+}
+
+/**
+ * The plan's text with the load of every step in words, under `load`. A step whose load cannot be
+ * rewritten alone stays as written, and so does a text whose steps cannot be read.
+ */
+export function loadsInWords(content: string): string {
+  const block = planBlock(content);
+  if (!block?.closed || block.document.errors.length > 0) return content;
+  const root = block.document.contents;
+  const list = isMap(root) ? pairOf(root, 'steps')?.value : undefined;
+  if (!isSeq(list)) return content;
+  let data: Read['root'];
+  try {
+    data = block.document.toJS() as Read['root'];
+  } catch {
+    return content;
+  }
+  const source = sourceOf(content, block);
+  const splices: Splice[] = [];
+  for (const [index, step] of list.items.entries()) {
+    if (!isMap(step) || !own(step)) continue;
+    const [pair, other] = loadPairs(step);
+    if (!pair || other) continue;
+    const key = (pair.key as Scalar).value as 'load' | 'level';
+    const written = data.steps[index]![key];
+    // `level` takes a number only: a word there is for the check to report.
+    const level = LoadSchema.safeParse(written);
+    if (!level.success || (key === 'level' && typeof written !== 'number')) continue;
+    const word = LEVEL_WORDS[level.data];
+    if (key === 'load' && written === word) continue;
+    try {
+      splices.push(...writeLoad(source, pair, word));
+    } catch (error) {
+      if (error instanceof Unsafe) continue;
+      throw error;
+    }
+    delete data.steps[index]![key];
+    data.steps[index]!['load'] = word;
+  }
+  if (splices.length === 0) return content;
+  const result = spliced(content, splices);
+  const after = planBlock(result);
+  if (!after || after.document.errors.length > 0) return content;
+  return isDeepStrictEqual(after.document.toJS(), data) ? result : content;
 }

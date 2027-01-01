@@ -32,7 +32,7 @@ produces: [findings] # a fixed list, { declared: [report, plan] } or { declared:
 supervisor: [triage] # gestures awaited, in order: read, question, plan, apply, triage
 then: [resume source, inject, none] # next steps, the first is the default
 deliver: { level: apply, target: main } # isolated kinds: how far the code goes
-level: 3 # 1 to 4: the load of its agents, else 1 read-only and 2 isolated
+level: 3 # 1 (light) to 4 (very heavy): its agents' load, else 1 read-only and 2 isolated
 ---
 
 You review the worktree for security: injections, secrets, authorization…
@@ -163,7 +163,7 @@ In a session run in a terminal, the main agent chains the steps in plain languag
 
 A research is worth launching on its own before the plan when it brings something: once injected, a forked plan gets its report with the discussion.
 
-In the app, a [preset](presets.md) saves how to start such a path, and a plan's [steps](server/jobs.md#job-steps) fix it before you approve them.
+In the app, a [preset](presets.md) saves how to start such a path, and a plan's [steps](server/jobs.md#job-steps) fix it before you approve them. A plan step, a launch and a launch proposal say the [load](server/limits.md#levels) of an agent as `load`: `light`, `medium`, `heavy` or `very heavy`.
 
 ### Steps fixed at launch
 

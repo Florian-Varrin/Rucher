@@ -543,3 +543,16 @@ test('agent_start stores a mission and doc attachments that ref_list and agent_b
     ).text,
   ).toContain('INVALID_REFERENCE');
 });
+
+test('a load is taken as a word or a number, the former level key too', async () => {
+  const start = (name: string, fields: Record<string, unknown>) =>
+    call('agent_start', { name, task: 't', kind: 'research', ...fields });
+  await start('word', { load: 'very heavy' });
+  await start('number', { load: 3 });
+  await start('former', { level: 3 });
+  expect(
+    ['word', 'number', 'former'].map((name) => carnet.agents.get(SESSION, name)!.level),
+  ).toEqual([4, 3, 3]);
+  expect((await start('wrong', { level: 5 })).text).toContain('a load is light');
+  expect((await start('both', { load: 'light', level: 3 })).text).toContain('give only load');
+});

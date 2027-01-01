@@ -95,7 +95,7 @@ test("a plan step's level comes before its preset's and its kind's", () => {
 
 test('a plan step with a wrong level is a problem of that field', () => {
   expect(step({ kind: 'research', level: '2' }).problems).toEqual([
-    { step: 's1', field: 'level', message: 'a level is 1, 2, 3 or 4' },
+    { step: 's1', field: 'level', message: 'a load is light, medium, heavy or very heavy' },
   ]);
 });
 
@@ -117,8 +117,10 @@ test('whoever plans or launches in a server session is told the levels', () => {
   const { carnet } = serverSession();
   carnet.agents.create(SESSION, { name: 'a', task: 't', kind: 'plan' });
   carnet.agents.create(SESSION, { name: 'b', task: 't', kind: 'research' });
-  expect(renderBrief(carnet.brief(SESSION, 'a'))).toContain('## Levels');
-  expect(renderBrief(carnet.brief(SESSION, 'b'))).not.toContain('## Levels');
+  expect(renderBrief(carnet.brief(SESSION, 'a'))).toContain('## Loads');
+  expect(renderBrief(carnet.brief(SESSION, 'b'))).not.toContain('## Loads');
   const session = carnet.sessions.require(SESSION);
-  expect(assemblePrompt(null, session, carnet.env).text).toContain('1. Light:');
+  expect(assemblePrompt(null, session, carnet.env).text).toContain(
+    '- light: reads and edits files.',
+  );
 });

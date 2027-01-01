@@ -27,7 +27,7 @@ steps:
   - id: s1
     title: Cache client
     kind: implement
-    level: 2
+    load: medium
     brief:
       goal: One cache client shared by the search routes
       why: Each route opens its own connection, and load passes the limit
@@ -37,7 +37,7 @@ steps:
     kind: review
     target: s1
     loop: { back: s1, rounds: 3, exhausted: promote implement }
-    level: 1
+    load: light
     brief:
       goal: Find what is wrong in the cache client
       why: Every search route will rest on it
@@ -53,14 +53,14 @@ steps:
 - A verify's brief says which it is: a part, the suite of a wave, or the final check. A step written below a `verify` one, that waits for a step it waits for, has to wait for it too.
 - **`loop`,** on the second step of a pair: what it returns goes back to `back`, at most `rounds` times. With items still open then, `exhausted: promote implement` has its agent fix them; without `exhausted` they go to the human. A `target: job` or `main:` step has no agent to send back to: its loop needs `exhausted`, or leave it out.
 - **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: `preset` when it names one, else `kind` with the `run` it gives; in both cases the `loop` and `mode` it gives. Leave out what neither says: it is resolved at launch.
-- **`level`:** from "Levels" in your brief, on every step, except one with a `preset`, unless its level is known to differ.
+- **`load`:** from "Loads" in your brief, on every step, except one with a `preset`, unless its load is known to differ.
 - **`repos`:** the repos of the workspace the step changes, by name; give it when the workspace has several.
 - A step starts cold, on its brief alone, unless it or its preset says `mode: fork`.
 
 The block is checked when saved:
 
 - One block.
-- A step takes only `id`, `title`, `kind` or `preset` (exactly one, existing), `run` (`harness`, `model`, `effort`), `mode` (`fork`, `cold`), `level` (1 to 4), `repos`, `deps`, `target`, `continue`, `loop` (`back`, `rounds`, `exhausted`), `deliver` and `brief` (`goal`, `why`, `done`, `budget` with `tokens` and `timeout`, `refs`).
+- A step takes only `id`, `title`, `kind` or `preset` (exactly one, existing), `run` (`harness`, `model`, `effort`), `mode` (`fork`, `cold`), `load` (`light`, `medium`, `heavy`, `very heavy`), `repos`, `deps`, `target`, `continue`, `loop` (`back`, `rounds`, `exhausted`), `deliver` and `brief` (`goal`, `why`, `done`, `budget` with `tokens` and `timeout`, `refs`).
 - `id`: letters, digits, `-` and `_`, starting with a letter or digit, unique, not `job` or `main`.
 - `deps`, `target`, `continue` and `loop.back` name other steps (`target` may also be `job` or `main:<range>`), and no chain of them comes back to its start.
 - A kind that works on a target, as review, needs `target`; the others take none.

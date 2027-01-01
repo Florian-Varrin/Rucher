@@ -51,6 +51,41 @@ test('a plan without a steps block has neither steps nor problems', () => {
   expect(check('```yaml\nentries: []\n```\n')).toEqual({});
 });
 
+test('a load is read as its word or its number, under either key', () => {
+  const { steps, problems } = check(
+    plan(
+      step('id: s1, kind: implement, load: very heavy'),
+      step('id: s2, kind: implement, load: 3'),
+      step('id: s3, kind: implement, level: 3'),
+    ),
+  );
+  expect(problems).toBeUndefined();
+  expect(steps!.map(({ step: written, level }) => [written.level, level])).toEqual([
+    [4, 4],
+    [3, 3],
+    [3, 3],
+  ]);
+});
+
+test.each([
+  ['load: huge', 'load', 'write load: light, medium, heavy or very heavy'],
+  ['level: 5', 'level', 'write load: light, medium, heavy or very heavy'],
+  ['load: heavy, level: 3', 'level', 'remove level'],
+])('%s is a problem', (written, field, fix) => {
+  const { problems } = check(plan(step(`id: s1, kind: implement, ${written}`)));
+  expect(problems).toMatchObject([{ step: 's1', field, fix }]);
+  expect(problems![0]!.message).toContain('load');
+});
+
+test('both keys with a wrong one are told at once, with the rules between fields', () => {
+  const { problems } = check(
+    plan(step('id: s1, kind: review, load: huge, level: 2, mode: fork, continue: s1')),
+  );
+  expect(problems!.map(({ field }) => field)).toEqual(
+    expect.arrayContaining(['load', 'level', 'mode']),
+  );
+});
+
 const WRONG: [string, string, string | null, string][] = [
   ['broken YAML', plan(here('  - { id: s1, title: [ }')), null, 'steps'],
   ['steps not a list', '```yaml\nsteps: soon # here\n```\n', null, 'steps'],

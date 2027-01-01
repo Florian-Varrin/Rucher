@@ -804,3 +804,70 @@ describe('in a workspace with several repositories', () => {
     expect(item.options.map(({ id }) => id)).toEqual(['step:skip']);
   });
 });
+
+describe('loads of a plan', () => {
+  const numbered = plan(
+    step('id: s1, kind: implement, repos: [shop-0], level: 3'),
+    step('id: s2, kind: implement, repos: [shop-0], level: 4'),
+  );
+
+  function setStep(made: ReturnType<typeof setup>, value: string) {
+    const { carnet, session } = made;
+    return carnet.plans.setStep(session, 'csv', {
+      base: carnet.plans.latest(carnet.agents.require(session, 'csv').id)?.n ?? 0,
+      step: 's1',
+      field: 'load',
+      value,
+      atWork: () => false,
+      host: HOST,
+    });
+  }
+
+  test('are all put in words by the first change of a step', () => {
+    const made = setup();
+    made.handIn(numbered);
+    const { content } = setStep(made, 'light');
+    expect(content.trimEnd()).toBe(
+      numbered.replace('level: 3', 'load: light').replace('level: 4', 'load: very heavy').trimEnd(),
+    );
+  });
+
+  test('are put in words by a saved edit', () => {
+    const made = setup();
+    made.handIn(numbered);
+    setStep(made, 'heavy');
+    const { content } = made.save(numbered.replace('level: 4', 'level: 2'));
+    expect(content).toContain('load: heavy');
+    expect(content).toContain('load: medium');
+    expect(content).not.toContain('level:');
+  });
+
+  test('are given with their four choices, that of the kind included', () => {
+    const made = setup();
+    made.handIn(plan(step('id: s1, kind: implement, repos: [shop-0]')));
+    const { load } = made.carnet.plans.stepChoices(made.session, 'csv', 's1', HOST);
+    expect(load!.value).toBe('medium');
+    expect(load!.choices.map(({ value }) => value)).toEqual([
+      'light',
+      'medium',
+      'heavy',
+      'very heavy',
+    ]);
+    expect(load!.choices[0]!.explanation).toBe(
+      'Light: reads and edits files. Sets the room it needs to start. After that, its real use counts.',
+    );
+  });
+
+  test('stay as written in an approved plan, its stored steps keeping their levels', () => {
+    const made = setup();
+    made.handIn(numbered);
+    made.approve();
+    const levels = made
+      .reopen()
+      .steps.list(made.job())
+      .map(({ step: one }) => one.level);
+    expect(levels).toEqual([3, 4]);
+    const amended = numbered.replace('level: 4', 'level: 2');
+    expect(made.save(amended).content).toBe(amended);
+  });
+});

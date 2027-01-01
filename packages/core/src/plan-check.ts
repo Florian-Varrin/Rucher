@@ -23,6 +23,7 @@ import {
   parseThen,
   type Step,
   type StepProblem,
+  type Level,
 } from '@rucher/protocol';
 import { plannedSteps, readsApplied } from '@rucher/carnet';
 import { plannedRunTag } from '@rucher/render';
@@ -546,6 +547,20 @@ export function runChoices(
       ],
     };
   });
+}
+
+/** The load a step of this text starts with. */
+export function stepLoad(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  id: string,
+  host: StepRunHost = {},
+): Level | undefined {
+  const drafts = readPlanSteps(content)?.drafts ?? [];
+  const { byId, choose } = stepRuns(carnet, session, drafts, host, undefined);
+  const draft = byId.get(id);
+  return draft && (choose(draft, draft.fields).level ?? draft.fields.level);
 }
 
 /** The harness a step of this text would run on. */

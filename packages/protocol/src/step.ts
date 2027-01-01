@@ -8,7 +8,7 @@ import {
   DeliverLevelSchema,
   parseThen,
 } from './kinds.ts';
-import { LevelSchema } from './level.ts';
+import { LevelSchema, LEVELS, LOAD_ERROR, LOAD_TWICE, LoadSchema } from './level.ts';
 import { PresetRunObjectSchema } from './preset.ts';
 import { type RunPair, RunPairSchema } from './run.ts';
 
@@ -104,8 +104,18 @@ const stepShape = {
   brief: BriefSchema,
 };
 
-/** One step of a job, as a plan, the session or an orchestrator writes it. */
-export const StepSchema = z.strictObject(stepShape).superRefine((step, context) => {
+/** The keys a step is written with; `level` is the numbered form of `load`. */
+export const WRITTEN_STEP_SHAPE = {
+  ...stepShape,
+  load: LoadSchema.optional(),
+  level: z.literal(LEVELS, { error: LOAD_ERROR }).optional(),
+};
+
+function withLevel<Written extends { load?: unknown }>({ load, ...step }: Written) {
+  return (load === undefined ? step : { ...step, level: load }) as Omit<Written, 'load'>;
+}
+
+const writtenStep = z.strictObject(WRITTEN_STEP_SHAPE).superRefine((step, context) => {
   const refuse = (path: string[], message: string) =>
     context.addIssue({ code: 'custom', path, message });
   if ((step.kind === undefined) === (step.preset === undefined)) {
@@ -118,7 +128,13 @@ export const StepSchema = z.strictObject(stepShape).superRefine((step, context) 
   if (step.target === step.id) refuse(['target'], 'a step cannot target itself');
   if (step.continue === step.id) refuse(['continue'], 'a step cannot continue itself');
   if (step.loop?.back === step.id) refuse(['loop', 'back'], 'a step cannot loop with itself');
+  if (step.load !== undefined && step.level !== undefined) {
+    refuse(['level'], LOAD_TWICE);
+  }
 });
+
+/** One step of a job, as a plan, the session or an orchestrator writes it. */
+export const StepSchema = writtenStep.transform(withLevel);
 export type Step = z.infer<typeof StepSchema>;
 
 export const StepProblemSchema = z.object({
@@ -153,7 +169,7 @@ function readFields(shape: z.ZodRawShape, value: unknown): Record<string, unknow
 
 /** What is right of a refused step: `loop` and `run` field by field, `deps` item by item. */
 export function readableStepFields(value: unknown): Partial<Step> {
-  const read = readFields(stepShape, value);
+  const read: Record<string, unknown> = withLevel(readFields(WRITTEN_STEP_SHAPE, value));
   if (read['loop'] === undefined) {
     const loop = readFields(loopShape, (value as { loop?: unknown } | null)?.loop);
     if (Object.keys(loop).length > 0) read['loop'] = loop;

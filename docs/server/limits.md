@@ -2,7 +2,7 @@
 
 ## Levels
 
-Every agent has a level, the load it is expected to put on the machine. It says how many points of the machine's [room](#room) the agent starts with; from then on its points [follow what it uses](#points-that-follow-use).
+Every agent has a level, the load it is expected to put on the machine: `light` (1), `medium` (2), `heavy` (3) or `very heavy` (4). Plans and the tools say it as `load`, in words, a number being taken too; kind, agent type and preset files keep their `level` key, a number. It says how many points of the machine's [room](#room) the agent starts with; from then on its points [follow what it uses](#points-that-follow-use).
 
 | Level | Points | Default description                                                      |
 | ----- | ------ | ------------------------------------------------------------------------ |

@@ -2576,15 +2576,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       );
     },
     'plan.save': (params: MethodParams<'plan.save'>, connection) =>
-      savePlan(connection, params, (carnet, session) => ({
-        ...carnet.plans.edit(session, params.agent, {
+      savePlan(connection, params, (carnet, session) =>
+        carnet.plans.edit(session, params.agent, {
           content: params.content,
           base: params.base,
           author: 'supervisor',
           atWork: (agent) => runners.runtime.atWork!(agent),
         }),
-        content: params.content,
-      })),
+      ),
     'plan.stepChoices': async (params: MethodParams<'plan.stepChoices'>) => {
       await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);

@@ -14,6 +14,18 @@ export const LEVEL_WORDS: Readonly<Record<Level, string>> = {
 
 export const LevelSchema = z.literal(LEVELS, { error: 'a level is 1, 2, 3 or 4' });
 
+export const LOAD_WORDS = LEVELS.map((level) => LEVEL_WORDS[level]);
+export const LOAD_ERROR = 'a load is light, medium, heavy or very heavy';
+export const LOAD_TWICE = 'load and level say the same thing: give only load';
+
+/** A load as written: its word, or the number of its level, which a JSON schema leaves out. */
+export const LoadSchema = z.preprocess(
+  (load) => (LEVELS.includes(load as Level) ? LEVEL_WORDS[load as Level] : load),
+  z
+    .enum(LOAD_WORDS, { error: LOAD_ERROR })
+    .transform((word): Level => LEVELS.find((level) => LEVEL_WORDS[level] === word)!),
+);
+
 /** The points of the machine an agent of each level starts with. */
 export const LEVEL_POINTS: Readonly<Record<Level, number>> = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
