@@ -442,8 +442,15 @@ async function attach(folder = path.value.trim()): Promise<void> {
   path.value = folder;
   const attached = await props.specs.attachFolder(folder, holderAt(level.value), workspace);
   if (!here()) return;
-  if (attached) path.value = '';
-  else form.value = true;
+  if (!attached) {
+    form.value = true;
+    return;
+  }
+  path.value = '';
+  await nextTick();
+  // An empty path disables the button, which may hold the focus a little longer.
+  const active = document.activeElement;
+  if (active === document.body || active?.matches(':disabled')) home();
 }
 
 async function browse(): Promise<void> {

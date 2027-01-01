@@ -124,7 +124,9 @@ function attachedActions(
   session: string | undefined,
   onSession: boolean,
   onWorkspace: boolean,
+  missing: boolean,
 ): SpecLineAction[] {
+  if (missing) return ['detach'];
   const actions: SpecLineAction[] = [];
   if (session && !onSession) actions.push('moveToSession');
   if (place.level !== 'workspace' && !onWorkspace) actions.push('moveToWorkspace');
@@ -346,7 +348,13 @@ export function specGroups(
         folder.indexFile,
         names.get(folder.path) ?? folderName(folder.path),
         place,
-        attachedActions(place, session, onSession(folder), true),
+        attachedActions(
+          place,
+          session,
+          onSession(folder),
+          true,
+          missingFolder(folder.path, owner.env),
+        ),
         { entries: view?.entries, ...gone(folder.path) },
       ),
     );
@@ -367,7 +375,13 @@ export function specGroups(
           row.indexFile,
           names.get(row.path) ?? folderName(row.path),
           place,
-          attachedActions(place, session, onSession(row), shared.has(spellingKey(row, owner.env))),
+          attachedActions(
+            place,
+            session,
+            onSession(row),
+            shared.has(spellingKey(row, owner.env)),
+            missingFolder(row.path, owner.env),
+          ),
           { entries: view?.entries, ...gone(row.path) },
         ),
       );

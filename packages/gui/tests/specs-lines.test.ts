@@ -206,3 +206,16 @@ test('a missing folder is said on its line', async () => {
   expect(row('cache').textContent).toContain('Folder missing');
   expect(row('cache').textContent).not.toContain('entries');
 });
+
+test('attaching with the button leaves the focus in the form', async () => {
+  const { all, element, focused, names, press } = await mounted();
+  await press(all('specs-add')[0]!);
+  const input = all('specs-path')[0] as HTMLInputElement;
+  input.value = '/home/dev/src/cart';
+  input.dispatchEvent(new Event('input'));
+  await nextTick();
+  const button = element.querySelector<HTMLButtonElement>('[data-testid="specs-attach"] .primary')!;
+  await press(button);
+  await vi.waitFor(() => expect(names()).toContain('cart'));
+  await vi.waitFor(() => expect(focused()).toBe('specs-path'));
+});
