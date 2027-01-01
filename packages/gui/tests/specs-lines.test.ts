@@ -219,3 +219,38 @@ test('attaching with the button leaves the focus in the form', async () => {
   await vi.waitFor(() => expect(names()).toContain('cart'));
   await vi.waitFor(() => expect(focused()).toBe('specs-path'));
 });
+
+test('dismissing the attach form takes back what it was refused', async () => {
+  const { all, press, specs, testid } = await mounted();
+  for (const close of ['cancel', 'add']) {
+    await press(all('specs-add')[0]!);
+    specs.state.error = 'No index';
+    specs.state.create = { folder: '/shop/specs', attach: 'workspace' };
+    await nextTick();
+    await press(
+      close === 'add'
+        ? testid('specs-add')
+        : testid('specs-attach').querySelector<HTMLElement>('button:last-of-type')!,
+    );
+    expect(specs.state.error).toBeNull();
+    expect(specs.state.create).toBeNull();
+  }
+});
+
+test('dismissing a refused attach keeps why the list could not be read', async () => {
+  const specs = createSpecs();
+  specs.attach({
+    on: () => () => {},
+    request: (method: string) =>
+      Promise.reject(new Error(method === 'spec.attach' ? 'No index' : 'unreadable')),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  await specs.load('shop');
+  await specs.attachFolder('/x', { level: 'workspace' });
+  expect(specs.state.error).toBe('No index');
+  specs.dismiss();
+  expect(specs.state.error).toBe('unreadable');
+
+  specs.turn('blog');
+  specs.dismiss();
+  expect(specs.state.error).toBeNull();
+});

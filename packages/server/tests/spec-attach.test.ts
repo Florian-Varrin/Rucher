@@ -3,6 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -283,4 +285,60 @@ test('a holder that names no owner of the workspace is refused', async () => {
     await expect(client.request('spec.attach', { ...at, holder })).rejects.toThrow(reason);
   }
   expect(await holders()).toEqual([]);
+});
+
+test('a detach is undone without reading the index', async () => {
+  const { client, root, folder, source, written, holders, onSession, at } = await served();
+  const index = join(folder, 'rucher-index.yaml');
+  for (const holder of [onSession, onWorkspace]) {
+    await client.request('spec.attach', { ...at, holder });
+    await client.request('spec.detach', { ...at, holder });
+    writeFileSync(index, `${INDEX}extra: 1\n`);
+    const elsewhere = holder === onSession ? onWorkspace : onSession;
+    await expect(client.request('spec.undetach', { ...at, holder: elsewhere })).rejects.toThrow(
+      /line 6/,
+    );
+    await client.request('spec.undetach', { ...at, holder });
+    expect(await holders()).toEqual([holder.level]);
+
+    await client.request('spec.detach', { ...at, holder });
+    renameSync(folder, join(root, 'moved'));
+    await client.request('spec.undetach', { ...at, holder });
+    expect(await holders()).toEqual([holder.level]);
+    await expect(client.request('spec.undetach', { ...at, holder })).rejects.toThrow(
+      'No spec folder',
+    );
+
+    await client.request('spec.detach', { ...at, holder });
+    renameSync(join(root, 'moved'), folder);
+    writeFileSync(index, INDEX);
+  }
+  expect(await holders()).toEqual([]);
+  expect(written()).toBe(
+    source.replace('"harnesses": {}\n', '"harnesses": {},\n    "specs": []\n'),
+  );
+});
+
+test('a detach is undone after the folder was attached elsewhere', async () => {
+  const { client, holders, onSession, at } = await served();
+  await client.request('spec.attach', { ...at, holder: onWorkspace });
+  await client.request('spec.detach', { ...at, holder: onWorkspace });
+  await client.request('spec.attach', { ...at, holder: onSession });
+
+  await client.request('spec.undetach', { ...at, holder: onWorkspace });
+  expect(await holders()).toEqual(['workspace', 'session']);
+});
+
+test('the stored spelling a detach returns undoes it once the folder is gone', async () => {
+  const { client, root, folder, holders, onSession, at } = await served();
+  const link = join(root, 'link');
+  symlinkSync(folder, link);
+  await client.request('spec.attach', { ...at, holder: onSession });
+  await client.request('spec.attach', { ...at, folder: link, holder: onWorkspace });
+
+  const detached = await client.request('spec.detach', { ...at, folder: link, holder: onSession });
+  expect(detached.folder).toBe(realpathSync(folder));
+  renameSync(folder, join(root, 'moved'));
+  await client.request('spec.undetach', { ...at, folder: detached.folder, holder: onSession });
+  expect(await holders()).toEqual(['workspace', 'session']);
 });

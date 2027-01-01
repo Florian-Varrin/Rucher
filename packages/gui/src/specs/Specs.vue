@@ -23,7 +23,7 @@ import type { DropPoint, Platform } from '../platform/platform.ts';
 import { carriesFiles } from '../references/paths.ts';
 import type { SpecsAt } from '../shell/commands.ts';
 import SpecLine from './SpecLine.vue';
-import type { SpecOutcome, Specs } from './store.ts';
+import type { SpecDetached, Specs } from './store.ts';
 
 const props = defineProps<{
   specs: Specs;
@@ -54,8 +54,8 @@ const busy = reactive(new Set<string>());
 interface Gesture {
   line: SpecGroupLine;
   verb: 'Detach' | 'Move';
-  send(confirm: boolean): Promise<SpecOutcome>;
-  done(): unknown;
+  send(confirm: boolean): Promise<SpecDetached>;
+  done(outcome: SpecDetached): unknown;
 }
 const confirming = ref<{ key: string; agents: string[]; gesture: Gesture } | null>(null);
 
@@ -224,6 +224,7 @@ function toggle(): void {
 
 async function add(): Promise<void> {
   form.value = folded.value || !form.value;
+  if (!form.value) props.specs.dismiss();
   props.layout.specs.folded = false;
   await nextTick();
   home();
@@ -231,6 +232,7 @@ async function add(): Promise<void> {
 
 async function dismiss(): Promise<void> {
   form.value = false;
+  props.specs.dismiss();
   await nextTick();
   home();
 }
@@ -321,7 +323,7 @@ async function perform(gesture: Gesture, confirm = false): Promise<void> {
   const key = keyOf(gesture.line);
   const outcome = await gesture.send(confirm);
   if (!here()) return;
-  if (typeof outcome === 'object') {
+  if (typeof outcome === 'object' && 'agents' in outcome) {
     confirming.value = { key, agents: outcome.agents, gesture };
     unfolded.add(key);
     await nextTick();
@@ -329,7 +331,7 @@ async function perform(gesture: Gesture, confirm = false): Promise<void> {
     return;
   }
   if (confirming.value?.key === key) confirming.value = null;
-  if (outcome) await gesture.done();
+  if (outcome) await gesture.done(outcome);
 }
 
 function detach(line: SpecGroupLine): Promise<void> {
@@ -337,9 +339,14 @@ function detach(line: SpecGroupLine): Promise<void> {
     line,
     verb: 'Detach',
     send: (confirm) => props.specs.detach(line, confirm),
-    done: () =>
+    done: (outcome) =>
       offer(`${line.name} detached`, async () => {
-        if (await props.specs.restoreAttachment(line)) await returnTo(line, line.place);
+        // The line may spell the folder through a link that no longer resolves.
+        const folder =
+          typeof outcome === 'object' && 'folder' in outcome ? outcome.folder : line.folder;
+        if (await props.specs.restoreAttachment({ ...line, folder })) {
+          await returnTo(line, line.place);
+        }
       }),
   });
 }

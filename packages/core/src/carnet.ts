@@ -216,6 +216,7 @@ import {
   showSpecEntry,
   attachWorkspaceSpecFolder,
   detachWorkspaceSpecFolder,
+  undetachSpecFolder,
   specPanel,
   readSpecPart,
   readSpecPiece,
@@ -1871,6 +1872,8 @@ export class Carnet {
     detachFromWorkspace: (
       input: Parameters<typeof detachWorkspaceSpecFolder>[1] & { record?: boolean | undefined },
     ) => detachWorkspaceSpecFolder(this.specOwner(''), input, { record: input.record }),
+    undetach: ({ level, session = '', agent }: SpecHolder, input: SpecFolderInput) =>
+      undetachSpecFolder(this.specOwner(session, agent), input, level),
     // Every folder of the workspace and of these sessions, for the user.
     panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
     show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>

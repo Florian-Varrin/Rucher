@@ -1543,9 +1543,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     options: { record?: boolean } = {},
   ) {
     const { carnet } = specScope(workspace);
-    if (level === 'workspace')
-      carnet.specs.detachFromWorkspace({ ...input, record: options.record });
-    else carnet.specs.remove(session!, { ...input, agent, record: options.record });
+    return level === 'workspace'
+      ? carnet.specs.detachFromWorkspace({ ...input, record: options.record })
+      : carnet.specs.remove(session!, { ...input, agent, record: options.record });
   }
 
   // A version of a plan written by the supervisor: the main is told, and the check answers it.
@@ -2472,8 +2472,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         undefined,
         confirm,
       );
-      detachSpec(workspace, { path: folder, index }, held);
-      return { folder };
+      return { folder: detachSpec(workspace, { path: folder, index }, held) };
+    },
+    'spec.undetach': ({
+      workspace,
+      folder,
+      index,
+      holder,
+    }: ParsedMethodParams<'spec.undetach'>) => {
+      const held = specHolder(workspace, holder);
+      const { carnet } = specScope(workspace);
+      const input = { path: folder, index };
+      return (
+        carnet.specs.undetach(held, input) ?? {
+          folder: attachSpec(workspace, input, held).folder,
+        }
+      );
     },
     'spec.move': ({
       workspace,

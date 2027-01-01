@@ -118,6 +118,7 @@ export const STORY_KEYS = {
     'spec.move',
     'spec.read',
     'spec.detach',
+    'spec.undetach',
     'spec.reattach',
     'spec.forget',
     'spec.restore',

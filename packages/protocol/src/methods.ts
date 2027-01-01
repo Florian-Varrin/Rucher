@@ -67,6 +67,7 @@ import {
   SpecReattachParamsSchema,
   SpecReattachResultSchema,
   SpecRestoreParamsSchema,
+  SpecUndetachParamsSchema,
   SpecSummaryParamsSchema,
   SpecSummaryResultSchema,
 } from './spec-index.ts';
@@ -398,6 +399,7 @@ export const METHODS = {
   'spec.read': finalMethod(SpecReadParamsSchema, SpecReadResultSchema),
   'spec.attach': finalMethod(SpecAttachParamsSchema, SpecChangeResultSchema),
   'spec.detach': finalMethod(SpecDetachParamsSchema, SpecChangeResultSchema),
+  'spec.undetach': finalMethod(SpecUndetachParamsSchema, SpecChangeResultSchema),
   'spec.move': finalMethod(SpecMoveParamsSchema, SpecChangeResultSchema),
   'spec.summary': finalMethod(SpecSummaryParamsSchema, SpecSummaryResultSchema),
   'spec.reattach': finalMethod(SpecReattachParamsSchema, SpecReattachResultSchema),

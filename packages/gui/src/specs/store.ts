@@ -15,6 +15,9 @@ export type SpecSummary = MethodResult<'spec.summary'>;
 /** The agents at work a refused change would take the spec from, or whether it was done. */
 export type SpecOutcome = boolean | { agents: string[] };
 
+/** A done detach gives the folder as it was stored. */
+export type SpecDetached = SpecOutcome | { folder: string };
+
 /** What of the panel is on screen, so what a change of the folders reads again. */
 export type SpecsShown = 'list' | 'count' | 'none';
 
@@ -67,9 +70,11 @@ export interface Specs {
   back(): void;
   /** False when refused: `state.error` says why. */
   attachFolder(folder: string, holder: SpecHolder, workspace?: string): Promise<boolean>;
+  /** Takes back what was said of a refusal. */
+  dismiss(): void;
   /** From where the line is. */
   move(line: SpecGroupLine, to: SpecHolder, confirm?: boolean): Promise<SpecOutcome>;
-  detach(line: SpecGroupLine, confirm?: boolean): Promise<SpecOutcome>;
+  detach(line: SpecGroupLine, confirm?: boolean): Promise<SpecDetached>;
   /** Puts a detached line back exactly where it was. */
   restoreAttachment(line: SpecGroupLine): Promise<boolean>;
   /** Where the folder went; null when refused. */
@@ -209,6 +214,11 @@ export function createSpecs(): Specs {
       done(
         change((rpc, workspace) => rpc.request('spec.attach', { workspace, folder, holder }), into),
       ),
+    dismiss() {
+      // A list that could not be read stays said.
+      state.error = failed;
+      state.create = null;
+    },
     move: (line, to, confirm) =>
       change((rpc, workspace) =>
         rpc.request('spec.move', {
@@ -219,19 +229,22 @@ export function createSpecs(): Specs {
           ...(confirm && { confirm }),
         }),
       ),
-    detach: (line, confirm) =>
-      change((rpc, workspace) =>
-        rpc.request('spec.detach', {
+    async detach(line, confirm) {
+      let folder = line.folder;
+      const outcome = await change(async (rpc, workspace) => {
+        ({ folder } = await rpc.request('spec.detach', {
           workspace,
           ...at(line),
           holder: holding(line.place),
           ...(confirm && { confirm }),
-        }),
-      ),
+        }));
+      });
+      return outcome === true ? { folder } : outcome;
+    },
     restoreAttachment: (line) =>
       done(
         change((rpc, workspace) =>
-          rpc.request('spec.attach', { workspace, ...at(line), holder: holding(line.place) }),
+          rpc.request('spec.undetach', { workspace, ...at(line), holder: holding(line.place) }),
         ),
       ),
     async reattach(line) {
@@ -302,7 +315,7 @@ export function createSpecs(): Specs {
       state.groups = [];
       state.summary = null;
       state.shown = null;
-      state.error = null;
+      state.error = failed = null;
       state.create = null;
       state.started = null;
     },
@@ -317,7 +330,7 @@ export function createSpecs(): Specs {
       abandon();
       asked += 1;
       state.shown = null;
-      state.error = null;
+      state.error = failed = null;
       state.create = null;
       state.started = null;
     },
@@ -334,7 +347,7 @@ export function createSpecs(): Specs {
       const mine = ++loads;
       enter(workspace);
       state.shown = null;
-      state.error = null;
+      state.error = failed = null;
       state.create = null;
       state.started = null;
       if (!client) return;

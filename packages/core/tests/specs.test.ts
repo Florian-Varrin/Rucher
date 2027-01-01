@@ -529,3 +529,20 @@ test('files are read while other connections can write', () => {
   db.close();
   other.close();
 });
+
+test('a detach from an agent is undone for it, also once it is closed', () => {
+  const { carnet } = setup();
+  const folder = shopSpec();
+  addAgent(carnet, 'cart');
+  carnet.specs.add(SESSION, { path: folder, agent: 'cart' });
+  carnet.specs.remove(SESSION, { path: folder, agent: 'cart' });
+  carnet.agents.drop(SESSION, 'cart');
+
+  expect(
+    carnet.specs.undetach({ level: 'session', session: SESSION }, { path: folder }),
+  ).toBeUndefined();
+  carnet.specs.undetach({ level: 'agent', session: SESSION, agent: 'cart' }, { path: folder });
+  expect(carnet.specs.folders(SESSION, { agent: 'cart' })).toMatchObject([
+    { level: 'agent', path: folder },
+  ]);
+});

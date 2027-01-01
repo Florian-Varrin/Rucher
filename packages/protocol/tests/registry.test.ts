@@ -132,6 +132,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'spec.read',
     'spec.attach',
     'spec.detach',
+    'spec.undetach',
     'spec.move',
     'spec.summary',
     'spec.reattach',

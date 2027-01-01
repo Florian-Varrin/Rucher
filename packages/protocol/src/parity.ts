@@ -204,6 +204,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'What is attached is the choice of the user',
   },
+  'spec.undetach': {
+    action: 'specs.undetach',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
   'spec.move': {
     action: 'specs.add',
     tool: null,

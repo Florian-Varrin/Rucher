@@ -2,6 +2,7 @@ import {
   addSpecFolder,
   clearDetachedSpec,
   type Ctx,
+  type DetachedSpecPlace,
   type FolderSpecReadRow,
   findSpecGiven,
   findSpecIndex,
@@ -445,7 +446,7 @@ export function detachSpecFolder(
   owner: SpecOwner,
   input: SpecFolderInput,
   options: { record?: boolean | undefined } = {},
-): void {
+): string {
   const path = storedPath(owner, input);
   const ownRows = (id: number | null) =>
     listSpecFolders(owner.ctx, owner.session, id).filter((row) => row.agentId === id);
@@ -486,6 +487,7 @@ export function detachSpecFolder(
     }
     removeSpecFolder(owner.ctx, row.id);
   }
+  return rows.at(-1)!.path;
 }
 
 function sameWorkspaceFolder(owner: SpecOwner, input: SpecFolderInput) {
@@ -526,27 +528,72 @@ export function attachWorkspaceSpecFolder(
   const loaded = loadFolder(owner, folder);
   if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
   owner.write(() => keep(owner, [loaded]));
-  const added = !folders.some(sameWorkspaceFolder(owner, { path: absolute, index: indexFile }));
   // `~` is kept as typed.
   const path = input.path.startsWith('~') ? input.path : absolute;
-  if (added) {
-    const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
-    owner.write(() => {
-      clearDetachedSpellings(owner, name, path, indexFile);
-      noteWorkspaceSpecs(owner.ctx, name);
-      writeWorkspaceSpecs(definition, [...written, item]);
-    });
-  } else {
-    owner.write(() => clearDetachedSpellings(owner, name, path, indexFile));
-  }
+  const added = holdInWorkspace(owner, { name, definition, folders, written }, path, indexFile);
   return { ...folder, added };
+}
+
+// False when the workspace already had the folder.
+function holdInWorkspace(
+  owner: SpecOwner,
+  { name, definition, folders, written }: ReturnType<typeof writtenSpecs>,
+  path: string,
+  indexFile: string,
+): boolean {
+  const added = !folders.some(sameWorkspaceFolder(owner, { path, index: indexFile }));
+  const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
+  owner.write(() => {
+    clearDetachedSpellings(owner, name, path, indexFile);
+    if (!added) return;
+    noteWorkspaceSpecs(owner.ctx, name);
+    writeWorkspaceSpecs(definition, [...written, item]);
+  });
+  return added;
+}
+
+/**
+ * Puts back what a detach took from this place, or nothing once its record is gone. The index is not
+ * read: the folder may be gone or its index invalid by then.
+ */
+export function undetachSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+  place: DetachedSpecPlace,
+): { folder: string } | undefined {
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  const asked = spellingKey({ path: input.path, indexFile }, owner.env);
+  const workspace = owner.workspace?.name;
+  const row = (workspace ? listDetachedSpecs(owner.ctx, workspace) : []).find(
+    (item) =>
+      item.removedAt === null &&
+      item.place === place &&
+      (place === 'workspace' || item.sessionId === owner.session) &&
+      (place !== 'agent' || item.agentName === owner.agent) &&
+      spellingKey(item, owner.env) === asked,
+  );
+  if (!row) return undefined;
+  if (place === 'workspace') {
+    refuseHeldWorkspace(owner);
+    holdInWorkspace(owner, writtenSpecs(owner), row.path, row.indexFile);
+  } else {
+    owner.write(() => {
+      addSpecFolder(owner.ctx, owner.session, {
+        path: row.path,
+        indexFile: row.indexFile,
+        agentId: agentId(owner),
+      });
+      clearDetachedSpellings(owner, row.workspace, row.path, row.indexFile);
+    });
+  }
+  return { folder: row.path };
 }
 
 export function detachWorkspaceSpecFolder(
   owner: SpecOwner,
   input: SpecFolderInput,
   options: { record?: boolean | undefined } = {},
-): void {
+): string {
   refuseHeldWorkspace(owner);
   const { name, definition, folders, written } = writtenSpecs(owner);
   const same = sameWorkspaceFolder(owner, input);
@@ -554,10 +601,12 @@ export function detachWorkspaceSpecFolder(
   if (kept.length === written.length) {
     throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${input.path} on the workspace`);
   }
+  let stored = input.path;
   owner.write(() => {
     written.forEach((item, at) => {
       if (!same(folders[at]!)) return;
       const path = typeof item === 'string' ? item : (item as { path: string }).path;
+      stored = path;
       if (options.record === false) return;
       clearDetachedSpellings(owner, name, path, folders[at]!.indexFile);
       recordDetachedSpec(owner.ctx, {
@@ -570,6 +619,7 @@ export function detachWorkspaceSpecFolder(
     noteWorkspaceSpecs(owner.ctx, name);
     writeWorkspaceSpecs(definition, kept);
   });
+  return stored;
 }
 
 /** Each folder with its index, or why it cannot be read. */

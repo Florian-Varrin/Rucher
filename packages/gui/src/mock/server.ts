@@ -1444,6 +1444,7 @@ export function serveMock(
       case 'spec.restore':
       case 'spec.attach':
       case 'spec.detach':
+      case 'spec.undetach':
       case 'spec.move':
         return specs(method, params);
       case 'spec.read':

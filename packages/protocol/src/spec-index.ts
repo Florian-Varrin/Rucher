@@ -191,6 +191,7 @@ export const SpecAttachParamsSchema = specAttachment.extend({ holder: SpecHolder
 export const SpecDetachParamsSchema = SpecAttachParamsSchema.extend({
   confirm: z.boolean().optional(),
 });
+export const SpecUndetachParamsSchema = SpecAttachParamsSchema;
 export const SpecMoveParamsSchema = specAttachment.extend({
   from: SpecHolderSchema,
   to: SpecHolderSchema,

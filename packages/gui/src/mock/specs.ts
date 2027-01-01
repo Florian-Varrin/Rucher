@@ -189,6 +189,7 @@ export function mockSpecs(
         };
       }
       case 'spec.attach':
+      case 'spec.undetach':
         move(folder, undefined, holder);
         break;
       case 'spec.detach':
