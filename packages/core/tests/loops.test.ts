@@ -7,7 +7,8 @@ import { beforeEach, expect, test } from 'vite-plus/test';
 import type { ChainStep } from '@rucher/protocol';
 import type { Carnet } from '../src/index.ts';
 import { loopAgain } from '../src/loop.ts';
-import { runStepOf } from '../src/chain-steps.ts';
+import { requireNotHeld, runStepOf } from '../src/chain-steps.ts';
+import { nextOptions } from '../src/next-options.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -228,7 +229,7 @@ test('closing the target releases it, and the looper waits on the supervisor', a
   expect(resumed).not.toContain('Nothing to do here until then');
 });
 
-test('a target waiting on a question is awaiting the looper too', async () => {
+test('a target with an open question stays on the human, held by the looper all the same', async () => {
   await call('agent_start', {
     name: 'ring',
     task: 't',
@@ -245,9 +246,15 @@ test('a target waiting on a question is awaiting the looper too', async () => {
   await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   expect(carnet.status.agent(agent('ring'))).toMatchObject({
     status: 'answer',
-    awaiting: 'ring-two',
-    blocked: true,
+    awaiting: null,
+    blocked: false,
   });
+  const { waiting } = carnet.status.session(carnet.sessions.require(SESSION));
+  expect(waiting.map(({ name }) => name)).toContain('ring');
+  const options = nextOptions(carnet, SESSION, agent('ring'));
+  expect(options.find(({ recommended }) => recommended)?.type).toBe('answer');
+  expect(options.map(({ type }) => type)).not.toContain('apply');
+  expect(() => requireNotHeld(carnet, SESSION, 'ring', 'apply')).toThrow('held by ring-two');
 });
 
 test('spent rounds lead with exhausted, and applying it releases the target', async () => {

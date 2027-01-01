@@ -42,11 +42,11 @@ test('a harness that cannot fork starts it cold with a written brief', async () 
 
 test('an orchestrator above the soft threshold is compacted before its next judgement, not when asked', async () => {
   const s = await boot();
+  await s.led();
   s.host.harness.live = {
     turnTokens: 0,
     context: { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true },
   };
-  await s.led();
   await s.started('alpha');
   await s.handIn('alpha');
   const compacted = () =>
