@@ -84,6 +84,8 @@ Such a review has no agent to send findings back to: they are fixed, ignored, or
 
 ## Verify steps
 
+Full test suites run in Verify steps only. A plan places one Verify per wave (steps that run side by side) for the suite and a small one after each risky step, which tries that part without the suite; a wave of a single step other than the last leaves its suite to the next one, and the final one is that of the last wave ([plan contract](../kinds/plan.md)). An orchestrator runs neither a suite nor a build.
+
 A [`verify`](../agents.md) step runs what was applied: it takes no `target`, and its `deps` name what it waits for. The plan's check refuses a step written below it that waits, directly or not, for a step the Verify waits for directly, unless it also waits for the Verify. Steps that run side by side and share none of those are not "after" it, wherever they are written, and a step written above it never is. The refusal names the step and what to write.
 
 The Verify step has passed once it handed in clean, or once its own fixes are applied and each finding is `fixed`, `ignored`, or was sent back and checked again. Until then what waits for it does not start, whatever its status, and [the end of the job](#the-end-of-a-job) is refused.

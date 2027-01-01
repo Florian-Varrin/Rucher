@@ -180,7 +180,7 @@ const KIND_TEXT: Record<string, string> = {
   plan: 'Splits the work into steps. A fork keeps the model of the session.',
   implement: 'Writes the code.',
   review: 'Reads the code and lists findings.',
-  verify: 'Runs the full test suite, tries the result if needed.',
+  verify: 'Runs the tests its brief asks for, tries the result if needed.',
   free: 'Anything that fits no other type.',
   'spec-index': 'Writes the index of a spec folder.',
 };

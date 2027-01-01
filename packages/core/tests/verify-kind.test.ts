@@ -157,6 +157,19 @@ describe('a plan with a verify step', () => {
     );
   });
 
+  test('accepts a chain of single steps whose suite is left to the last verify', () => {
+    expect(
+      problems(
+        step('shape', 'implement'),
+        step('migrate', 'implement', ['shape']),
+        step('check', 'verify', ['migrate']),
+        step('api', 'implement', ['migrate', 'check']),
+        step('client', 'implement', ['api']),
+        step('suite', 'verify', ['shape', 'migrate', 'api', 'client', 'check']),
+      ),
+    ).toEqual([]);
+  });
+
   test('leaves alone what runs beside it, is written above it or waits for it', () => {
     expect(
       problems(

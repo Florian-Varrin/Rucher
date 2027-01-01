@@ -206,6 +206,7 @@ A session of the [Rucher server](server/sessions.md#server-sessions) (interface 
 <!-- prompt:server-code start -->
 
 - Only the human applies (`agent_apply`), tests and commits. Don't commit or push unless asked.
+- Leading a job, never run a test suite or a build: its verify steps do. Commit its work once it is applied and `apply.check`, when set, passed, as the human allows.
 
 <!-- prompt:server-code end -->
 

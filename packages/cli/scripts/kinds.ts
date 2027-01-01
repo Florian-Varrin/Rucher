@@ -127,7 +127,7 @@ export function renderStartSkill(body: string): string {
   return `${frontmatter({
     name: 'start',
     description:
-      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; verify runs the full tests and the app, and fixes what is small; free or a custom kind. Only when the human asks for an agent.',
+      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; verify runs the tests and the app, and fixes what is small; free or a custom kind. Only when the human asks for an agent.',
     'argument-hint': START_ARGUMENTS,
   })}
 ${GENERATED('docs/kinds/README.md')}

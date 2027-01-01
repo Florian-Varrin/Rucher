@@ -25,6 +25,7 @@ export const SERVER_AGENT_RULES = `- You are an agent of a Rucher server session
 
 export const CODE_RULES = {
   core: `- Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.`,
-  server: `- Only the human applies (\`agent_apply\`), tests and commits. Don't commit or push unless asked.`,
+  server: `- Only the human applies (\`agent_apply\`), tests and commits. Don't commit or push unless asked.
+- Leading a job, never run a test suite or a build: its verify steps do. Commit its work once it is applied and \`apply.check\`, when set, passed, as the human allows.`,
   serverAgent: `- Do not commit, push or stash: the human does.`,
 };

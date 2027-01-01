@@ -31,7 +31,7 @@ steps:
     brief:
       goal: One cache client shared by the search routes
       why: Each route opens its own connection, and load passes the limit
-      done: Every search route uses it, tests pass
+      done: Every search route uses it, tests/cache-client.test.ts passes
   - id: r1
     title: Review of the cache client
     kind: review
@@ -47,7 +47,10 @@ steps:
 - **Splitting:** a step is one agent's work, handed in and applied on its own. Split where a part needs an earlier one applied, where parts can run side by side, and between work and its review. A small task is one step.
 - **`deps`:** the steps to be applied, or finished with nothing to apply, before this one starts. `target` instead reads another step's work as soon as it is handed in; `target: job` reviews everything the job applied, once all the steps before it are applied; `target: main:<from>..<to>` reviews a git range.
 - **Side by side:** a step waits only for what it cannot start without: code it calls, or files both rewrite. When it needs only the shape of another's work (a type, a protocol field, a format), set that shape in a small first step, run both side by side, and connect them in a last one. Say in the plan why each step of the longest chain waits.
-- **Verify:** add a `verify` step after a risky one, such as a migration. A step written below a `verify` one, that waits for a step it waits for, has to wait for it too.
+- **Tests:** an implement brief names the tests linked to its change, never a whole package's nor the full suite.
+- **Verify:** one `verify` step per wave (steps that run side by side) runs the full suite. A wave of a single step needs none of its own unless it is the last: the next verify covers it and has that step in its deps. A verify's `deps` are the steps it covers, the verify before it and their small verifies. It does not hold the next wave: write it below the steps it must not hold. The final verify is the suite of the last wave, so a job of one wave has one.
+- **Small verify:** add one after each risky step, such as a migration: it tries that part for real, without the full suite, and only what builds on the step waits for it.
+- A verify's brief says which it is: a part, the suite of a wave, or the final check. A step written below a `verify` one, that waits for a step it waits for, has to wait for it too.
 - **`loop`,** on the second step of a pair: what it returns goes back to `back`, at most `rounds` times. With items still open then, `exhausted: promote implement` has its agent fix them; without `exhausted` they go to the human. A `target: job` or `main:` step has no agent to send back to: its loop needs `exhausted`, or leave it out.
 - **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: `preset` when it names one, else `kind` with the `run` it gives; in both cases the `loop` and `mode` it gives. Leave out what neither says: it is resolved at launch.
 - **`level`:** from "Levels" in your brief, on every step, except one with a `preset`, unless its level is known to differ.

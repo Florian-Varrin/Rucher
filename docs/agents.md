@@ -4,15 +4,15 @@ The main agent of a session hands work to agents: forks that see the conversatio
 
 ## The built-in kinds
 
-| Kind         | Tag    | Role                                                     | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
-| ------------ | ------ | -------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
-| `research`   | `[rs]` | answers one question from the code, the docs or the web  | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
-| `plan`       | `[pl]` | plans a task and asks its open questions                 | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
-| `implement`  | `[im]` | implements a task in its own worktree                    | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
-| `review`     | `[rv]` | reviews an implement agent's diff, or the main repo      | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
-| `verify`     | `[vf]` | runs the full tests and the application, fixes the small | in its own worktree          | cold                        | 👀, 📥, or closes itself   | triage what it hands back, then apply its fixes                                |
-| `free`       | `[fr]` | does its task and declares what it hands in              | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
-| `spec-index` | `[si]` | reads a spec folder and hands in its index               | no                           | cold                        | 👀                         | accept, send back or close: [writing an index](specs.md#writing-an-index)      |
+| Kind         | Tag    | Role                                                    | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
+| ------------ | ------ | ------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
+| `research`   | `[rs]` | answers one question from the code, the docs or the web | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
+| `plan`       | `[pl]` | plans a task and asks its open questions                | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
+| `implement`  | `[im]` | implements a task in its own worktree                   | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
+| `review`     | `[rv]` | reviews an implement agent's diff, or the main repo     | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
+| `verify`     | `[vf]` | runs the tests and the application, fixes the small     | in its own worktree          | cold                        | 👀, 📥, or closes itself   | triage what it hands back, then apply its fixes                                |
+| `free`       | `[fr]` | does its task and declares what it hands in             | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
+| `spec-index` | `[si]` | reads a spec folder and hands in its index              | no                           | cold                        | 👀                         | accept, send back or close: [writing an index](specs.md#writing-an-index)      |
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
@@ -72,9 +72,13 @@ After the gesture comes one of the kind's **`then`** steps, alternatives in orde
 
 Every agent also offers **Modify** (send it changes, as the question's free text), **Close** and **Later**; `none` shows as Close. A question holds four options: the recommended step, Close, Later, then **More options (e)** when others remain. Later also works per item: a finding deferred, or a question answered `later`, stays open for the next time.
 
+### Tests
+
+Full test suites are for `verify` agents. An `implement` runs only the tests linked to its change, whatever a brief, a finding or a message asks, and an orchestrator runs neither a suite nor a build. In a plan, a wave of a single step other than the last leaves its suite to the next verify. The exact rules are in the [kinds](kinds/).
+
 ### Verify
 
-A `verify` agent checks by running what a review only reads. It is cold, at level 3, in a worktree that starts from what the checkout holds, applied and uncommitted work included, so the configured `deliver` does not move it (`deliver` at launch still does). Started by hand in a terminal session, Carnet gives the commit to create that worktree from. It runs the build, the checks and the full test suite, opens the application when that helps, fixes what it judges small and says why, and hands in a report, findings for what is big, and its fixes as changes.
+A `verify` agent checks by running what a review only reads. It is cold, at level 3, in a worktree that starts from what the checkout holds, applied and uncommitted work included, so the configured `deliver` does not move it (`deliver` at launch still does). Started by hand in a terminal session, Carnet gives the commit to create that worktree from. It runs the build, the checks and what its brief asks (a part, the suite of a wave, or the final check, the default), opens the application when that helps, fixes what it judges small and says why, and hands in a report, findings for what is big, and its fixes as changes.
 
 Findings are triaged first, then the changes applied: triaging does not close an agent whose changes still wait, and a deferred finding holds them until decided. With no finding, its changes go straight to 📥 apply. With neither findings nor changes it closes by itself, its report kept. As a step of a job, it also holds what comes after it and sends big findings back to their implement ([Verify steps](server/jobs.md#verify-steps)).
 
