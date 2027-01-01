@@ -34,6 +34,7 @@ import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
 import { agentRoom } from './room.ts';
+import { earlyWords } from './early.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -72,6 +73,9 @@ const waiting = computed(() =>
       item: open ?? items[0]!,
       current: open !== undefined,
       lines: waitingLines(items[0]!, entry.what),
+      said: items
+        .map((item) => earlyWords(state.early[`${props.session!.id}/${item.id}`]))
+        .find(Boolean),
     };
   }),
 );
@@ -516,7 +520,7 @@ function move(event: KeyboardEvent): void {
           </template>
         </div>
         <ul data-testid="waiting">
-          <li v-for="{ key, item, current: open, lines } in waiting" :key="key">
+          <li v-for="{ key, item, current: open, lines, said } in waiting" :key="key">
             <button
               type="button"
               class="row"
@@ -528,6 +532,7 @@ function move(event: KeyboardEvent): void {
             >
               <span class="work">{{ lines.work }}</span>
               <span class="what">{{ lines.what }}</span>
+              <span v-if="said" class="what" data-testid="waiting-said">{{ said }}</span>
             </button>
           </li>
         </ul>

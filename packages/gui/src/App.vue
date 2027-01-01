@@ -81,6 +81,8 @@ const sessionOf = (session: string) =>
 const series = createSeries({
   desk,
   chat,
+  notice,
+  composing: () => chat.field.text !== '',
   items: (session) => waitingIn(desk.state, session),
   aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],

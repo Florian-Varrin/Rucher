@@ -19,6 +19,7 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import { createEarly, type EarlyEffects, type EarlyState } from './early.ts';
 import { type Applies, type AppliesState, createApplies } from './applies.ts';
 import { createJobDone, emptyJobDone, type JobDone, type JobDoneState } from './job-done.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
@@ -58,6 +59,8 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
+  // What gestures show before the server confirms them, by `session/item`.
+  early: EarlyState;
   stops: StopsState;
   jobDone: JobDoneState;
   // By session: the suggested message typed over, until the server says another.
@@ -136,6 +139,7 @@ export interface Desk {
   readonly stops: Stops;
   readonly jobDone: JobDone;
   readonly applies: Applies;
+  readonly early: EarlyEffects;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(
     method: M,
@@ -182,6 +186,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     activities: {},
     contexts: {},
     compactions: {},
+    early: {},
     stops: { agents: [], leftOut: [], resuming: [], later: [] },
     jobDone: emptyJobDone(),
     ignoredSuggestions: {},
@@ -268,9 +273,21 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  const early = createEarly({
+    state: state.early,
+    online: () => state.connection === 'open',
+    read: () => {
+      // A lost connection reads again once it is back.
+      void refresh().catch(() => undefined);
+      void refreshSessions().catch(() => undefined);
+    },
+  });
+
   const refresh = coalesced(async () => {
+    const read = early.reading('state');
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
+    read();
     announcePermissions(snapshot);
     await Promise.all([stops.read(), readApplies()]);
   });
@@ -290,10 +307,15 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   const refreshSessions = coalesced(async () => {
+    const read = early.reading('sessions');
     const { sessions } = await connected().request('session.list', {});
-    await readUnviewed(sessions).catch(fail);
+    const whole = await readUnviewed(sessions).then(
+      () => true,
+      (error: unknown) => (fail(error), false),
+    );
     state.sessions = sessions;
     state.sessionsRead = true;
+    if (whole) read();
     if (!state.selected) selectFirst();
   });
 
@@ -765,6 +787,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     stops,
     jobDone,
     applies,
+    early,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },

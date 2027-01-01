@@ -10,6 +10,7 @@ import type {
 import { later } from '../chat/seen.ts';
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
+import { type EarlyState, hasLeft } from '../desk/early.ts';
 import { entriesOf } from '../desk/jobs.ts';
 import { computed, type ComputedRef, isReactive } from 'vue';
 
@@ -49,7 +50,7 @@ function waitingList({ pending, entries }: Pick<SessionView, 'pending' | 'entrie
 }
 
 type Listed = Pick<DeskState, 'snapshot' | 'sessions'> &
-  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>;
+  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries' | 'early'>>;
 
 const trees = new WeakMap<Listed, ComputedRef<TreeWorkspace[]>>();
 
@@ -59,6 +60,23 @@ export function treeOf(state: Listed): TreeWorkspace[] {
   let tree = trees.get(state);
   if (!tree) trees.set(state, (tree = computed(() => buildTree(state))));
   return tree.value;
+}
+
+function withEarly(early: EarlyState | undefined, session: TreeSession): TreeSession {
+  const shown = (item: string): boolean => !hasLeft(early, `${session.id}/${item}`);
+  const listed = (items: PendingItem[]): PendingItem[] => items.filter((item) => shown(item.id));
+  const pending = listed(session.pending);
+  const aside = listed(session.aside ?? []);
+  if (pending.length === session.pending.length && aside.length === (session.aside ?? []).length) {
+    return session;
+  }
+  const entries = session.entries.flatMap((entry) => {
+    const items = entry.items.filter(shown);
+    if (items.length === entry.items.length) return [entry];
+    return items.length > 0 ? [{ ...entry, items, count: items.length }] : [];
+  });
+  const gone = session.entries.length - entries.length;
+  return { ...session, pending, aside, entries, waiting: Math.max(session.waiting - gone, 0) };
 }
 
 // The session list gives every open session, the status view their agents: the view leaves out a
@@ -75,7 +93,7 @@ function buildTree(state: Listed): TreeWorkspace[] {
   const add = (workspace: string, session: TreeSession) => {
     if (!order.includes(workspace)) order.push(workspace);
     const list = byWorkspace.get(workspace) ?? [];
-    list.push(session);
+    list.push(withEarly(state.early, session));
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();

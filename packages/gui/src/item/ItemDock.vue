@@ -95,7 +95,10 @@ watchEffect(() => {
   graphDrawn.value = planApproval.value?.drawn === true;
 });
 const position = computed(() => props.series.position());
-const locked = computed(() => state.busy || state.frozen !== null);
+const checking = computed(
+  () => props.desk.state.early?.[`${props.session}/${props.item.id}`]?.checking === true,
+);
+const locked = computed(() => state.busy || state.frozen !== null || checking.value);
 const describedBy = computed(() =>
   ['item-text', props.item.note && 'item-note', props.item.destination && 'item-destination']
     .filter(Boolean)
@@ -639,6 +642,7 @@ defineExpose({ focus });
       Unsaved edit of this plan<template v-if="unsaved === 'elsewhere'"> in another window</template
       >: approving waits until it is saved or discarded · Ctrl+O
     </p>
+    <p v-if="checking" class="stale" role="status" data-testid="item-checking">Checking…</p>
     <p v-if="state.error" class="error" role="alert" data-testid="item-error">{{ state.error }}</p>
     <p v-if="state.frozen" class="stale" role="alert" data-testid="item-stale">
       {{ state.frozen === 'gone' ? GONE_NOTICE : CHANGED_NOTICE }}

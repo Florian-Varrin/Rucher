@@ -1,7 +1,15 @@
 import { reactive } from 'vue';
-import type { MethodParams, PendingEntry, PendingItem } from '@rucher/protocol';
+import type {
+  AnswerEffect,
+  MethodParams,
+  MethodResult,
+  PendingEntry,
+  PendingItem,
+} from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
+import type { EarlyEffects } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
+import type { Notice } from '../shell/notice.ts';
 import {
   ARM_MS,
   questionStamp,
@@ -19,6 +27,8 @@ export type ReplyInput = Pick<
 
 export const GONE_NOTICE = 'That item no longer waits. Alt+N for the next one, Esc to close.';
 export const CHANGED_NOTICE = 'That item changed. Alt+N to read it again.';
+export const OFFLINE_ERROR = 'Not connected to a Rucher server';
+export const LOST_ERROR = 'Connection lost: answer again';
 
 interface Typed {
   text: string;
@@ -30,11 +40,14 @@ interface Typed {
   // Which question of the block is shown.
   at: number;
   stamp: string;
+  // Once sent, the text is saved until the server has it.
+  sent?: boolean;
 }
 
 const ANSWERS_KEY = 'rucher.gui.answers';
 
 interface KeptAnswers {
+  text?: string;
   picks: Record<number, string[]>;
   free: Record<number, string>;
   at: number;
@@ -51,7 +64,8 @@ function readAnswers(storage: Pick<Storage, 'getItem'> | undefined): Record<stri
   }
 }
 
-function keptOf(one: Pick<Typed, 'picks' | 'free' | 'at' | 'stamp'>): boolean {
+function keptOf(one: Typed): boolean {
+  if (one.sent && one.text.trim()) return true;
   return Boolean(
     one.stamp &&
     (one.at > 0 ||
@@ -69,9 +83,10 @@ function writeAnswers(
   const kept = readAnswers(storage);
   for (const at of touched) {
     const one = typed[at];
-    if (one && keptOf(one))
-      kept[at] = { picks: one.picks, free: one.free, at: one.at, stamp: one.stamp };
-    else delete kept[at];
+    if (one && keptOf(one)) {
+      const { picks, free, at: question, stamp, sent, text } = one;
+      kept[at] = { picks, free, at: question, stamp, ...(sent ? { text } : {}) };
+    } else delete kept[at];
   }
   try {
     storage.setItem(ANSWERS_KEY, JSON.stringify(kept));
@@ -100,8 +115,23 @@ export interface SeriesState {
   typed: Record<string, Typed>;
 }
 
+// What the server says this reply does to the item. Several answers at once have no effect of their
+// own: they leave when every way to answer does.
+function effectOf(item: PendingItem, input: ReplyInput): AnswerEffect | undefined {
+  if (input.option !== undefined) {
+    return item.options.find((option) => option.id === input.option)?.effect;
+  }
+  if (input.text !== undefined) return item.freeTextEffect;
+  const ways = item.options.map((option) => option.effect);
+  if (item.freeText !== null) ways.push(item.freeTextEffect);
+  return ways.every((effect) => effect?.type === 'leaves') ? { type: 'leaves' } : undefined;
+}
+
 export interface SeriesOptions {
-  desk: Pick<Desk, 'request' | 'refresh'>;
+  desk: Pick<Desk, 'request' | 'refresh'> & { early?: EarlyEffects };
+  notice?: Pick<Notice, 'show'>;
+  // Whether a message is being written, which nothing opens over.
+  composing?: () => boolean;
   chat: Pick<Chat, 'keepUnsent'>;
   // What waits in a session, as the server lists it. undefined: that list is not known yet.
   items: (session: string) => readonly PendingItem[] | undefined;
@@ -121,6 +151,8 @@ const goneError = (error: unknown): boolean =>
 export function createSeries({
   desk,
   chat,
+  notice,
+  composing = () => false,
   items,
   aside = () => [],
   entries = () => [],
@@ -151,6 +183,9 @@ export function createSeries({
   };
   const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
+  const early = desk.early;
+  // Counts the person's own moves between items.
+  let moves = 0;
   // The plan versions the person saved, by session and agent, each with the one it was made from.
   const saves = new Map<string, Map<number, number>>();
 
@@ -160,7 +195,8 @@ export function createSeries({
   const persist = (): void => writeAnswers(storage, touched, state.typed);
   const restore = (at: string, one: KeptAnswers): void => {
     state.typed[at] = {
-      text: '',
+      text: one.text ?? '',
+      ...(one.text === undefined ? {} : { sent: true }),
       fields: {},
       picks: one.picks ?? {},
       free: one.free ?? {},
@@ -206,8 +242,10 @@ export function createSeries({
     for (const [at, typed] of Object.entries(state.typed)) {
       if (!at.startsWith(prefix)) continue;
       const item = at.slice(prefix.length);
-      // The one on screen is still being written.
-      if (waiting.has(item) || at === key(state.item?.id ?? '')) continue;
+      // The one on screen is still being written, and one on its way is not lost yet.
+      if (waiting.has(item) || at === key(state.item?.id ?? '') || early?.state[at]?.effect) {
+        continue;
+      }
       delete state.typed[at];
       delete saved[at];
       touched.add(at);
@@ -245,7 +283,7 @@ export function createSeries({
     if (walksQuestions(item)) fit(item.id);
     state.option = item.options[recommendedRow(item.options)]?.id ?? null;
     state.frozen = null;
-    state.error = null;
+    state.error = early?.state[key(item.id)]?.refused ?? null;
     state.revision += 1;
   }
 
@@ -271,6 +309,7 @@ export function createSeries({
   }
 
   function leave(): void {
+    moves += 1;
     if (!state.item) return;
     state.item = null;
     state.frozen = null;
@@ -363,21 +402,103 @@ export function createSeries({
     void keep();
   }
 
-  async function run(action: (session: string, item: string) => Promise<void>): Promise<void> {
-    sync();
-    const { session, item } = state;
-    if (state.busy || !session || !item || state.frozen || now() < state.armedAt) return;
-    state.busy = true;
-    state.error = null;
+  // A reply may commit, which runs a check and the user's hooks.
+  const post = (
+    session: string,
+    item: string,
+    input: ReplyInput,
+  ): Promise<MethodResult<'pending.reply'>> =>
+    desk.request('pending.reply', { session, item, ...input }, { timeoutMs: 10 * 60_000 });
+
+  // The server has what was typed.
+  function spend(at: string, input: ReplyInput, written: string | undefined): void {
+    const typed = state.typed[at];
+    if (!typed) return;
+    if (input.text !== undefined && typed.text === written) typed.text = '';
+    if (input.fields) typed.fields = {};
+    if (input.answers) {
+      typed.picks = {};
+      typed.free = {};
+      typed.at = 0;
+      typed.stamp = '';
+    }
+    if (input.answers || typed.sent) {
+      delete typed.sent;
+      delete saved[at];
+      touched.add(at);
+      persist();
+    }
+  }
+
+  // The item the server names next, when the series ended before it was listed.
+  function follow(session: string, next: string, ids: string[], since: number): void {
+    if (state.item || state.session !== session || moves !== since || composing()) return;
+    const item = listed().get(next);
+    if (!item || answered.has(next)) return;
+    state.ids = ids.includes(next) ? ids : [...ids, next];
+    show(item);
+    state.armedAt = now() + ARM_MS;
+  }
+
+  // Answers an item that leaves: the next one shows without waiting for the server.
+  async function answer(
+    early: EarlyEffects,
+    session: string,
+    item: PendingItem,
+    input: ReplyInput,
+  ): Promise<void> {
+    if (!early.online()) {
+      state.error = OFFLINE_ERROR;
+      return;
+    }
+    const at = key(item.id);
+    const typed = state.typed[at];
+    const written = typed?.text;
+    if (typed && input.text !== undefined) {
+      typed.sent = true;
+      touched.add(at);
+      persist();
+    }
+    answered.add(item.id);
+    const sending = early.send(at, { type: 'leaves' }, () =>
+      post(session, item.id, input).catch((error: unknown) => {
+        // Gone is no refusal: the next read takes the item off.
+        if (goneError(error)) return null;
+        throw error;
+      }),
+    );
+    collect();
+    const ids = [...state.ids];
+    advance(null);
+    const since = moves;
+
+    const back = (reason: string): void => {
+      answered.delete(item.id);
+      notice?.show(`Not answered, ${item.title}: ${reason}`);
+      if (state.session === session && state.item?.id === item.id) state.error = reason;
+    };
     try {
-      await action(session, item.id);
+      const outcome = await sending;
+      if (outcome.lost) {
+        if (!listed(session).has(item.id)) spend(at, input, written);
+        else {
+          early.refuse(at, LOST_ERROR);
+          back(LOST_ERROR);
+        }
+        await keep(session);
+      } else if (!outcome.result) {
+        notice?.show(`${item.title}: that item no longer waits`);
+        await outcome.confirmed;
+        await keep(session);
+      } else {
+        spend(at, input, written);
+        const { next } = outcome.result;
+        if (next && !state.item) {
+          void outcome.confirmed.then(() => follow(session, next, ids, since));
+        }
+      }
     } catch (error) {
-      if (goneError(error)) {
-        await desk.refresh().catch(() => undefined);
-        if (state.item?.id === item.id) state.frozen = 'gone';
-      } else state.error = (error as Error).message;
-    } finally {
-      state.busy = false;
+      back((error as Error).message);
       sync();
     }
   }
@@ -386,7 +507,11 @@ export function createSeries({
     state,
     textOf: (item: string): string => state.typed[key(item)]?.text ?? '',
     write(item: string, text: string): void {
-      typedFor(item).text = text;
+      const typed = typedFor(item);
+      typed.text = text;
+      if (!typed.sent) return;
+      touched.add(key(item));
+      persist();
     },
     fieldOf: (item: string, option: string, field: string): string | undefined =>
       state.typed[key(item)]?.fields[`${option} ${field}`],
@@ -418,6 +543,7 @@ export function createSeries({
       state.armedAt = now() + ARM_MS;
     },
     open(session: string, id?: string): void {
+      moves += 1;
       const all = items(session) ?? [];
       const waiting = all.filter(isMine);
       const target = [...all, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
@@ -459,29 +585,23 @@ export function createSeries({
       if (version !== base) own.set(version, base);
       sync();
     },
-    reply(input: ReplyInput): Promise<void> {
-      return run(async (session, item) => {
+    async reply(input: ReplyInput): Promise<void> {
+      sync();
+      const { session, item: asked } = state;
+      if (state.busy || !session || !asked || state.frozen || now() < state.armedAt) return;
+      if (early?.state[key(asked.id)]?.checking) return;
+      state.error = null;
+      const asks = asked.type === 'question' || asked.type === 'session-question';
+      // The next item takes keys meanwhile, so this path is never busy.
+      if (early && asks && effectOf(asked, input)?.type === 'leaves') {
+        return answer(early, session, asked, input);
+      }
+      const item = asked.id;
+      state.busy = true;
+      try {
         const written = state.typed[key(item)]?.text;
-        // A reply may commit, which runs a check and the user's hooks.
-        const result = await desk.request(
-          'pending.reply',
-          { session, item, ...input },
-          { timeoutMs: 10 * 60_000 },
-        );
-        const typed = state.typed[key(item)];
-        if (typed) {
-          if (input.text !== undefined && typed.text === written) typed.text = '';
-          if (input.fields) typed.fields = {};
-          if (input.answers) {
-            typed.picks = {};
-            typed.free = {};
-            typed.at = 0;
-            typed.stamp = '';
-            delete saved[key(item)];
-            touched.add(key(item));
-            persist();
-          }
-        }
+        const result = await post(session, item, input);
+        spend(key(item), input, written);
         await desk.refresh().catch(() => undefined);
         // A discussion keeps the item open, with the options the reply itself changed.
         if (result.thread !== undefined) {
@@ -497,7 +617,15 @@ export function createSeries({
         answered.add(item);
         // Left or moved while the reply was on its way.
         if (state.item?.id === item) advance(result.next);
-      });
+      } catch (error) {
+        if (goneError(error)) {
+          await desk.refresh().catch(() => undefined);
+          if (state.item?.id === item) state.frozen = 'gone';
+        } else state.error = (error as Error).message;
+      } finally {
+        state.busy = false;
+        sync();
+      }
     },
   };
 }
