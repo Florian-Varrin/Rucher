@@ -6,6 +6,7 @@ import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
 import { jobNumber, proposedJob } from '../jobs.ts';
 import { runsAgents } from '../agent-runtime.ts';
+import { allowedOfSession } from '../config.ts';
 
 function requireLive(carnet: Carnet, session: string) {
   const row = carnet.sessions.require(session);
@@ -80,12 +81,29 @@ function checkProposal(
       target: fields.target,
       task: fields.task,
       attachments: fields.attachments,
+      ...(typeof fields.job === 'number' ? { job: fields.job } : {}),
     },
     host,
+    !fields.person,
   );
   const found = [...problems, ...suggestion.problems];
   if (fields.destination && !runsAgents(carnet, session)) {
     found.push('A destination needs the agents of a server session: leave it out');
+  }
+  const named = [suggestion.sources?.model, suggestion.sources?.harness].find(
+    (source) => source === 'step' || source?.startsWith('preset '),
+  );
+  if (
+    !fields.person &&
+    (fields.harness || fields.model) &&
+    allowedOfSession(carnet.env, carnet.workspace).length &&
+    named
+  ) {
+    found.push(
+      named === 'step'
+        ? 'The step names the run: leave harness and model out, or pass person: true'
+        : 'The preset names the run: leave harness and model out, or pass person: true',
+    );
   }
   const number = jobNumber(fields.job);
   if (number !== undefined && !carnet.jobs.list(session).some((job) => job.id === number)) {

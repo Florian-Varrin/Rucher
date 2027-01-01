@@ -6,6 +6,7 @@ const props = defineProps<{
   items: readonly FrameItem[];
   selected: string | null;
   empty: string;
+  addLabel?: string;
   add?: { group: string; label: string } | null;
 }>();
 const emit = defineEmits<{ select: [id: string]; add: [] }>();
@@ -97,6 +98,15 @@ function keydown(event: KeyboardEvent): void {
           New
         </button>
       </div>
+      <button
+        v-if="addLabel"
+        type="button"
+        class="new"
+        data-testid="settings-new"
+        @click="emit('add')"
+      >
+        {{ addLabel }}
+      </button>
       <p v-if="items.length === 0" class="empty">{{ empty }}</p>
     </div>
     <div class="detail" data-testid="settings-detail">
@@ -167,5 +177,13 @@ function keydown(event: KeyboardEvent): void {
   background: transparent;
   color: var(--fg-strong);
   font-weight: 500;
+}
+.new {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
 }
 </style>

@@ -79,6 +79,8 @@ import {
   asksUser,
   pendingItems,
   serveHarnesses,
+  resolvedConfig,
+  harnessOffText,
   type TokenLimit,
   failedTurnNotice,
   lateQuestionText,
@@ -758,7 +760,7 @@ export class Runners {
     ]);
   }
 
-  private announceHarnesses(): void {
+  announceHarnesses(): void {
     const harnesses = this.harnesses();
     const said = JSON.stringify(harnesses);
     if (said === this.announced) return;
@@ -778,6 +780,17 @@ export class Runners {
 
   /** Why this harness cannot run an agent, as last read. */
   unusableReason(harness: string): string | undefined {
+    try {
+      if (
+        resolvedConfig(this.options.env, null, { strict: false }).values.get(
+          `harness.${harness}.enabled`,
+        ) === false
+      ) {
+        return harnessOffText(harness);
+      }
+    } catch {
+      // A broken global config keeps the last valid copy; a missing one leaves the harness on.
+    }
     return this.unusable.get(harness);
   }
 
@@ -1261,7 +1274,7 @@ export class Runners {
     return this.all().map((harness) =>
       harnessInfo(harness, {
         models: this.catalogues.get(harness.id),
-        unusable: this.unusable.get(harness.id),
+        unusable: this.unusableReason(harness.id),
       }),
     );
   }

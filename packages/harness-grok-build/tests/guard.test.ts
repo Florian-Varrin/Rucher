@@ -17,6 +17,7 @@ import type { RunnerEvent, StartOpts } from '@rucher/protocol';
 import { describe, expect, test } from 'vite-plus/test';
 import type { GrokBuildHooks } from '../src/index.ts';
 import { grokBuildDialect } from '../src/index.ts';
+import { refusal } from '../src/gate.ts';
 import type { FakeRun } from './fake-sdk.ts';
 import { options, setup, watch } from './host.ts';
 
@@ -775,4 +776,17 @@ test('with no worker to reach, the hook refuses a call to come and lets a made o
     );
   expect(ran('postToolUse')).toEqual({});
   expect(ran('preToolUse')).toMatchObject({ permission: 'deny' });
+});
+
+test('the gate refuses a file-tool read of keys.json', () => {
+  const env = { RUCHER_HOME: mkdtempSync(join(tmpdir(), 'grok-keys-')) };
+  const config = join(env.RUCHER_HOME, 'config');
+  mkdirSync(config);
+  const keys = join(config, 'keys.json');
+  writeFileSync(keys, '{}\n');
+  expect(refusal('Read', { path: keys }, '/', '/start', env)).toMatch(/keys\.json/);
+  expect(refusal('Read', { path: 'keys.json' }, config, '/start', env)).toMatch(/keys\.json/);
+  expect(refusal('Grep', { pattern: 'token' }, config, '/start', env)).toMatch(/keys\.json/);
+  expect(refusal('Glob', { pattern: '*' }, '/', '/start', env)).toBeUndefined();
+  expect(refusal('Shell', { command: `cat ${keys}` }, '/', '/start', env)).toBeUndefined();
 });

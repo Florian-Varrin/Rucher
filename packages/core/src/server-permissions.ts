@@ -10,6 +10,7 @@ import {
   ALLOW,
   checkToolCall,
   deny,
+  keysCallVerdict,
   inside,
   realInside,
   realish,
@@ -135,12 +136,16 @@ function judge(
   }
   const crossed = otherAgentZone(carnet, call, toolCall);
   if (crossed) return deny('write-other-agent', crossed);
+  const keys = keysCallVerdict(toolCall, carnet.env);
+  if (!keys.allow) return keys;
   if (call.agent === undefined) return ALLOW;
   const fence = agentCallContext(carnet, call.agent);
   return checkToolCall(
     fence.access,
     toolCall,
-    call.fenced ? { ...fence.context, roots: undefined } : fence.context,
+    call.fenced
+      ? { ...fence.context, roots: undefined, env: carnet.env }
+      : { ...fence.context, env: carnet.env },
   );
 }
 

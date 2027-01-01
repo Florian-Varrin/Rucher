@@ -222,6 +222,7 @@ export {
   type Access,
   type CallContext,
   checkToolCall,
+  keysCallVerdict,
   inside,
   type DenyRule,
   builtInAccess,
@@ -524,6 +525,7 @@ export {
   definitions,
   type Definitions,
   globalConfig,
+  launchConfig,
   resolvedConfig,
 } from './config.ts';
 export { globalConfigProblem } from './config-store.ts';
@@ -533,7 +535,10 @@ export {
   settingsReset,
   settingsSet,
   settingsUndo,
+  type HarnessLive,
+  type MachineLive,
 } from './settings.ts';
+export { keysReveal, keysSet } from './keys.ts';
 export {
   effectiveRun,
   followedSensors,
@@ -544,6 +549,8 @@ export {
   SENSOR_CEILING,
   SUGGESTED_HEADROOM,
   suggestedLimits,
+  harnessIsOff,
+  harnessOffText,
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
@@ -582,6 +589,8 @@ export {
   saveDefinition,
   savePreset,
   type SavedDefinition,
+  undoable,
+  undoDefinitionChange,
 } from './definition-files.ts';
 export {
   COPY_MARKER,

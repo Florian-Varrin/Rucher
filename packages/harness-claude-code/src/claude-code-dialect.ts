@@ -23,14 +23,19 @@ function toolCall(tool: string, input: unknown, cwd?: string): ToolCall {
   const fields =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   const agentType = text(fields, 'subagent_type');
+  const search = tool === 'Grep';
   return {
     action: Object.hasOwn(ACTIONS, tool) ? ACTIONS[tool]! : 'other',
-    filePath: text(fields, 'file_path') ?? text(fields, 'notebook_path'),
+    filePath:
+      text(fields, 'file_path') ??
+      text(fields, 'notebook_path') ??
+      (search ? (text(fields, 'path') ?? cwd) : undefined),
     command: text(fields, 'command'),
     cwd,
     agentType,
     fork: agentType === 'fork',
     builtInPlan: agentType === 'Plan',
+    ...(search ? { search: true } : {}),
   };
 }
 

@@ -101,6 +101,7 @@ export {
   specIndexLines,
 } from './spec-index.ts';
 export * from './spec-sections.ts';
+export { KEYS_FILE, keysPath, keysText, parseKeys } from './keys.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,
@@ -132,7 +133,10 @@ export {
   sourceLabel,
 } from './resolve.ts';
 export {
+  allowedRuns,
   chooseRun,
+  harnessIsOff,
+  harnessOffText,
   harnessRefusal,
   type Catalogue,
   type ChooseRunInput,

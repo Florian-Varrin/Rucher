@@ -27,7 +27,8 @@ import {
 import { plannedSteps, readsApplied } from '@rucher/carnet';
 import { plannedRunTag } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-import { definitions } from './config.ts';
+import { configLevels, definitions } from './config.ts';
+import { harnessIsOff } from '@rucher/config';
 import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from './domains.ts';
 import { launchPreset, presetMode, presetSnapshot } from './launch-preset.ts';
 import {
@@ -107,7 +108,10 @@ function runProblems(
         add('kind', issue.message, 'fix the config');
         break;
       case 'unavailable-harness': {
-        const usable = usableHarnessIds().filter((id) => id !== run.harness);
+        const usable = usableHarnessIds().filter(
+          (id) =>
+            id !== run.harness && !harnessIsOff(configLevels(carnet.env, carnet.workspace), id),
+        );
         const harness = usable.join(' or ') || 'another harness';
         if (issue.reason) {
           add(runField(step, 'harness'), issue.message, `write harness: ${harness} in run`);
@@ -149,6 +153,9 @@ function runProblems(
           `${issue.message}${asked}`,
           `write model: ${oneOf((offered.models ?? []).map(({ id }) => id))}`,
         );
+        break;
+      case 'allowed':
+        add('run', issue.message, 'write run: a harness and model from run.allowed');
         break;
       case 'untaken-effort': {
         if (unavailable) break;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import {
   type DefinitionOwner,
@@ -22,6 +23,8 @@ import {
   requireKind,
   type Source,
   workspaceConfig,
+  harnessIsOff,
+  harnessOffText,
 } from '@rucher/config';
 import {
   type DefinitionLayer,
@@ -29,6 +32,7 @@ import {
   type OriginalChoiceSchema,
   RucherError,
 } from '@rucher/protocol';
+import { configLevels } from './config.ts';
 import { kindSources, presetRow, presetSources } from './catalog-data.ts';
 import { type CommandDirectories, takenCommandNames } from './preset-commands.ts';
 import {
@@ -77,6 +81,7 @@ export interface DeletedDefinition {
 
 export interface OriginalState {
   originalChanged: boolean;
+  originalLayer?: DefinitionLayer;
   differences: { before: string; after: string } | null;
 }
 
@@ -148,14 +153,17 @@ function problemsOf(found: Loaded): DefinitionProblem[] {
   return found.problems.map(problemRow);
 }
 
-function inheritedOf(found: Loaded, path: string): { body: string; masks: boolean } {
+function inheritedOf(
+  found: Loaded,
+  path: string,
+): { body: string; layer?: DefinitionLayer; masks: boolean } {
   const own = found.all.find((definition) => definition.path === path);
   if (!own) return { body: '', masks: false };
   const merged = found.merged.get(own);
   const below = merged?.chain.slice(1) ?? [];
-  const body = below.find((definition) => definition.body)?.body ?? '';
+  const holder = below.find((definition) => definition.body);
   const masks = below.some((definition) => definition.name === own.name);
-  return { body, masks };
+  return { body: holder?.body ?? '', ...(holder ? { layer: holder.layer } : {}), masks };
 }
 
 function writtenBody(body: string, inherited: string, masks: boolean): string {
@@ -193,6 +201,91 @@ function originalPath(
     : join(root, `${name}.md`);
 }
 
+interface UndoRecord {
+  family: Family;
+  workspace: string | null;
+  files: { path: string; before: string | null; after: string | null }[];
+  superseded: string | null;
+}
+
+const UNDO_LIMIT = 100;
+const undos = new Map<string, UndoRecord>();
+// The files as they were before the change being recorded; writes are synchronous.
+let journal: Map<string, string | null> | null = null;
+
+function content(path: string): string | null {
+  return exists(path) ? readFile(path) : null;
+}
+
+function track(path: string): void {
+  if (journal && !journal.has(path)) journal.set(path, content(path));
+}
+
+function write(path: string, text: string): void {
+  track(path);
+  writeFileAtomic(path, text);
+}
+
+function remove(path: string): void {
+  track(path);
+  removeFile(path);
+}
+
+function move(from: string, to: string): void {
+  track(from);
+  track(to);
+  rename(from, to);
+}
+
+/**
+ * Runs one change of definition files and keeps what undoes it; `undo` is null when no file
+ * changed.
+ */
+export function undoable<T>(
+  workspace: Owner,
+  family: Family,
+  change: () => T,
+): { result: T; undo: string | null } {
+  const before = new Map<string, string | null>();
+  journal = before;
+  let result: T;
+  try {
+    result = change();
+  } finally {
+    journal = null;
+  }
+  const files = [...before]
+    .map(([path, text]) => ({ path, before: text, after: content(path) }))
+    .filter((file) => file.before !== file.after);
+  if (!files.length) return { result, undo: null };
+  // A later change wins, even if it brings back the same content.
+  for (const record of undos.values()) {
+    const shared = record.files.find((old) => files.some((file) => file.path === old.path));
+    record.superseded ??= shared?.path ?? null;
+  }
+  const token = randomUUID();
+  undos.set(token, { family, workspace: workspace?.definition ?? null, files, superseded: null });
+  if (undos.size > UNDO_LIMIT) undos.delete(undos.keys().next().value!);
+  return { result, undo: token };
+}
+
+export function undoDefinitionChange(workspace: Owner, family: Family, token: string): void {
+  const record = undos.get(token);
+  if (!record || record.family !== family || record.workspace !== (workspace?.definition ?? null)) {
+    throw new RucherError(familyCode(family), 'Nothing to undo');
+  }
+  const changed =
+    record.superseded ?? record.files.find((file) => content(file.path) !== file.after)?.path;
+  if (changed) {
+    throw new RucherError(familyCode(family), `${changed} changed since: nothing was undone`);
+  }
+  for (const file of record.files) {
+    if (file.before === null) removeFile(file.path);
+    else writeFileAtomic(file.path, file.before);
+  }
+  undos.delete(token);
+}
+
 function takenPath(path: string, family: Family): never {
   throw new RucherError(familyCode(family), `${path} already holds a ${familyWord(family)}`);
 }
@@ -214,12 +307,8 @@ function readOriginal(path: string): string | null {
   }
 }
 
-function writeOriginal(path: string, text: string): void {
-  writeFileAtomic(path, text);
-}
-
 function dropOriginal(path: string): void {
-  if (exists(path)) removeFile(path);
+  if (exists(path)) remove(path);
 }
 
 function rememberOriginal(
@@ -236,7 +325,7 @@ function rememberOriginal(
     dropOriginal(path);
     return;
   }
-  if (!readOriginal(path)) writeOriginal(path, inherited);
+  if (!readOriginal(path)) write(path, inherited);
 }
 
 export function originalState(
@@ -249,13 +338,17 @@ export function originalState(
   const top = found.top.get(name);
   const none = { originalChanged: false, differences: null };
   if (!top || top.layer === 'built-in' || !top.path) return none;
-  const { body: inherited, masks } = inheritedOf(found, top.path);
+  const { body: inherited, layer, masks } = inheritedOf(found, top.path);
   if (!masks || !top.body.trim()) return none;
   const stored = readOriginal(
     originalPath(env, workspace, family, top.layer as EditableLayer, name),
   );
   if (stored === null || stored === inherited) return none;
-  return { originalChanged: true, differences: { before: stored, after: inherited } };
+  return {
+    originalChanged: true,
+    ...(layer ? { originalLayer: layer } : {}),
+    differences: { before: stored, after: inherited },
+  };
 }
 
 function draftFile(
@@ -315,12 +408,14 @@ export function checkDraft(
   problems: DefinitionProblem[];
   resolved: KindDraftDefinition | null;
   sources: Record<string, string | null> | null;
+  preview: string;
 } {
   if (!draft) {
     return {
       problems: problemsOf(registry(env, workspace)),
       resolved: null,
       sources: null,
+      preview: '',
     };
   }
   const file = draftFile(env, workspace, draft, 'kinds');
@@ -328,6 +423,7 @@ export function checkDraft(
   return {
     problems: newProblems(env, workspace, file, found, 'kinds'),
     ...mergedDraft(found, file, draft),
+    preview: file.source,
   };
 }
 
@@ -456,7 +552,7 @@ function saveFamily(
       `${familyWord(family)} ${draft.name} not saved: ${problems.map(problemText).join('; ')}`,
     );
   }
-  writeFileAtomic(file.path, file.source);
+  write(file.path, file.source);
   rememberOriginal(
     env,
     workspace,
@@ -511,6 +607,17 @@ function saveRaw(
     );
   }
   if (!existing && exists(path)) takenPath(path, family);
+  try {
+    const declared = parseFrontmatter(raw).meta.name;
+    if (typeof declared === 'string' && declared !== draft.name) {
+      throw new RucherError(
+        familyCode(family),
+        `${familyWord(family)} ${draft.name} not saved: the file names ${declared}; use Rename to change the name`,
+      );
+    }
+  } catch (error) {
+    if (error instanceof RucherError) throw error;
+  }
   const problems = draftProblems(env, workspace, { path, source: raw }, family);
   if (problems.length) {
     throw new RucherError(
@@ -522,7 +629,7 @@ function saveRaw(
   const { body: inherited, masks } = inheritedOf(preview, path);
   const source =
     masks && parseFrontmatter(raw).body.trim() === inherited.trim() ? rawWithoutBody(raw) : raw;
-  writeFileAtomic(path, source);
+  write(path, source);
   rememberOriginal(
     env,
     workspace,
@@ -643,7 +750,7 @@ function deleteFamily(
       `No ${familyWord(family)} file named ${name} in the ${workspace ? 'workspace or user' : 'user'} layer`,
     );
   }
-  removeFile(definition.path);
+  remove(definition.path);
   dropOriginal(originalPath(env, workspace, family, definition.layer as EditableLayer, name));
   return { name, layer: definition.layer as EditableLayer, path: definition.path };
 }
@@ -849,11 +956,11 @@ function renameFamily(
     undefined,
     current.path,
   );
-  if (saved.path !== target) rename(saved.path, target);
+  if (saved.path !== target) move(saved.path, target);
   const from = originalPath(env, workspace, family, layer, name);
   const stored = readOriginal(from);
   dropOriginal(from);
-  if (stored !== null) writeOriginal(originalPath(env, workspace, family, layer, to), stored);
+  if (stored !== null) write(originalPath(env, workspace, family, layer, to), stored);
   return { ...saved, path: target, created: false };
 }
 
@@ -895,7 +1002,7 @@ function chooseFamily(
   }
   const storedPath = originalPath(env, workspace, family, layer, name);
   if (choice === 'keep') {
-    writeOriginal(storedPath, inherited);
+    write(storedPath, inherited);
     return;
   }
   const parsed = parseFrontmatter(readFile(top.path));
@@ -933,6 +1040,16 @@ export function choosePresetOriginal(
   chooseFamily(env, workspace, name, choice, 'presets');
 }
 
+function offWarning(env: NodeJS.ProcessEnv, harness: string): string[] {
+  try {
+    const config = configLevels(env);
+    return harnessIsOff(config, harness) ? [harnessOffText(harness)] : [];
+  } catch {
+    // The banner of the broken config says it.
+    return [];
+  }
+}
+
 export function presetWarnings(
   env: NodeJS.ProcessEnv,
   workspace: Owner,
@@ -952,6 +1069,7 @@ export function presetWarnings(
     if (mode === 'fork' && run && (run.harness || run.model)) {
       warnings.push("A fork keeps the session's harness and model");
     }
+    if (run?.harness) warnings.push(...offWarning(env, run.harness));
     return warnings;
   });
 }

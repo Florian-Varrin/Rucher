@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { SettingCategory, SettingRow as Row } from '@rucher/protocol';
 import { clickOutside } from '../ui/outside.ts';
+import DefinitionEditor from './DefinitionEditor.vue';
 import EditorFrame from './EditorFrame.vue';
 import InstructionsPane from './InstructionsPane.vue';
 import { isField, isTextField, settingsKey, stepCategory } from './keys.ts';
@@ -43,19 +44,41 @@ const category = computed(() => categories.value.find((item) => item.id === stat
 const broken = computed(() => props.settings.broken());
 const frameItems = computed((): FrameItem[] => {
   if (state.category === 'agents') {
-    return [{ id: 'default', label: 'Default', layer: 'Every type' }, ...state.kinds];
+    return [
+      { id: 'default', label: 'Default', layer: 'Every type', group: 'All agents' },
+      ...state.kinds,
+    ];
   }
   if (state.category === 'presets') return state.presets;
   if (state.category === 'instructions') return state.instructions;
   return [];
 });
+function itemOf(row: Row): string | null {
+  if (row.item) return row.item;
+  if (row.item === null) return null;
+  if (row.key === 'run.default' || row.key === 'run.effort' || row.key === 'run.allowed') {
+    return 'default';
+  }
+  const deliver = /^deliver\.kinds\.([^.]+)\./.exec(row.key);
+  if (deliver) return deliver[1]!;
+  const kinds = /^run\.kinds\.([^.]+)$/.exec(row.key);
+  if (kinds) return kinds[1]!;
+  const run = /^run\.([^.]+)$/.exec(row.key);
+  if (run && run[1] !== 'default' && run[1] !== 'effort' && run[1] !== 'allowed') return run[1]!;
+  return null;
+}
+
 const frameRows = computed(() => {
   if (state.category !== 'agents') return [];
   const all = props.settings.rows().filter((row) => row.category === 'agents');
-  if (!state.selected || state.selected === 'default') {
-    return all.filter((row) => row.key === 'run.default' || row.key === 'run.allowed');
-  }
-  return all.filter((row) => row.key === `run.${state.selected}`);
+  const item = !state.selected || state.selected === 'default' ? 'default' : state.selected;
+  return all.filter((row) => itemOf(row) === item);
+});
+const addLabel = computed(() => {
+  if (props.settings.locked()) return '';
+  if (state.category === 'agents') return 'New type';
+  if (state.category === 'presets') return 'New preset';
+  return '';
 });
 const showRows = computed(() => !props.settings.frame() || Boolean(state.query.trim()));
 const pageName = computed(() => state.page ?? 'Global');
@@ -119,6 +142,20 @@ watch(
 
 function close(): void {
   void props.settings.hide();
+}
+
+// A field saves when the press takes its focus, which can replace the Undo before the click.
+let pressed: string | null = null;
+
+function pressUndo(): void {
+  pressed = props.settings.state.undo;
+}
+
+function clickUndo(event: MouseEvent): void {
+  // A repeat click would take back what the first one just kept.
+  if (event.detail > 1) return;
+  void props.settings.undo(pressed);
+  pressed = null;
 }
 
 function escape(): void {
@@ -185,8 +222,15 @@ function moveCategory(delta: 1 | -1): void {
   const ids = categories.value.map((item) => item.id);
   const next = stepCategory(ids, state.category, delta);
   void props.settings.setCategory(next);
-  void nextTick(() => focusCategory());
 }
+
+watch(
+  () => state.category,
+  () => {
+    if (cats.value?.contains(document.activeElement)) focusCategory();
+  },
+  { flush: 'post' },
+);
 
 function keydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null;
@@ -365,6 +409,7 @@ function changedCount(id: SettingCategory): string {
           v-else
           :items="frameItems"
           :selected="state.selected"
+          :add-label="addLabel"
           empty="Nothing listed yet."
           :add="
             state.category === 'instructions' && state.page === null
@@ -372,18 +417,33 @@ function changedCount(id: SettingCategory): string {
               : null
           "
           @select="settings.select($event)"
-          @add="settings.newRule()"
+          @add="state.category === 'instructions' ? settings.newRule() : settings.create()"
         >
-          <SettingRow
-            v-for="row in frameRows"
-            :key="row.key"
-            :row="row"
+          <template v-if="state.category === 'agents' && state.selected === 'default'">
+            <SettingRow
+              v-for="row in frameRows"
+              :key="row.key"
+              :row="row"
+              :settings="settings"
+              :disabled="settings.locked()"
+              @reset="settings.reset(row.key)"
+            />
+          </template>
+          <DefinitionEditor
+            v-else-if="state.category === 'agents' || state.category === 'presets'"
             :settings="settings"
-            :disabled="settings.locked()"
-            @reset="settings.reset(row.key)"
-          />
-          <InstructionsPane v-if="state.category === 'instructions'" :settings="settings" />
-          <p v-else-if="state.category !== 'agents'" class="muted">
+          >
+            <SettingRow
+              v-for="row in frameRows"
+              :key="row.key"
+              :row="row"
+              :settings="settings"
+              :disabled="settings.locked()"
+              @reset="settings.reset(row.key)"
+            />
+          </DefinitionEditor>
+          <InstructionsPane v-else-if="state.category === 'instructions'" :settings="settings" />
+          <p v-else class="muted">
             The editor for this item comes later. The list is here so it can be reached.
           </p>
         </EditorFrame>
@@ -398,7 +458,9 @@ function changedCount(id: SettingCategory): string {
           type="button"
           class="link"
           data-testid="settings-undo"
-          @click="settings.undo()"
+          @mousedown="pressUndo"
+          @keydown="pressed = null"
+          @click="clickUndo"
         >
           Undo
         </button>

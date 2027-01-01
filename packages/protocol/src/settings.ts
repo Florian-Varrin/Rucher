@@ -79,6 +79,7 @@ export const SettingColumnSchema = z.object({
   unit: z.string().nullable(),
   readOnly: z.boolean(),
 });
+export type SettingColumn = z.infer<typeof SettingColumnSchema>;
 
 export const SettingPartSchema = z.object({
   id: z.string().min(1),
@@ -113,6 +114,7 @@ export const HarnessLoginEventSchema = HarnessLoginStatusSchema;
 // Key rows: `{ id, set, variable }`. The id is what keys.set and keys.reveal take.
 // Env rows: `{ id, variable, found }`. Login rows: the HarnessLoginStatus fields.
 // Records rows: an array of objects whose keys are the column ids.
+// Written back to a fixed list, an editable cell left out is unchanged.
 // A key set to "" is removed. A login error is a short sentence, never SDK output.
 export const SettingRowSchema = z.object({
   key,
@@ -143,6 +145,8 @@ export const SettingRowSchema = z.object({
   sourceText: z.string().min(1),
   changed: z.boolean(),
   reset: z.string().nullable(),
+  // The Agents list item this row belongs to: `default`, or a kind name. Older servers omit it.
+  item: z.string().min(1).nullable().optional(),
 });
 export type SettingRow = z.infer<typeof SettingRowSchema>;
 

@@ -83,6 +83,8 @@ export const KindsShowResultSchema = z.object({
   raw: z.string().nullable().optional(),
   valid: z.boolean().optional(),
   originalChanged: z.boolean().optional(),
+  // The layer holding the original text, set when it changed.
+  originalLayer: DefinitionLayerSchema.optional(),
   differences: z
     .object({
       before: z.string(),
@@ -92,6 +94,8 @@ export const KindsShowResultSchema = z.object({
     .optional(),
   warnings: z.array(z.string()).optional(),
   choices: RunChoicesSchema.optional(),
+  // Set by `kinds.original`.
+  undo: z.string().nullable().optional(),
 });
 
 // The editors write the user or the workspace layer; built-ins are read-only.
@@ -157,12 +161,15 @@ export const DefinitionSaveResultSchema = z.object({
   layer: EditableLayerSchema,
   path: z.string(),
   created: z.boolean(),
+  // Null when no file changed; an older server omits it.
+  undo: z.string().nullable().optional(),
 });
 
 export const DefinitionDeleteResultSchema = z.object({
   name,
   layer: EditableLayerSchema,
   path: z.string(),
+  undo: z.string().nullable().optional(),
 });
 
 // The presets a workspace resolves, read afresh; without a workspace, the built-in and user layers.
@@ -207,6 +214,8 @@ export const PresetsShowResultSchema = z.object({
   raw: z.string().nullable().optional(),
   valid: z.boolean().optional(),
   originalChanged: z.boolean().optional(),
+  // The layer holding the original text, set when it changed.
+  originalLayer: DefinitionLayerSchema.optional(),
   differences: z
     .object({
       before: z.string(),
@@ -216,6 +225,8 @@ export const PresetsShowResultSchema = z.object({
     .optional(),
   warnings: z.array(z.string()),
   choices: RunChoicesSchema,
+  // Set by `presets.original`.
+  undo: z.string().nullable().optional(),
 });
 
 export const PresetDraftSchema = DefinitionDraftSchema;
@@ -249,3 +260,6 @@ export const OriginalChoiceParamsSchema = z.object({
   name,
   choice: OriginalChoiceSchema,
 });
+
+export const DefinitionUndoParamsSchema = z.object({ workspace, token: z.string().min(1) });
+export const DefinitionUndoResultSchema = z.object({ message: z.string().min(1) });

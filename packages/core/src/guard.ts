@@ -1,9 +1,9 @@
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Agent } from '@rucher/carnet';
-import { builtInKind } from '@rucher/config';
+import { builtInKind, keysPath } from '@rucher/config';
 import type { NativeLauncher, ToolCall } from '@rucher/protocol';
 import { harnessDialect, writePlacesText } from '@rucher/render';
-import { homedir, realPathStrict } from '@rucher/system';
+import { homedir, realPathStrict, rucherPaths } from '@rucher/system';
 import { launchVerdict } from './launch.ts';
 import { type GitCall, gitCalls, RUN_UNREAD, shellWrites, withoutRun } from './shell.ts';
 
@@ -33,6 +33,8 @@ export interface CallContext {
     | undefined;
   // The folders a server-run session may write in, whatever its access.
   roots?: string[] | undefined;
+  // Where keys.json lives; process.env when absent.
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 export type DenyRule =
@@ -50,7 +52,8 @@ export type DenyRule =
   | 'outside-copy'
   | 'run-unread'
   | 'heavy-command'
-  | 'unknown-harness';
+  | 'unknown-harness'
+  | 'keys-file';
 
 export const UNKNOWN_HARNESS_DENIED =
   'This Rucher cannot read the tool calls of this harness, so none is let through.';
@@ -198,7 +201,30 @@ export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext):
   return real.reserved ? checkAsWritten(access, { ...call, command: real.command }, ctx) : verdict;
 }
 
+const KEYS_DENIED = 'keys.json holds secrets and cannot be read';
+
+function keysFile(env: NodeJS.ProcessEnv): string {
+  return keysPath(rucherPaths(env).config);
+}
+
+function sameKeys(path: string, cwd: string | undefined, keys: string, search: boolean): boolean {
+  const given = realish(absolute(path, cwd));
+  const target = realish(keys);
+  return given === target || (search && inside(target, given));
+}
+
+/** File tools must not open keys.json, including in the main session. */
+export function keysCallVerdict(call: ToolCall, env: NodeJS.ProcessEnv = process.env): Verdict {
+  if (call.action === 'shell') return ALLOW;
+  const keys = keysFile(env);
+  if (call.filePath && sameKeys(call.filePath, call.cwd, keys, call.search === true))
+    return deny('keys-file', KEYS_DENIED);
+  return ALLOW;
+}
+
 function checkAsWritten(access: Access, call: ToolCall, ctx: CallContext): Verdict {
+  const keys = keysCallVerdict(call, ctx.env ?? process.env);
+  if (!keys.allow) return keys;
   const roots = rootsVerdict(access, call, ctx);
   if (!roots.allow) return roots;
   if (access === 'main') {

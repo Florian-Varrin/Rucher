@@ -20,6 +20,7 @@ import {
   settingsReset,
   settingsSet,
   settingsUndo,
+  type EditorCatalogue,
 } from '../src/index.ts';
 import { testHome } from './helpers.ts';
 
@@ -150,6 +151,39 @@ test('deliver level and target are written together', () => {
   expect(JSON.parse(read(file))).not.toHaveProperty('deliver');
 });
 
+test('a deliver level is written alone unless another target than main is inherited', () => {
+  const { env, file, global, read } = setup();
+  settingsSet(env, { workspace: 'shop', key: 'deliver.level', value: 'isolated' });
+  expect(JSON.parse(read(file)).deliver).toEqual({ level: 'isolated' });
+  settingsReset(env, { workspace: 'shop', key: 'deliver.level' });
+  writeFileSync(global, JSON.stringify({ deliver: { level: 'commit', target: 'task' } }));
+  settingsSet(env, { workspace: 'shop', key: 'deliver.level', value: 'isolated' });
+  expect(JSON.parse(read(file)).deliver).toEqual({ level: 'isolated', target: 'task' });
+});
+
+test('an age writes only the steps that changed, and the others stay inherited', () => {
+  const { env, file, global, read } = setup();
+  const age = (past: number, dormant: number, archived: number) =>
+    writeFileSync(
+      global,
+      JSON.stringify({ sessions: { age: { named: { past, dormant, archived } } } }),
+    );
+  age(3, 10, 60);
+  const key = 'sessions.age.named';
+  const written = settingsSet(env, {
+    workspace: 'shop',
+    key,
+    value: { past: '3', dormant: '12', archived: '60' },
+  });
+  expect(JSON.parse(read(file)).sessions.age.named).toEqual({ dormant: 12 });
+  expect(written.setting).toMatchObject({ changed: true, sourceText: 'Set here.' });
+  age(3, 10, 90);
+  const row = settingsList(env, { workspace: 'shop' }).settings.find((one) => one.key === key);
+  expect(row?.value).toEqual({ past: 3, dormant: 12, archived: 90 });
+  settingsReset(env, { workspace: 'shop', key });
+  expect(JSON.parse(read(file))).not.toHaveProperty('sessions');
+});
+
 test('deliver writes keep kinds, and undo restores them', () => {
   const { env, global, read } = setup();
   writeFileSync(
@@ -180,6 +214,240 @@ test('deliver writes keep kinds, and undo restores them', () => {
   expect(JSON.parse(read(global)).deliver.kinds).toEqual({
     implement: { level: 'commit', target: 'own' },
   });
+});
+
+test('a kind deliver writes only that kind', () => {
+  const { env, global, read } = setup();
+  settingsSet(env, { key: 'deliver.kinds.implement.level', value: 'commit' });
+  expect(JSON.parse(read(global)).deliver).toEqual({
+    kinds: { implement: { level: 'commit' } },
+  });
+  settingsSet(env, { key: 'deliver.kinds.implement.target', value: 'own' });
+  expect(JSON.parse(read(global)).deliver.kinds.implement).toEqual({
+    level: 'commit',
+    target: 'own',
+  });
+  settingsReset(env, { key: 'deliver.kinds.implement.level' });
+  settingsReset(env, { key: 'deliver.kinds.implement.target' });
+  expect(JSON.parse(read(global))).not.toHaveProperty('deliver');
+});
+
+test('a kind deliver target keeps the level shown for a type with a base', () => {
+  const { env, global, read } = setup();
+  const kinds = join(rucherPaths(env).config, 'kinds');
+  mkdirSync(kinds, { recursive: true });
+  writeFileSync(
+    join(kinds, 'audit.md'),
+    '---\nname: audit\nextends: implement\nabbr: au\n---\nAudit.\n',
+  );
+  settingsSet(env, { key: 'deliver.kinds.implement.level', value: 'commit' });
+  const page = settingsList(env, {});
+  expect(page.settings.find((row) => row.key === 'deliver.kinds.audit.level')?.value).toBe(
+    'commit',
+  );
+  settingsSet(env, { key: 'deliver.kinds.audit.target', value: 'task' });
+  expect(JSON.parse(read(global)).deliver.kinds.audit).toEqual({
+    level: 'commit',
+    target: 'task',
+  });
+});
+
+test('a kind deliver written as a level string still takes a target', () => {
+  const { env, global, read } = setup();
+  writeFileSync(
+    global,
+    `${JSON.stringify({ deliver: { kinds: { implement: 'commit' } } }, null, 2)}\n`,
+  );
+  settingsSet(env, { key: 'deliver.kinds.implement.target', value: 'own' });
+  expect(JSON.parse(read(global)).deliver.kinds.implement).toEqual({
+    level: 'commit',
+    target: 'own',
+  });
+});
+
+test('settings rows name the Agents item they belong to', () => {
+  const { env } = setup();
+  const page = settingsList(env, {});
+  expect(page.settings.find((row) => row.key === 'run.default')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.effort')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.allowed')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.kinds.review')?.item).toBe('review');
+  expect(page.settings.find((row) => row.key === 'deliver.kinds.review.level')?.item).toBe(
+    'review',
+  );
+});
+
+const catalogues: Partial<Record<string, EditorCatalogue>> = {
+  'claude-code': {
+    models: [{ id: 'opus', default: true, efforts: ['low', 'high'] }],
+  },
+  'grok-build': {
+    models: [{ id: 'grok-4.7', default: true, efforts: ['low'] }],
+  },
+};
+
+test('run rows and run.allowed list each catalogue model', () => {
+  const { env } = setup();
+  const page = settingsList(env, { catalogues });
+  const run = page.settings.find((row) => row.key === 'run.default');
+  expect(run?.choices?.harnesses.find((harness) => harness.id === 'claude-code')?.models).toEqual([
+    { id: 'opus', label: 'opus', default: true, efforts: ['low', 'high'] },
+  ]);
+  expect(run?.choices?.harnesses.find((harness) => harness.id === 'grok-build')?.models).toEqual([
+    { id: 'grok-4.7', label: 'grok-4.7', default: true, efforts: ['low'] },
+  ]);
+  expect(page.settings.find((row) => row.key === 'run.allowed')?.values).toEqual([
+    { value: { harness: 'claude-code', model: 'opus' }, label: 'claude-code/opus' },
+    { value: { harness: 'grok-build', model: 'grok-4.7' }, label: 'grok-build/grok-4.7' },
+  ]);
+});
+
+test('run.allowed marks a harness that is off and refuses adding it', () => {
+  const { env, global, read } = setup();
+  writeFileSync(
+    global,
+    `${JSON.stringify(
+      {
+        harness: { 'grok-build': { enabled: false } },
+        run: { allowed: [{ harness: 'grok-build', model: 'grok-4.7' }] },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const page = settingsList(env, { catalogues });
+  const allowed = page.settings.find((row) => row.key === 'run.allowed');
+  expect(
+    allowed?.values?.find(
+      (choice) =>
+        (choice.value as { harness: string; model?: string }).harness === 'grok-build' &&
+        (choice.value as { model?: string }).model === 'grok-4.7',
+    )?.label,
+  ).toBe('grok-build/grok-4.7 (off)');
+  expect(
+    allowed?.values?.find(
+      (choice) => (choice.value as { harness: string; model?: string }).model === 'opus',
+    )?.label,
+  ).toBe('claude-code/opus');
+  settingsSet(env, { key: 'run.allowed', value: [{ harness: 'claude-code', model: 'opus' }] });
+  expect(JSON.parse(read(global)).run.allowed).toEqual([{ harness: 'claude-code', model: 'opus' }]);
+  expect(() =>
+    settingsSet(env, {
+      key: 'run.allowed',
+      value: [
+        { harness: 'claude-code', model: 'opus' },
+        { harness: 'grok-build', model: 'grok-4.7' },
+      ],
+    }),
+  ).toThrow('grok-build is off in Harnesses.');
+  writeFileSync(
+    global,
+    `${JSON.stringify(
+      {
+        harness: { 'grok-build': { enabled: false } },
+        run: { allowed: [{ harness: 'grok-build', model: 'grok-4.7' }] },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  settingsSet(env, {
+    key: 'run.allowed',
+    value: [
+      { harness: 'grok-build', model: 'grok-4.7' },
+      { harness: 'claude-code', model: 'opus' },
+    ],
+  });
+  expect(JSON.parse(read(global)).run.allowed).toEqual([
+    { harness: 'grok-build', model: 'grok-4.7' },
+    { harness: 'claude-code', model: 'opus' },
+  ]);
+});
+
+test('settings.set returns run choices from the catalogues', () => {
+  const { env } = setup();
+  const written = settingsSet(env, {
+    key: 'run.default',
+    value: { harness: 'claude-code', model: 'opus' },
+    catalogues,
+  });
+  expect(
+    written.setting.choices?.harnesses.find((harness) => harness.id === 'claude-code')?.models,
+  ).toEqual([{ id: 'opus', label: 'opus', default: true, efforts: ['low', 'high'] }]);
+  const allowed = settingsSet(env, {
+    key: 'run.allowed',
+    value: [{ harness: 'claude-code', model: 'opus' }],
+    catalogues,
+  });
+  expect(allowed.setting.values).toEqual([
+    { value: { harness: 'claude-code', model: 'opus' }, label: 'claude-code/opus' },
+    { value: { harness: 'grok-build', model: 'grok-4.7' }, label: 'grok-build/grok-4.7' },
+  ]);
+});
+
+test('a run row refuses a harness that is off unless it already uses it', () => {
+  const { env, global, read } = setup();
+  writeFileSync(
+    global,
+    `${JSON.stringify({ harness: { 'grok-build': { enabled: false } } }, null, 2)}\n`,
+  );
+  expect(() =>
+    settingsSet(env, {
+      key: 'run.default',
+      value: { harness: 'grok-build', model: 'grok-4.7' },
+    }),
+  ).toThrow('grok-build is off in Harnesses.');
+  writeFileSync(
+    global,
+    `${JSON.stringify(
+      {
+        harness: { 'grok-build': { enabled: false } },
+        run: { default: { harness: 'grok-build', model: 'grok-4.7' } },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  settingsSet(env, {
+    key: 'run.default',
+    value: { harness: 'grok-build', model: 'grok-4.7', effort: 'low' },
+  });
+  expect(JSON.parse(read(global)).run.default).toEqual({
+    harness: 'grok-build',
+    model: 'grok-4.7',
+    effort: 'low',
+  });
+});
+
+test('a set run or allowed entry the catalogue does not know stays shown', () => {
+  const { env, global } = setup();
+  writeFileSync(
+    global,
+    `${JSON.stringify(
+      {
+        harness: { 'grok-build': { enabled: false } },
+        run: {
+          default: { harness: 'claude-code', model: 'gone', effort: 'high' },
+          allowed: [{ harness: 'grok-build' }, { harness: 'claude-code', model: 'gone' }],
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const page = settingsList(env, { catalogues });
+  const run = page.settings.find((row) => row.key === 'run.default');
+  expect(
+    run?.choices?.harnesses
+      .find((harness) => harness.id === 'claude-code')
+      ?.models.map((model) => model.id),
+  ).toEqual(['opus', 'gone']);
+  expect(page.settings.find((row) => row.key === 'run.allowed')?.values).toEqual([
+    { value: { harness: 'claude-code', model: 'opus' }, label: 'claude-code/opus' },
+    { value: { harness: 'grok-build', model: 'grok-4.7' }, label: 'grok-build/grok-4.7 (off)' },
+    { value: { harness: 'grok-build' }, label: 'grok-build (off)' },
+    { value: { harness: 'claude-code', model: 'gone' }, label: 'claude-code/gone' },
+  ]);
 });
 
 test('an unknown global profile still gives the last valid branches.prefix', () => {

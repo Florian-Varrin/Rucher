@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -536,6 +536,37 @@ test('a fork preset on another model is flagged, and a preset can be renamed or 
   });
 });
 
+test('a type and a preset change is undone over the protocol, unless a file changed since', async () => {
+  const { client } = await boot();
+  for (const workspace of [undefined, 'shop']) {
+    const page = workspace ? { workspace } : {};
+    const layer = workspace ? ('workspace' as const) : ('user' as const);
+    for (const [family, name] of [
+      ['kinds', 'review'],
+      ['presets', 'feature'],
+    ] as const) {
+      const show = () => client.request(`${family}.show`, { ...page, name });
+      const built = await show();
+      const customized = await client.request(`${family}.customize`, { ...page, name, layer });
+      const own = await show();
+      const removed = await client.request(`${family}.delete`, { ...page, name });
+      await expect(
+        client.request(`${family}.undo`, { ...page, token: customized.undo! }),
+      ).rejects.toThrow(/changed since: nothing was undone/);
+      await client.request(`${family}.undo`, { ...page, token: removed.undo! });
+      expect(await show()).toEqual(own);
+      const again = await client.request(`${family}.delete`, { ...page, name });
+      writeFileSync(customized.path, 'by hand');
+      await expect(
+        client.request(`${family}.undo`, { ...page, token: again.undo! }),
+      ).rejects.toThrow(/changed since/);
+      expect(readFileSync(customized.path, 'utf8')).toBe('by hand');
+      rmSync(customized.path);
+      expect((await show()).path).toBe(built.path);
+    }
+  }
+});
+
 test('two typed launches keep a message each, and a refused one adds none', async () => {
   const { client, session } = await boot();
   const launch = (preset: string, message: string) =>
@@ -550,4 +581,24 @@ test('two typed launches keep a message each, and a refused one adds none', asyn
     ['You started', '/feature two'],
     ['You could not start', undefined],
   ]);
+  expect(actions!.at(-1)?.agents).toEqual([{ name: 'nothing', known: false }]);
+});
+
+test('a refused preset launch names the preset before the agent has a name', async () => {
+  const { client, session, preset, file, env } = await boot();
+  file(
+    globalConfigPath(rucherPaths(env).config),
+    JSON.stringify({ harness: { 'claude-code': { enabled: false } } }),
+  );
+  preset('look', '---\nkind: research\nmode: cold\n---\n');
+  await expect(
+    client.request('agent.create', { session: session.id, preset: 'look', mission: MISSION }),
+  ).rejects.toThrow(/off in Harnesses/);
+  const { actions } = await client.request('chat.history', { session: session.id });
+  expect(actions!.at(-1)).toMatchObject({
+    text: 'You could not start',
+    failed: true,
+    agents: [{ name: 'look', known: false }],
+    reason: expect.stringContaining('off in Harnesses'),
+  });
 });

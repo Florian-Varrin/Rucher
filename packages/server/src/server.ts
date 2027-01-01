@@ -196,7 +196,7 @@ import {
 } from '@rucher/system';
 import { apiKeyHandlers } from './api-keys.ts';
 import { definitionHandlers } from './definitions.ts';
-import { harnessLoginHandlers } from './harness-login.ts';
+import { harnessLoginHandlers, harnessPageStatus } from './harness-login.ts';
 import { instructionHandlers } from './instructions.ts';
 import { presetHandlers } from './presets.ts';
 import { settingsHandlers } from './settings.ts';
@@ -422,6 +422,42 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
   let runners: Runners;
+  let lastHarnessLive: { login: Record<string, Awaited<ReturnType<typeof harnessPageStatus>>> } = {
+    login: {},
+  };
+  const loginGen: Record<string, number> = {};
+  const lastSignIn: typeof lastHarnessLive.login = {};
+  const keepLogin = (status: Awaited<ReturnType<typeof harnessPageStatus>>) => {
+    loginGen[status.harness] = (loginGen[status.harness] ?? 0) + 1;
+    lastHarnessLive = { login: { ...lastHarnessLive.login, [status.harness]: status } };
+  };
+  const readHarnessLive = async () => {
+    const wait = options.harnessReadTimeoutMs ?? 5_000;
+    await Promise.all(
+      (['claude-code', 'grok-build'] as const).map(async (id) => {
+        const harness = runners.held(id);
+        if (!harness) return;
+        const started = loginGen[id];
+        const read = harnessPageStatus(harness).then(
+          (read) => {
+            if (loginGen[id] !== started) return;
+            const signIn = lastSignIn[id];
+            // A read does not know why the last sign-in failed.
+            const status =
+              !read.error && signIn?.state === read.state ? { ...read, error: signIn.error } : read;
+            if (JSON.stringify(lastHarnessLive.login[id]) === JSON.stringify(status)) return;
+            keepLogin(status);
+            broadcast('harness.login', status, true);
+          },
+          () => {
+            // Keep the last known status.
+          },
+        );
+        // A read past the limit still tells its status once it ends.
+        await Promise.race([read, new Promise((done) => setTimeout(done, wait).unref())]);
+      }),
+    );
+  };
   let scheduler: Scheduler | undefined;
   const boot = { boot: machineBootTime(), bootId: machineBootId() };
   const notes = new SensorNotes({
@@ -1465,9 +1501,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { level, session, agent };
   }
 
-  // A launch on a folder is named by the server: a refusal before that names its kind.
-  const startedName = ({ name, spec }: { name?: string | undefined; spec?: unknown }) =>
-    name ? [name] : spec ? [SPEC_KIND] : [];
+  // A launch on a folder or a preset is named by the server: a refusal before that names its kind or preset.
+  const startedName = ({
+    name,
+    spec,
+    preset,
+  }: {
+    name?: string | undefined;
+    spec?: unknown;
+    preset?: string | undefined;
+  }) => (name ? [name] : spec ? [SPEC_KIND] : preset ? [preset] : []);
 
   function attachSpec(
     workspace: string,
@@ -1528,6 +1571,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
     return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
   }
+
+  const catalogues = () =>
+    Object.fromEntries(
+      runners.harnesses().map((harness) => [
+        harness.id,
+        {
+          models: harness.models,
+          efforts: (model: string) =>
+            harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
+        },
+      ]),
+    ) as Partial<Record<string, EditorCatalogue>>;
 
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
@@ -2596,33 +2651,59 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     ...definitionHandlers(env),
-    ...settingsHandlers(env, (workspace) => {
-      broadcast('settings.changed', { workspace }, true);
-    }),
-    ...presetHandlers(
+    ...settingsHandlers(
       env,
-      () =>
-        Object.fromEntries(
-          runners.harnesses().map((harness) => [
-            harness.id,
-            {
-              models: harness.models,
-              efforts: (model: string) =>
-                harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
-            },
-          ]),
-        ) as Partial<Record<string, EditorCatalogue>>,
+      (workspace) => {
+        broadcast('settings.changed', { workspace }, true);
+        if (workspace === null) runners.announceHarnesses();
+      },
+      async (params) => {
+        if (params.workspace) return undefined;
+        if (Object.keys(lastHarnessLive.login).length) {
+          void readHarnessLive();
+          return lastHarnessLive;
+        }
+        await readHarnessLive();
+        return lastHarnessLive;
+      },
+      catalogues,
+      () => {
+        const reading = machine.reading();
+        if (!reading) return undefined;
+        const total = reading.memory.total;
+        return {
+          processors: reading.processors,
+          memory: total,
+          ...(reading.cpu === undefined ? {} : { cpu: reading.cpu * 100 }),
+          ...(total > 0 ? { available: (reading.memory.available / total) * 100 } : {}),
+          sensors: reading.sensors.map((sensor) => {
+            const survived = notes.survived(sensor, reading.sensors);
+            return {
+              ...sensor,
+              ...(survived === undefined ? {} : { survived }),
+              ...(notes.sharesName(sensor, reading.sensors) ? { shared: true } : {}),
+            };
+          }),
+        };
+      },
     ),
+    ...presetHandlers(env, catalogues),
     ...instructionHandlers(env, (workspace) =>
       broadcast('instructions.changed', { workspace }, true),
     ),
     ...harnessLoginHandlers({
       of: (id) => runners.held(id),
       reread: () => runners.readModels(),
-      emit: (status) => broadcast('harness.login', status, true),
+      emit: (status) => {
+        lastSignIn[status.harness] = status;
+        keepLogin(status);
+        broadcast('harness.login', status, true);
+      },
       log: (line) => log.write(line),
     }),
-    ...apiKeyHandlers(),
+    ...apiKeyHandlers(env, () => {
+      broadcast('settings.changed', { workspace: null }, true);
+    }),
   };
 
   // What an orchestrator passed up and still waits, by item id.
@@ -3231,6 +3312,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (touched.size > 0 || instructionsTouched.size === 0) {
       const pages = touched.size ? [...touched] : [null];
       for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+      if (pages.includes(null)) runners.announceHarnesses();
     }
     touched.clear();
     const files = [...instructionsTouched];
@@ -3240,7 +3322,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     mkdirSync(config, { recursive: true });
     watchFolder(config, (filename) => {
-      if (!filename || filename === 'config.json') touched.add(null);
+      if (!filename || filename === 'config.json' || filename === 'keys.json') touched.add(null);
       if (!filename || filename === 'workspaces') watchWorkspaces();
       if (!filename || filename === 'rules') {
         watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));

@@ -268,6 +268,88 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   writeFileSync(path, '{}');
 });
 
+test('agent_start picks in run.allowed, refuses a pick outside it and no pick', async () => {
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
+  try {
+    const picked = await call('agent_start', {
+      name: 'allowed-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      model: 'sonnet',
+    });
+    expect(picked.isError).toBe(false);
+    expect(picked.text).toContain('model: the session');
+    const outside = await call('agent_start', {
+      name: 'outside-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      model: 'opus',
+    });
+    expect(outside.isError).toBe(true);
+    expect(outside.text).toContain('not in run.allowed');
+    const none = await call('agent_start', {
+      name: 'none-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+    });
+    expect(none.isError).toBe(true);
+    expect(none.text).toContain('Pick a run from run.allowed');
+    writeFileSync(path, JSON.stringify({ run: { allowed: [] } }));
+    const empty = await call('agent_start', {
+      name: 'empty-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+    });
+    expect(empty.isError).toBe(false);
+    const split = await call('agent_start', {
+      name: 'split-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      model: 'claude-code/sonnet',
+    });
+    expect(split.isError).toBe(false);
+    expect(carnet.agents.get(SESSION, 'split-look')).toMatchObject({
+      harness: 'claude-code',
+      model: 'sonnet',
+    });
+    writeFileSync(path, JSON.stringify({ run: { allowed: ['claude-code/sonnet'] } }));
+    const said = await call('agent_start', {
+      name: 'said-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      model: 'opus',
+      person: true,
+    });
+    expect(said.isError).toBe(false);
+    expect(said.text).toContain('model: launch');
+    const listed = await call('agent_start', {
+      name: 'listed-look',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      model: 'claude-code/sonnet',
+    });
+    expect(listed.isError).toBe(false);
+  } finally {
+    writeFileSync(path, '{}');
+  }
+});
+
 test('an ignored workspace config refuses cold agents only', async () => {
   const workspace = carnet.workspace!;
   workspace.configProblem = 'workspace.json: atonomy: unknown key';

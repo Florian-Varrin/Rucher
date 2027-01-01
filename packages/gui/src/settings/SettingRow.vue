@@ -20,6 +20,9 @@ const draft = ref(textOf(props.row));
 const triple = ref(partsOf(props.row));
 const records = ref(savedRecords(props.row));
 const keyDraft = ref('');
+// A fixed list saves one cell at a time, so that a refused one takes no other with it.
+const waiting = new Map<string, { id: string; column: string; value: string }>();
+let saving = false;
 
 watch(
   () => props.row,
@@ -35,7 +38,11 @@ watch(
     }
     draft.value = textOf(row);
     triple.value = partsOf(row);
-    records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
+    if (row.fixed !== true || !previous) {
+      records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
+    } else if (!saving) {
+      settle(recordsOf(previous));
+    }
   },
 );
 
@@ -75,6 +82,20 @@ function recordsOf(row: SettingRow): Record<string, string>[] {
 
 function savedRecords(row: SettingRow): RecordRow[] {
   return recordsOf(row).map((cells) => ({ cells, added: false }));
+}
+
+/** A fixed list shows what is saved, except in the cells typed since `base`. */
+function settle(base: Record<string, string>[]): void {
+  records.value = savedRecords(props.row).map((record) => {
+    const { id } = record.cells;
+    const was = base.find((cells) => cells.id === id);
+    const now = records.value.find((item) => item.cells.id === id)?.cells;
+    if (!was || !now) return record;
+    for (const column in record.cells) {
+      if (now[column] !== was[column]) record.cells[column] = now[column]!;
+    }
+    return record;
+  });
 }
 
 function keyOf(row: SettingRow): { id: string; set: boolean; variable: string | null } | null {
@@ -141,10 +162,15 @@ async function restoreSelect(
   if (!(await write(value))) select.value = shown;
 }
 
+// Enter then Tab would save twice, and the second Undo would bring back the same value.
+let sending: string | null = null;
+
 function saveText(): void {
-  if (blocked.value || draft.value === textOf(props.row)) return;
   const sent = draft.value;
+  if (blocked.value || sent === (sending ?? textOf(props.row))) return;
+  sending = sent;
   void write(sent).then((ok) => {
+    if (sending === sent) sending = null;
     if (!ok && draft.value === sent) draft.value = textOf(props.row);
   });
 }
@@ -183,21 +209,64 @@ async function saveRecords(revert?: () => void): Promise<void> {
   revert?.();
 }
 
+function cellPayload(id: string, column: string, value: string): Record<string, unknown>[] {
+  const rows = savedRecords(props.row);
+  for (const { cells } of rows) if (cells.id === id) cells[column] = value;
+  const editable = (props.row.columns ?? []).filter((item) => !item.readOnly);
+  return recordsPayload(rows).map((out) => {
+    for (const item of editable) {
+      if (out.id !== id || item.id !== column) delete out[item.id];
+    }
+    return out;
+  });
+}
+
+async function saveCell(record: RecordRow, edited: string): Promise<void> {
+  if (props.row.fixed !== true) return saveRecords();
+  if (blocked.value) return;
+  const sensor = record.cells.id ?? '';
+  const cellKey = `${sensor}\n${edited}`;
+  waiting.delete(cellKey);
+  waiting.set(cellKey, { id: sensor, column: edited, value: record.cells[edited] ?? '' });
+  if (saving) return;
+  saving = true;
+  // Once unmounted, the row no longer follows what was accepted.
+  const accepted = new Set<string>();
+  for (const [key, { id, column, value }] of waiting) {
+    waiting.delete(key);
+    const base = recordsOf(props.row);
+    const saved = base.find((cells) => cells.id === id);
+    if (!saved || (saved[column] === value && !accepted.has(key))) continue;
+    const payload = cellPayload(id, column, value);
+    saved[column] = value;
+    if (await write(payload)) accepted.add(key);
+    settle(base);
+  }
+  saving = false;
+}
+
 function flip(): void {
   if (blocked.value) return;
   void write(props.row.value !== true);
 }
 
-function toggleChip(value: unknown): void {
+function toggleChip(choice: { value: unknown; label: string }): void {
   if (blocked.value) return;
   const current = chips.value;
-  const same = (item: unknown) => JSON.stringify(item) === JSON.stringify(value);
-  const next = current.some(same) ? current.filter((item) => !same(item)) : [...current, value];
+  const same = (item: unknown) => JSON.stringify(item) === JSON.stringify(choice.value);
+  if (!current.some(same) && chipOff(choice)) return;
+  const next = current.some(same)
+    ? current.filter((item) => !same(item))
+    : [...current, choice.value];
   void write(next);
 }
 
 function chipOn(value: unknown): boolean {
   return chips.value.some((item) => JSON.stringify(item) === JSON.stringify(value));
+}
+
+function chipOff(choice: { label: string }): boolean {
+  return choice.label.endsWith(' (off)');
 }
 
 function setHarness(event: Event): void {
@@ -224,6 +293,15 @@ function setEffort(event: Event): void {
   });
 }
 
+function effortChoices(): string[] {
+  const listed =
+    props.row.choices?.harnesses
+      .find((item) => item.id === run.value.harness)
+      ?.models.find((item) => item.id === run.value.model)?.efforts ?? [];
+  const current = run.value.effort;
+  return current && !listed.includes(current) ? [...listed, current] : listed;
+}
+
 function addRecord(): void {
   const cells = Object.fromEntries(
     (props.row.columns ?? []).map((column) => [
@@ -245,6 +323,10 @@ function removeRecord(index: number): void {
 function setCell(record: RecordRow, id: string, value: string): void {
   const previous = record.cells[id] ?? '';
   record.cells[id] = value;
+  if (props.row.fixed === true) {
+    void saveCell(record, id);
+    return;
+  }
   void saveRecords(() => {
     record.cells[id] = previous;
   });
@@ -373,13 +455,7 @@ function removeKey(): void {
           @change="setEffort"
         >
           <option value="">{{ row.choices?.empty.effort }}</option>
-          <option
-            v-for="effort in row.choices?.harnesses
-              .find((item) => item.id === run.harness)
-              ?.models.find((item) => item.id === run.model)?.efforts ?? []"
-            :key="effort"
-            :value="effort"
-          >
+          <option v-for="effort in effortChoices()" :key="effort" :value="effort">
             {{ effort }}
           </option>
         </select>
@@ -391,9 +467,9 @@ function removeKey(): void {
           :key="JSON.stringify(choice.value)"
           type="button"
           :aria-pressed="chipOn(choice.value)"
-          :disabled="blocked"
+          :disabled="blocked || (chipOff(choice) && !chipOn(choice.value))"
           :class="{ on: chipOn(choice.value) }"
-          @click="toggleChip(choice.value)"
+          @click="toggleChip(choice)"
         >
           {{ choice.label }}
         </button>
@@ -525,7 +601,7 @@ function removeKey(): void {
                   class="field"
                   :disabled="blocked || column.readOnly"
                   :aria-label="column.label"
-                  @change="saveRecords()"
+                  @change="saveCell(record, column.id)"
                 />
                 <span v-if="column.unit">{{ column.unit }}</span>
               </td>
@@ -697,7 +773,16 @@ function removeKey(): void {
   display: flex;
   gap: 8px;
 }
+.records .field {
+  box-sizing: border-box;
+  width: 100%;
+}
+.records .field:has(+ span) {
+  width: calc(100% - 32px);
+  margin-right: 6px;
+}
 .records table {
+  flex: 1 1 100%;
   border-collapse: collapse;
 }
 .records th,
@@ -705,5 +790,6 @@ function removeKey(): void {
   padding: 4px;
   text-align: left;
   font-weight: 400;
+  white-space: nowrap;
 }
 </style>

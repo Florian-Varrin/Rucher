@@ -155,24 +155,103 @@ test("a step's fork names only the session's own run", () => {
   ]);
 });
 
-test('run.allowed does not change the run a kind takes', () => {
-  const withAllowed = {
+const allowedConfig = {
+  global: parseConfig(
+    {
+      run: {
+        default: 'claude-code/opus',
+        allowed: ['claude-code/sonnet', 'claude-code/haiku'],
+        kinds: { review: { harness: 'claude-code', model: 'opus', effort: 'low' } },
+      },
+    },
+    'test',
+  ),
+};
+
+test('an empty run.allowed leaves the kind its default', () => {
+  const empty = {
     global: parseConfig(
       {
         run: {
           default: 'claude-code/opus',
-          allowed: ['grok-build/grok-4.7'],
+          allowed: [],
           kinds: { review: { harness: 'claude-code', model: 'haiku', effort: 'low' } },
         },
       },
       'test',
     ),
   };
-  expect(cold({ config: withAllowed })).toMatchObject({
+  expect(cold({ config: empty })).toMatchObject({
     harness: 'claude-code',
     model: 'haiku',
     effort: 'low',
   });
+  expect(cold({ config: empty, pick: { model: 'sonnet' } })).toMatchObject({
+    model: 'sonnet',
+    sources: { model: 'launch' },
+  });
+});
+
+test('the owner picks in run.allowed when nothing names a run', () => {
+  expect(
+    cold({ config: allowedConfig, pick: { harness: 'claude-code', model: 'sonnet' } }),
+  ).toMatchObject({
+    harness: 'claude-code',
+    model: 'sonnet',
+    sources: { harness: 'the session', model: 'the session' },
+  });
+  expect(
+    cold({
+      config: allowedConfig,
+      pick: { model: 'haiku' },
+      owner: 'orchestrator',
+    }),
+  ).toMatchObject({
+    model: 'haiku',
+    sources: { model: 'the orchestrator' },
+  });
+});
+
+test('a pick outside run.allowed is an issue, and no pick is too', () => {
+  expect(cold({ config: allowedConfig, pick: { model: 'opus' } }).issues).toMatchObject([
+    {
+      type: 'allowed',
+      message: 'opus is not in run.allowed: claude-code/sonnet, claude-code/haiku',
+    },
+  ]);
+  expect(cold({ config: allowedConfig }).issues).toMatchObject([
+    {
+      type: 'allowed',
+      message: 'Pick a run from run.allowed for review: claude-code/sonnet, claude-code/haiku',
+    },
+  ]);
+});
+
+test('what the launch, the step or the preset says wins over run.allowed', () => {
+  expect(cold({ config: allowedConfig, said: { model: 'opus' } })).toMatchObject({
+    model: 'opus',
+    sources: { model: 'launch' },
+    issues: [],
+  });
+  expect(cold({ config: allowedConfig, step: { model: 'opus' } })).toMatchObject({
+    model: 'opus',
+    sources: { model: 'step' },
+    issues: [],
+  });
+  expect(cold({ config: allowedConfig, preset: preset({ model: 'opus' }) })).toMatchObject({
+    model: 'opus',
+    issues: [],
+  });
+});
+
+test('a fork keeps its run when run.allowed is set', () => {
+  expect(
+    cold({
+      config: allowedConfig,
+      context: 'fork',
+      parent: { harness: 'claude-code', model: 'opus' },
+    }),
+  ).toMatchObject({ model: 'opus', issues: [] });
 });
 
 test('a model said as harness/model is read as its two parts', () => {
@@ -186,4 +265,121 @@ test('a model said as harness/model is read as its two parts', () => {
     said: { model: 'claude-code/opus' },
   });
   expect(fork).toMatchObject({ model: 'opus', issues: [] });
+});
+
+const off = {
+  global: parseConfig({ harness: { 'grok-build': { enabled: false } } }, 'test'),
+};
+
+test.each([
+  [
+    'a default',
+    {
+      config: {
+        ...off,
+        global: parseConfig({ harness: { 'claude-code': { enabled: false } } }, 'test'),
+      },
+    },
+  ],
+  [
+    'a type',
+    {
+      config: {
+        global: parseConfig(
+          {
+            harness: { 'grok-build': { enabled: false } },
+            run: { kinds: { review: { harness: 'grok-build', model: 'grok-4.7' } } },
+          },
+          'test',
+        ),
+      },
+    },
+  ],
+  ['a preset', { config: off, preset: preset({ harness: 'grok-build', model: 'grok-4.7' }) }],
+  ['a step', { config: off, step: { harness: 'grok-build' as const } }],
+] as const)('%s on a harness that is off does not start, and names why', (name, input) => {
+  const choice = cold({ ...input, kind: 'review' });
+  expect(choice.harness).toBe(name === 'a default' ? 'claude-code' : 'grok-build');
+  expect(choice.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'unavailable-harness',
+        message: expect.stringMatching(/is off in Harnesses/),
+      }),
+    ]),
+  );
+});
+
+test('an off harness with the same catalogue reason is one issue', () => {
+  const reason = 'grok-build is off in Harnesses. Choose another one, or turn it on.';
+  const choice = cold({
+    config: off,
+    step: { harness: 'grok-build' },
+    catalogue: { unavailable: reason },
+  });
+  expect(choice.issues).toEqual([
+    expect.objectContaining({
+      type: 'unavailable-harness',
+      reason,
+      message: expect.stringContaining(reason),
+    }),
+  ]);
+});
+
+test('a pick said as harness/model is read as its two parts', () => {
+  const empty = {
+    global: parseConfig({ run: { default: 'claude-code/opus', allowed: [] } }, 'test'),
+  };
+  expect(cold({ config: empty, pick: { model: 'grok-build/grok-4.7' } })).toMatchObject({
+    harness: 'grok-build',
+    model: 'grok-4.7',
+    sources: { harness: 'launch', model: 'launch' },
+  });
+  expect(cold({ config: allowedConfig, pick: { model: 'claude-code/sonnet' } })).toMatchObject({
+    harness: 'claude-code',
+    model: 'sonnet',
+    sources: { model: 'the session' },
+    issues: [],
+  });
+});
+
+test('a pick that matches several entries of one harness is accepted', () => {
+  const config = {
+    global: parseConfig(
+      { run: { allowed: [{ harness: 'claude-code' }, 'claude-code/opus'] } },
+      'test',
+    ),
+  };
+  expect(cold({ config, pick: { harness: 'claude-code', model: 'opus' } })).toMatchObject({
+    harness: 'claude-code',
+    model: 'opus',
+    issues: [],
+  });
+});
+
+test('what the launch says wins over a preset when run.allowed is set', () => {
+  expect(
+    cold({
+      config: allowedConfig,
+      said: { model: 'opus' },
+      preset: preset({ model: 'haiku' }),
+    }),
+  ).toMatchObject({
+    model: 'opus',
+    sources: { model: 'launch' },
+    issues: [],
+  });
+});
+
+test('a promotion keeps the agent run when run.allowed is set', () => {
+  expect(
+    cold({
+      config: allowedConfig,
+      keep: { harness: 'claude-code', model: 'opus' },
+    }),
+  ).toMatchObject({
+    model: 'opus',
+    sources: { model: "the agent's" },
+    issues: [],
+  });
 });

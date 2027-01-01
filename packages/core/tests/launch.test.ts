@@ -1,10 +1,12 @@
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { claudeCodeDialect } from '../../harness-claude-code/src/index.ts';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { builtInPlanDenied, Carnet, MEMORY_DB, openDatabase } from '../src/index.ts';
 import { guardMainLaunch } from './guard-helpers.ts';
-import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
+import { SESSION, tempDirectory, withSession, workspaceAt } from './helpers.ts';
 
 function setup() {
   let time = Date.parse('2026-11-01T10:00:00.000Z');
@@ -111,4 +113,98 @@ test('a launch is refused in a session whose harness nothing can read', () => {
   });
   const launch = { ...agentCall('fork', 'x'), session_id: 'other' };
   expect(guardMainLaunch(carnet, launch)).toMatch(/cannot read the tool calls/);
+});
+
+function writeRun(carnet: ReturnType<typeof withSession>['carnet'], run: unknown) {
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run }));
+}
+
+test('an empty run.allowed leaves a cold agent on the kind default', () => {
+  const { carnet } = withSession();
+  writeRun(carnet, { allowed: [], review: 'claude-code/haiku' });
+  const created = carnet.agents.create(SESSION, {
+    name: 'look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+  });
+  expect(created.agent).toMatchObject({ harness: 'claude-code', model: 'haiku' });
+});
+
+test('the session picks in run.allowed, and the launch names why', () => {
+  const { carnet } = withSession();
+  writeRun(carnet, { allowed: ['claude-code/sonnet', 'claude-code/haiku'] });
+  const created = carnet.agents.create(SESSION, {
+    name: 'look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+    pick: { model: 'sonnet' },
+  });
+  expect(created.agent.model).toBe('sonnet');
+  expect(created.sources.model).toBe('the session');
+});
+
+test('a pick outside run.allowed is refused, and no pick is too', () => {
+  const { carnet } = withSession();
+  writeRun(carnet, { allowed: ['claude-code/sonnet'] });
+  const launch = (pick?: { model: string }) =>
+    carnet.agents.create(SESSION, {
+      name: pick ? 'out' : 'none',
+      task: 't',
+      kind: 'review',
+      target: 'main',
+      mission: 'Check it',
+      pick,
+    });
+  expect(() => launch({ model: 'opus' })).toThrow(/not in run.allowed/);
+  expect(() => launch()).toThrow(/Pick a run from run.allowed/);
+});
+
+test('what the person says wins over run.allowed', () => {
+  const { carnet } = withSession();
+  writeRun(carnet, { allowed: ['claude-code/sonnet'] });
+  const created = carnet.agents.create(SESSION, {
+    name: 'look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+    model: 'opus',
+  });
+  expect(created.agent.model).toBe('opus');
+  expect(created.sources.model).toBe('launch');
+});
+
+test('what the person says wins over a step when run.allowed is set', () => {
+  const { carnet } = withSession();
+  writeRun(carnet, { allowed: ['claude-code/sonnet'] });
+  const created = carnet.agents.create(SESSION, {
+    name: 'look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+    model: 'opus',
+    then: [{ kind: 'review', via: 'spawn', run: { model: 'haiku' } }],
+  });
+  expect(created.agent.model).toBe('opus');
+  expect(created.sources.model).toBe('launch');
+});
+
+test('a pick said as harness/model keeps both parts', () => {
+  const { carnet } = withSession();
+  const created = carnet.agents.create(SESSION, {
+    name: 'look',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    mission: 'Check it',
+    pick: { model: 'claude-code/sonnet' },
+  });
+  expect(created.agent).toMatchObject({ harness: 'claude-code', model: 'sonnet' });
 });

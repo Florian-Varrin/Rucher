@@ -142,6 +142,59 @@
           "input": null,
           "typed": null,
           "parts": null,
+          "columns": [
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "command",
+              "label": "Command",
+              "control": "text"
+            },
+            {
+              "values": null,
+              "unit": null,
+              "readOnly": false,
+              "id": "points",
+              "label": "Points",
+              "control": "text"
+            }
+          ],
+          "choices": null,
+          "reading": null,
+          "changed": true,
+          "reset": "Back to default",
+          "key": "heavy",
+          "label": "Heavy commands",
+          "explanation": "Commands that agents and sessions may run only through rucher run.",
+          "category": "general",
+          "control": "records",
+          "value": [
+            {
+              "command": "pnpm test",
+              "points": 4
+            }
+          ],
+          "source": {
+            "level": "global",
+            "origin": "key"
+          },
+          "default": [],
+          "inherited": [],
+          "sourceText": "Set here.",
+          "fixed": false
+        },
+        {
+          "group": null,
+          "values": null,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
           "columns": null,
           "choices": {
             "empty": {
@@ -197,6 +250,7 @@
           "reading": null,
           "changed": true,
           "reset": "Back to default",
+          "item": "default",
           "key": "run.default",
           "label": "Default",
           "explanation": "Used when neither you, the step nor the preset says anything.",
@@ -217,6 +271,51 @@
             "harness": "claude-code"
           },
           "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": [
+            {
+              "value": "low",
+              "label": "low"
+            },
+            {
+              "value": "medium",
+              "label": "medium"
+            },
+            {
+              "value": "high",
+              "label": "high"
+            }
+          ],
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "item": "default",
+          "key": "run.effort",
+          "label": "Effort",
+          "explanation": "Effort of every agent whose entry names none.",
+          "category": "agents",
+          "control": "list",
+          "value": "high",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "high",
+          "inherited": "high",
+          "sourceText": "Default.",
           "fixed": null
         },
         {
@@ -276,6 +375,7 @@
           "reading": null,
           "changed": false,
           "reset": null,
+          "item": "review",
           "key": "run.review",
           "label": "Review",
           "explanation": "Used for review agents when the launch names none.",
@@ -306,7 +406,7 @@
                 "harness": "grok-build",
                 "model": "grok-4.7"
               },
-              "label": "grok-build/grok-4.7"
+              "label": "grok-build/grok-4.7 (off)"
             }
           ],
           "version": null,
@@ -322,6 +422,7 @@
           "reading": null,
           "changed": true,
           "reset": "Back to default",
+          "item": "default",
           "key": "run.allowed",
           "label": "Models an agent may choose from",
           "explanation": "When nothing is said, the owner of the job picks in this list. Empty: always the default.",
@@ -512,7 +613,7 @@
               "label": "whisper.cpp"
             }
           ],
-          "version": null,
+          "version": "0.14",
           "error": null,
           "locked": null,
           "unit": null,
@@ -738,59 +839,6 @@
           "fixed": null
         },
         {
-          "group": null,
-          "values": null,
-          "version": null,
-          "error": null,
-          "locked": null,
-          "unit": null,
-          "placeholder": null,
-          "input": null,
-          "typed": null,
-          "parts": null,
-          "columns": [
-            {
-              "values": null,
-              "unit": null,
-              "readOnly": false,
-              "id": "command",
-              "label": "Command",
-              "control": "text"
-            },
-            {
-              "values": null,
-              "unit": null,
-              "readOnly": false,
-              "id": "points",
-              "label": "Points",
-              "control": "text"
-            }
-          ],
-          "choices": null,
-          "reading": null,
-          "changed": true,
-          "reset": "Back to default",
-          "key": "heavy",
-          "label": "Heavy commands",
-          "explanation": "Commands that agents and sessions may run only through rucher run.",
-          "category": "general",
-          "control": "records",
-          "value": [
-            {
-              "command": "pnpm test",
-              "points": 4
-            }
-          ],
-          "source": {
-            "level": "global",
-            "origin": "key"
-          },
-          "default": [],
-          "inherited": [],
-          "sourceText": "Set here.",
-          "fixed": false
-        },
-        {
           "group": "Out of tokens",
           "values": null,
           "version": null,
@@ -844,8 +892,431 @@
           "fixed": false
         },
         {
-          "group": null,
+          "key": "machine.points",
+          "label": "Point limit",
+          "explanation": "Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.",
+          "category": "machine",
+          "group": "Load",
+          "control": "text",
           "values": null,
+          "value": 8,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 8,
+          "inherited": 8,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "points",
+          "placeholder": null,
+          "input": "number",
+          "typed": "8",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.1",
+          "label": "Level 1",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Light: reads and edits files.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Light: reads and edits files.",
+          "inherited": "Light: reads and edits files.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Light: reads and edits files.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.2",
+          "label": "Level 2",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Medium: runs a few tests or a small build.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Medium: runs a few tests or a small build.",
+          "inherited": "Medium: runs a few tests or a small build.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Medium: runs a few tests or a small build.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.3",
+          "label": "Level 3",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Heavy: keeps the application or a simulator open.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Heavy: keeps the application or a simulator open.",
+          "inherited": "Heavy: keeps the application or a simulator open.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Heavy: keeps the application or a simulator open.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.levels.4",
+          "label": "Level 4",
+          "explanation": "What this level means, given to whoever chooses one.",
+          "category": "machine",
+          "group": "Levels",
+          "control": "text",
+          "values": null,
+          "value": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "inherited": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": "text",
+          "typed": "Very heavy: keeps several heavy programs open at once, or a local model.",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.margin",
+          "label": "Close margin",
+          "explanation": "A sensor this many °C under its critical point is close: no agent starts, and agents pause.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 8,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 8,
+          "inherited": 8,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "°C",
+          "placeholder": null,
+          "input": "number",
+          "typed": "8",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.seconds",
+          "label": "Close duration",
+          "explanation": "How long a sensor or the processors must stay past the close limit.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 60,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 60,
+          "inherited": 60,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "s",
+          "placeholder": null,
+          "input": "number",
+          "typed": "60",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.availableMemory",
+          "label": "Close free memory",
+          "explanation": "Close when less than this percent of memory is available. 0 turns the memory limit off.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 15,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 15,
+          "inherited": 15,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "15",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "33% available",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.close.cpu",
+          "label": "Close processors",
+          "explanation": "Close when processors stay over this percent.",
+          "category": "machine",
+          "group": "Close",
+          "control": "text",
+          "values": null,
+          "value": 85,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 85,
+          "inherited": 85,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "85",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "41%",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.margin",
+          "label": "Brake margin",
+          "explanation": "A sensor this many °C under its critical point is an emergency: agents freeze. Must stay under the close margin.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 4,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 4,
+          "inherited": 4,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "°C",
+          "placeholder": null,
+          "input": "number",
+          "typed": "4",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.seconds",
+          "label": "Brake duration",
+          "explanation": "How long a sensor must stay past the brake limit.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 20,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 20,
+          "inherited": 20,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "s",
+          "placeholder": null,
+          "input": "number",
+          "typed": "20",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": null,
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.brake.availableMemory",
+          "label": "Brake free memory",
+          "explanation": "Emergency when less than this percent of memory is available. 0 turns the memory limit off. Must stay under the close value.",
+          "category": "machine",
+          "group": "Brake",
+          "control": "text",
+          "values": null,
+          "value": 6,
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": 6,
+          "inherited": 6,
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": "%",
+          "placeholder": null,
+          "input": "number",
+          "typed": "6",
+          "parts": null,
+          "columns": null,
+          "fixed": null,
+          "choices": null,
+          "reading": "33% available",
+          "sourceText": "Default.",
+          "changed": false,
+          "reset": null,
+          "item": null
+        },
+        {
+          "key": "machine.sensors",
+          "label": "Sensors",
+          "explanation": "Each sensor found, its current reading, its close and brake limits, and whether the limits ignore it.",
+          "category": "machine",
+          "group": "Sensors",
+          "control": "records",
+          "values": null,
+          "value": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
+          "inherited": [
+            {
+              "sensor": "board",
+              "id": "thermal_zone0",
+              "reading": "62",
+              "close": "82",
+              "brake": "86",
+              "ignored": false
+            }
+          ],
           "version": null,
           "error": null,
           "locked": null,
@@ -856,88 +1327,61 @@
           "parts": null,
           "columns": [
             {
-              "values": null,
-              "unit": null,
-              "readOnly": true,
               "id": "sensor",
               "label": "Sensor",
-              "control": "text"
-            },
-            {
-              "values": null,
-              "unit": "°C",
-              "readOnly": false,
-              "id": "close",
-              "label": "Close",
-              "control": "text"
-            },
-            {
-              "values": null,
-              "unit": "°C",
-              "readOnly": false,
-              "id": "brake",
-              "label": "Brake",
-              "control": "text"
-            },
-            {
-              "values": null,
-              "unit": "°C",
-              "readOnly": true,
-              "id": "reading",
-              "label": "Reading",
-              "control": "text"
-            },
-            {
+              "control": "text",
               "values": null,
               "unit": null,
-              "readOnly": false,
+              "readOnly": true
+            },
+            {
+              "id": "id",
+              "label": "Id",
+              "control": "text",
+              "values": null,
+              "unit": null,
+              "readOnly": true
+            },
+            {
+              "id": "reading",
+              "label": "Reading",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": true
+            },
+            {
+              "id": "close",
+              "label": "Close",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": false
+            },
+            {
+              "id": "brake",
+              "label": "Brake",
+              "control": "text",
+              "values": null,
+              "unit": "°C",
+              "readOnly": false
+            },
+            {
               "id": "ignored",
               "label": "Ignored",
-              "control": "switch"
+              "control": "switch",
+              "values": null,
+              "unit": null,
+              "readOnly": false
             }
           ],
+          "fixed": true,
           "choices": null,
           "reading": null,
+          "sourceText": "Default.",
           "changed": false,
           "reset": null,
-          "key": "machine.sensors",
-          "label": "Sensors",
-          "explanation": "Close and brake for each sensor. A sensor can be ignored.",
-          "category": "machine",
-          "control": "records",
-          "value": [
-            {
-              "sensor": "cpu",
-              "close": 80,
-              "brake": 90,
-              "reading": "62 °C",
-              "ignored": false
-            }
-          ],
-          "source": {
-            "level": "default",
-            "origin": "default"
-          },
-          "default": [
-            {
-              "sensor": "cpu",
-              "close": 80,
-              "brake": 90,
-              "reading": "62 °C",
-              "ignored": false
-            }
-          ],
-          "inherited": [
-            {
-              "sensor": "cpu",
-              "close": 80,
-              "brake": 90,
-              "reading": "62 °C",
-              "ignored": false
-            }
-          ],
-          "sourceText": "Default.",
-          "fixed": true
+          "item": null
         }
       ]
     }

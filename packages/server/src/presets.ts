@@ -14,6 +14,8 @@ import {
   presetsShowData,
   renamePreset,
   savePreset,
+  undoable,
+  undoDefinitionChange,
 } from '@rucher/core';
 import type { Workspace } from '@rucher/core';
 
@@ -42,6 +44,14 @@ export function presetHandlers(
   env: NodeJS.ProcessEnv,
   catalogues: () => Partial<Record<string, EditorCatalogue>>,
 ) {
+  function undoableWrite<T extends object>(
+    workspace: string | undefined,
+    change: (owned: ReturnType<typeof ownerOf>) => T,
+  ) {
+    const owned = ownerOf(env, workspace);
+    const { result, undo } = undoable(owned, 'presets', () => change(owned));
+    return { ...result, undo };
+  }
   return {
     'presets.show': (params: { workspace?: string; name: string }) =>
       shown(env, params.workspace, params.name, catalogues()),
@@ -53,24 +63,30 @@ export function presetHandlers(
       };
     },
     'presets.save': ({ workspace, raw, ...draft }: DraftParams & { raw?: string }) =>
-      savePreset(env, ownerOf(env, workspace), draft, raw),
+      undoableWrite(workspace, (owned) => savePreset(env, owned, draft, raw)),
     'presets.customize': (params: {
       workspace?: string;
       name: string;
       layer: EditableLayer;
       as?: string;
-    }) => customizePreset(env, ownerOf(env, params.workspace), params),
+    }) => undoableWrite(params.workspace, (owned) => customizePreset(env, owned, params)),
     'presets.delete': (params: { workspace?: string; name: string }) =>
-      deletePreset(env, ownerOf(env, params.workspace), params.name),
+      undoableWrite(params.workspace, (owned) => deletePreset(env, owned, params.name)),
     'presets.rename': (params: {
       workspace?: string;
       name: string;
       to: string;
       layer: EditableLayer;
-    }) => renamePreset(env, ownerOf(env, params.workspace), params),
+    }) => undoableWrite(params.workspace, (owned) => renamePreset(env, owned, params)),
     'presets.original': (params: { workspace?: string; name: string; choice: 'keep' | 'take' }) => {
-      choosePresetOriginal(env, ownerOf(env, params.workspace), params.name, params.choice);
-      return shown(env, params.workspace, params.name, catalogues());
+      const { undo } = undoable(ownerOf(env, params.workspace), 'presets', () =>
+        choosePresetOriginal(env, ownerOf(env, params.workspace), params.name, params.choice),
+      );
+      return { ...shown(env, params.workspace, params.name, catalogues()), undo };
+    },
+    'presets.undo': (params: { workspace?: string; token: string }) => {
+      undoDefinitionChange(ownerOf(env, params.workspace), 'presets', params.token);
+      return { message: 'Undone.' };
     },
   };
 }

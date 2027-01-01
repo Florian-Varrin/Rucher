@@ -284,27 +284,41 @@ const launchFields = {
   job: z
     .union([z.number().int(), z.string().min(1)])
     .optional()
-    .describe("Open job, or new 2-4 words; default: followed agent's, else own"),
+    .describe("Open job, new name, or followed agent's"),
   base_commit: z.string().optional().describe('Commit fork starts from'),
   cold: z.boolean().optional().describe("Default: kind's"),
   fork: z.boolean().optional(),
   model: z.string().min(1).optional().describe('Cold agents only'),
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
+  person: z.literal(true).optional().describe('Person named the run'),
   effort: z.enum(EFFORTS).optional(),
   level: LevelSchema.optional().describe('1 light to 4 heaviest'),
   // Checked at launch: a full schema would not fit the tools' budget.
   spec: z.unknown().optional(),
-  mission: z.string().optional().describe('Goal. Required if cold; sources in attachments'),
+  mission: z.string().optional().describe('Goal. Required if cold'),
   ...briefFields,
   budget,
   attachments: z
     .array(attachmentInput)
     .optional()
-    .describe("lines: '10-40'. findings: triaged, spawned for this name"),
+    .describe("lines: '10-40'; findings for this name"),
   deliver,
 };
 
 const launchSchema = z.object(launchFields);
+
+function ownerRun(args: {
+  harness?: z.infer<typeof launchSchema>['harness'];
+  model?: string | undefined;
+  person?: true | undefined;
+}) {
+  if (args.person) return { harness: args.harness, model: args.model };
+  return {
+    pick: { harness: args.harness, model: args.model },
+    harness: undefined,
+    model: undefined,
+  };
+}
 
 function launchInput(args: z.infer<typeof launchSchema>) {
   return {
@@ -317,8 +331,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     baseCommit: args.base_commit,
     cold: args.cold,
     fork: args.fork,
-    model: args.model,
-    harness: args.harness,
+    ...ownerRun(args),
     effort: args.effort,
     level: args.level,
     mission: args.mission,
@@ -410,13 +423,14 @@ const proposalSchema = z.object({
   mode: z.enum(['fork', 'cold']).optional().describe("Default: preset's or kind's"),
   model: z.string().min(1).optional(),
   harness: z.enum(HARNESSES).optional(),
+  person: z.literal(true).optional().describe('Person named the run'),
   effort: z.enum(EFFORTS).optional(),
   level: LevelSchema.optional(),
   repo,
   then: launchFields.then,
   target: launchFields.target,
   job: launchFields.job,
-  mission: z.string().min(1).optional().describe('Goal. Required if cold; sources in attachments'),
+  mission: z.string().min(1).optional().describe('Goal. Required if cold'),
   ...briefFields,
   budget,
   attachments: launchFields.attachments,
@@ -435,6 +449,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     mode: args.mode,
     model: args.model,
     harness: args.harness,
+    person: args.person,
     effort: args.effort,
     level: args.level,
     repo: args.repo,

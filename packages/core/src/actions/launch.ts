@@ -46,9 +46,10 @@ import {
   runPreset,
 } from '../launch-preset.ts';
 import { launchDocument, suggestAgentName } from '../launch-suggest.ts';
-import { configLevels } from '../config.ts';
+import { allowedOfSession, launchConfig } from '../config.ts';
 import { harnessCatalogue } from '../harnesses/served.ts';
 import { chooseRun, requireRun, type RunChoice } from '@rucher/config';
+import { jobOwner } from '../gestures.ts';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
 import {
@@ -119,6 +120,10 @@ export interface CreateAgentInput {
   model?: string | undefined;
   harness?: Harness | undefined;
   effort?: string | undefined;
+  // The job owner's pick, when nothing else names a run and run.allowed is set.
+  pick?: { harness?: Harness | undefined; model?: string | undefined } | undefined;
+  // A promotion that starts a new agent: keep this run when run.allowed acts.
+  keep?: { harness?: Harness | undefined; model?: string | undefined } | undefined;
   level?: Level | undefined;
   // The efforts a model takes, when the harness lists them.
   efforts?: ((model: string) => readonly string[]) | undefined;
@@ -607,6 +612,19 @@ function createAgent(
   // The claude-code interface starts a fork with the Agent call, which takes no effort.
   const asked = said.effort ?? step?.run?.effort;
   const noEffort = !cold && !resolved.server && !!asked && asked !== parent.effort;
+  const owner = jobOwner(
+    carnet,
+    session,
+    joinedJob(carnet, session, {
+      job: input.job,
+      name: input.name,
+      task: input.task,
+      previous: chainStart?.previous,
+      origin: input.origin,
+      target,
+      attachments,
+    }) ?? null,
+  );
   const run = requireRun(
     chooseRun({
       kind,
@@ -617,12 +635,16 @@ function createAgent(
       preset: preset && runPreset(preset),
       parent: cold ? undefined : parent,
       interface: main.interface,
-      config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
+      // A promotion that starts a new agent is still a promotion.
+      config: launchConfig(carnet.env, carnet.workspace, cold && !input.origin),
       home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, {
         models: input.models,
         efforts: noEffort ? undefined : input.efforts,
       }),
+      pick: input.pick,
+      owner,
+      keep: input.keep,
     }),
   );
   const unapplied = noEffort ? { effort: asked, source: run.sources.effort! } : undefined;
@@ -1090,6 +1112,7 @@ function promoteAgent(
       effort: (current.effort ?? undefined) as Effort | undefined,
     },
     interface: main.interface,
+    config: launchConfig(carnet.env, carnet.workspace, false),
     catalogue: harnessCatalogue(main, {
       models: input.models,
       efforts: server ? input.efforts : undefined,
@@ -1197,6 +1220,25 @@ function successorBrief(former: LaunchBrief, input: PromoteInput) {
   };
 }
 
+// run.allowed keeps the former run; when the config cannot be read, that run is said instead.
+function keptRun(
+  carnet: Carnet,
+  current: Agent,
+): Pick<CreateAgentInput, 'keep' | 'harness' | 'model'> {
+  const run = {
+    harness: (current.harness ?? undefined) as Harness | undefined,
+    model: current.model ?? undefined,
+  };
+  if (allowedOfSession(carnet.env, carnet.workspace).length) return { keep: run };
+  try {
+    launchConfig(carnet.env, carnet.workspace, true);
+    return {};
+  } catch (error) {
+    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+    return run;
+  }
+}
+
 // The new agent starts from what the old one produced, which closes.
 function promoteAsNew(
   carnet: Carnet,
@@ -1244,6 +1286,7 @@ function promoteAsNew(
       job: current.job ?? undefined,
       cold: true,
       mission,
+      ...keptRun(carnet, current),
       ...successorBrief(asked, input),
       target: input.target,
       isolated: isolatedSpace,

@@ -1,4 +1,7 @@
-import { join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { type Fixture, git, makeFixture, put, SESSION as SERVED } from './apply-fixture.ts';
 import {
@@ -373,4 +376,34 @@ describe('a job with a destination', () => {
     startReadySteps(carnet, SERVED, host);
     expect(started()).toContain(aimed);
   });
+});
+
+test('a broken config with no last valid copy refuses a cold plan step and starts a fork', () => {
+  const cold = server();
+  cold.carnet.jobs.start(
+    cold.session,
+    request([
+      {
+        ...step('s1', 'alpha'),
+        mode: 'cold',
+        run: { harness: 'claude-code', model: 'sonnet' },
+      },
+    ]),
+  );
+  const fork = server();
+  fork.carnet.jobs.start(
+    fork.session,
+    request([{ ...step('s1', 'plan'), kind: 'plan', mode: 'fork' }]),
+  );
+  for (const made of [cold, fork]) {
+    const path = globalConfigPath(rucherPaths(made.carnet.env).config);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ atonomy: 'auto' }));
+  }
+  expect(() => cold.carnet.steps.start(cold.session, 1, 's1', host)).toThrow(
+    /CONFIG_INVALID|atonomy/,
+  );
+  expect(cold.carnet.agents.list(cold.session)).toEqual([]);
+  fork.carnet.steps.start(fork.session, 1, 's1', { ...host, forkUnavailable: null });
+  expect(fork.carnet.agents.list(fork.session)).toMatchObject([{ kind: 'plan', context: 'fork' }]);
 });

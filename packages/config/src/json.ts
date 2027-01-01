@@ -116,8 +116,16 @@ export function jsonErrorLine(text: string, error: unknown): number | null {
   return scanJsonLine(text);
 }
 
+// Node quotes the source around the mistake; a secret pasted there must not ride on the message.
+function jsonKind(detail: string): string {
+  const excerpt = /, (?:\.\.\.|")/.exec(detail);
+  if (!excerpt) return detail;
+  const kind = detail.slice(0, excerpt.index);
+  return detail.endsWith(' is not valid JSON') ? `${kind} is not valid JSON` : kind;
+}
+
 export function jsonProblem(path: string, text: string, error: unknown): JsonProblem {
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = jsonKind(error instanceof Error ? error.message : String(error));
   const line = jsonErrorLine(text, error);
   return {
     message: line
