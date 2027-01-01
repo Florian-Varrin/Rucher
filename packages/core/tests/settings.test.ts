@@ -499,3 +499,21 @@ test('a valid config still loads when the last valid copy cannot be written', ()
   }
   expect(readFileSync(global, 'utf8')).toContain('pnpm lint');
 });
+
+test('compact above is a number of tokens', () => {
+  const env = testHome();
+  settingsSet(env, { key: 'context.compactAbove', value: '150k' });
+  const row = settingsList(env, {}).settings.find((item) => item.key === 'context.compactAbove');
+  expect(row).toMatchObject({ value: 150_000, unit: 'tokens', placeholder: '200k' });
+});
+
+test('compact above refuses an old percent and 0', () => {
+  const env = testHome();
+  for (const value of ['1', '80', '100']) {
+    expect(() => settingsSet(env, { key: 'context.compactAbove', value })).toThrow('old percent');
+  }
+  expect(() => settingsSet(env, { key: 'context.compactAbove', value: '0' })).toThrow(
+    'compact before each new work',
+  );
+  settingsSet(env, { key: 'context.compactAbove', value: '101' });
+});

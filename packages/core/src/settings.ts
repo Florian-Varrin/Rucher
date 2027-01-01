@@ -447,7 +447,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       key: 'context.compactAt',
       path: ['context', 'compactAt'],
       label: 'Compact at',
-      explanation: 'Size at which an agent compacts its context.',
+      explanation: "The harness's own limit: where an agent compacts its context.",
       category: 'context',
       group: null,
       control: 'text',
@@ -458,12 +458,14 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
     {
       key: 'context.compactAbove',
       path: ['context', 'compactAbove'],
-      label: 'Suggest compacting above',
-      explanation: 'Share of that size at which Rucher suggests it for the session.',
+      label: 'Compact above',
+      explanation:
+        "Past this, or 80 % of the harness's limit if lower, Rucher suggests compacting a session between two steps, and compacts an agent before new work.",
       category: 'context',
       group: null,
       control: 'text',
-      unit: '%',
+      unit: 'tokens',
+      placeholder: '200k',
       input: 'number',
     },
     {
@@ -965,6 +967,7 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
   }
   if (
     row.key === 'context.coldAbove' ||
+    row.key === 'context.compactAbove' ||
     row.key === 'context.compactAt' ||
     row.key === 'autonomy.budget.tokens'
   ) {
@@ -973,6 +976,12 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
     );
     if (!parsed.success)
       throw new RucherError('CONFIG_INVALID', `${row.key}: ${parsed.error.issues[0]?.message}`);
+    if (row.key === 'context.compactAbove' && parsed.data <= 100) {
+      const why = parsed.data
+        ? `${parsed.data} reads as an old percent`
+        : '0 would compact before each new work';
+      throw new RucherError('CONFIG_INVALID', `${row.key}: ${why}; give tokens, such as 200k`);
+    }
     return parsed.data;
   }
   if (row.key === 'autonomy.budget.timeout') {

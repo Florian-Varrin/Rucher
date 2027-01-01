@@ -416,11 +416,11 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
       'context',
       {
         ...from,
-        tokens: 200_000 + n * 40_000,
+        tokens: 120_000 + n * 40_000,
         compactAt: 367_000,
         window: 400_000,
         autoCompact: true,
-        compactSuggested: 200_000 + n * 40_000 > 367_000 * 0.8,
+        compactSuggested: 120_000 + n * 40_000 > 200_000,
       },
     ],
   ];
