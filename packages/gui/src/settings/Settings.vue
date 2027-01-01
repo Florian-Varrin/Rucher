@@ -208,8 +208,15 @@ function moveCategory(delta: 1 | -1): void {
   const ids = categories.value.map((item) => item.id);
   const next = stepCategory(ids, state.category, delta);
   void props.settings.setCategory(next);
-  void nextTick(() => focusCategory());
 }
+
+watch(
+  () => state.category,
+  () => {
+    if (cats.value?.contains(document.activeElement)) focusCategory();
+  },
+  { flush: 'post' },
+);
 
 function keydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null;

@@ -768,7 +768,16 @@ function removeKey(): void {
   display: flex;
   gap: 8px;
 }
+.records .field {
+  box-sizing: border-box;
+  width: 100%;
+}
+.records .field:has(+ span) {
+  width: calc(100% - 32px);
+  margin-right: 6px;
+}
 .records table {
+  flex: 1 1 100%;
   border-collapse: collapse;
 }
 .records th,
@@ -776,5 +785,6 @@ function removeKey(): void {
   padding: 4px;
   text-align: left;
   font-weight: 400;
+  white-space: nowrap;
 }
 </style>

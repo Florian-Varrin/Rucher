@@ -435,6 +435,25 @@ test('focus lands on the category, stays in a field, and comes back after Undo',
   app.unmount();
 });
 
+test('the arrows move the focus with the category', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: ['shop'] });
+  app.mount(host);
+  await settings.show();
+  await flush();
+  const focused = () => document.activeElement?.getAttribute('data-cat');
+  const first = focused();
+  const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true });
+  document.activeElement!.dispatchEvent(down);
+  await vi.waitFor(() => expect(settings.state.category).not.toBe(first), LONG);
+  await flush();
+  expect(focused()).toBe(settings.state.category);
+  app.unmount();
+});
+
 test('Tab is left alone on an empty or broken page, and a lost opener asks to return', async () => {
   const settings = createSettings(device());
   settings.attach(fakeClient(pageOf()));

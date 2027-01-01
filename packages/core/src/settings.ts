@@ -318,7 +318,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
         key: `deliver.kinds.${kind}.level`,
         path: ['deliver', 'kinds', kind, 'level'],
         label: 'How far the code goes',
-        explanation: `Where a ${kind} agent stops once its changes are ready.`,
+        explanation: `Where an agent of type ${kind} stops once its changes are ready.`,
         category: 'agents' as const,
         group: null,
         control: 'list' as const,
@@ -328,7 +328,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
         key: `deliver.kinds.${kind}.target`,
         path: ['deliver', 'kinds', kind, 'target'],
         label: 'Where the code goes',
-        explanation: `Your checkout, one branch for the whole task, or one branch per ${kind} agent.`,
+        explanation: `Your checkout, one branch for the whole task, or one branch per agent of type ${kind}.`,
         category: 'agents' as const,
         group: null,
         control: 'list' as const,
@@ -1158,10 +1158,11 @@ function resolvedValue(
         dormant: resolved.values.get(`sessions.age.${kind}.dormant`),
         archived: resolved.values.get(`sessions.age.${kind}.archived`),
       },
-      source: resolved.sources.get(`sessions.age.${kind}.past`) ?? {
-        level: 'default',
-        origin: 'default',
-      },
+      source: nearestSource(
+        ['past', 'dormant', 'archived'].map((part) =>
+          resolved.sources.get(`sessions.age.${kind}.${part}`),
+        ),
+      ),
     };
   }
   const fallback =
@@ -1196,6 +1197,16 @@ function resolvedValue(
     value: resolved.values.has(key) ? resolved.values.get(key) : fallback,
     source: resolved.sources.get(key) ?? { level: 'default', origin: 'default' },
   };
+}
+
+type FoundSource = { level: string; origin: string };
+
+function nearestSource(sources: (FoundSource | undefined)[]): FoundSource {
+  return (
+    sources.find((source) => source?.level === 'workspace') ??
+    sources.find((source) => source?.level === 'global') ??
+    sources.find((source) => source !== undefined) ?? { level: 'default', origin: 'default' }
+  );
 }
 
 function inheritedValue(
@@ -1394,7 +1405,7 @@ function parseDegrees(text: unknown, key: string, stage: 'close' | 'brake'): num
   if (text === undefined || text === null || text === '') return undefined;
   const value = Number(cellText(text).replace(/ \(learned\)$/, '') || NaN);
   if (!Number.isFinite(value)) {
-    throw new RucherError('CONFIG_INVALID', `machine.sensors.${key}.${stage}: °C`);
+    throw new RucherError('CONFIG_INVALID', `machine.sensors.${key}.${stage}: a number of °C`);
   }
   return value;
 }
@@ -2055,6 +2066,22 @@ export function settingsList(env: NodeJS.ProcessEnv, params: PageLive) {
   return SettingsListResultSchema.parse(result);
 }
 
+function changedParts(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  row: CatalogRow,
+  value: unknown,
+  before: string,
+): Record<string, unknown> {
+  const own = (readJsonKey(before, row.path) ?? {}) as Record<string, unknown>;
+  const shown = resolvedValue(env, workspace, row.key).value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(
+      ([part, given]) => Object.hasOwn(own, part) || given !== shown[part],
+    ),
+  );
+}
+
 function applyChange(
   env: NodeJS.ProcessEnv,
   workspace: string | undefined,
@@ -2076,7 +2103,9 @@ function applyChange(
   const written =
     row.key === 'machine.sensors'
       ? sensorsWrite(env, before, value, machine)
-      : deliverWrite(env, workspace, row, value, before);
+      : row.control === 'triple' && value !== REMOVE
+        ? { path: row.path, value: changedParts(env, workspace, row, value, before) }
+        : deliverWrite(env, workspace, row, value, before);
   const previous = readJsonKey(before, written.path);
   const had = previous !== undefined;
   const next = editJsonKey(before, written.path, written.value);
@@ -2226,7 +2255,8 @@ function deliverWrite(
   }
   if (row.key === 'deliver.level') {
     own.level = value;
-    if (own.target === undefined) own.target = resolved?.target ?? 'main';
+    const target = resolved?.target ?? 'main';
+    if (own.target === undefined && target !== 'main') own.target = target;
   } else {
     own.target = value;
     if (own.level === undefined) own.level = resolved?.level ?? 'apply';

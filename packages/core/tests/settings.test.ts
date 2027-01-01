@@ -151,6 +151,39 @@ test('deliver level and target are written together', () => {
   expect(JSON.parse(read(file))).not.toHaveProperty('deliver');
 });
 
+test('a deliver level is written alone unless another target than main is inherited', () => {
+  const { env, file, global, read } = setup();
+  settingsSet(env, { workspace: 'shop', key: 'deliver.level', value: 'isolated' });
+  expect(JSON.parse(read(file)).deliver).toEqual({ level: 'isolated' });
+  settingsReset(env, { workspace: 'shop', key: 'deliver.level' });
+  writeFileSync(global, JSON.stringify({ deliver: { level: 'commit', target: 'task' } }));
+  settingsSet(env, { workspace: 'shop', key: 'deliver.level', value: 'isolated' });
+  expect(JSON.parse(read(file)).deliver).toEqual({ level: 'isolated', target: 'task' });
+});
+
+test('an age writes only the steps that changed, and the others stay inherited', () => {
+  const { env, file, global, read } = setup();
+  const age = (past: number, dormant: number, archived: number) =>
+    writeFileSync(
+      global,
+      JSON.stringify({ sessions: { age: { named: { past, dormant, archived } } } }),
+    );
+  age(3, 10, 60);
+  const key = 'sessions.age.named';
+  const written = settingsSet(env, {
+    workspace: 'shop',
+    key,
+    value: { past: '3', dormant: '12', archived: '60' },
+  });
+  expect(JSON.parse(read(file)).sessions.age.named).toEqual({ dormant: 12 });
+  expect(written.setting).toMatchObject({ changed: true, sourceText: 'Set here.' });
+  age(3, 10, 90);
+  const row = settingsList(env, { workspace: 'shop' }).settings.find((one) => one.key === key);
+  expect(row?.value).toEqual({ past: 3, dormant: 12, archived: 90 });
+  settingsReset(env, { workspace: 'shop', key });
+  expect(JSON.parse(read(file))).not.toHaveProperty('sessions');
+});
+
 test('deliver writes keep kinds, and undo restores them', () => {
   const { env, global, read } = setup();
   writeFileSync(
