@@ -52,7 +52,7 @@ const CATEGORIES = [
     label: 'Interface',
     global: true,
     workspace: false,
-    applies: 'Kept by the app on this device. Applies right away.',
+    applies: 'Kept on this device. Applies right away.',
     device: true,
   },
   {
@@ -146,7 +146,7 @@ const KIND_TEXT: Record<string, string> = {
   plan: 'Splits the work into steps. A fork keeps the model of the session.',
   implement: 'Writes the code.',
   review: 'Reads the code and lists findings.',
-  verify: 'Runs the full test suite, opens the app if needed.',
+  verify: 'Runs the full test suite, tries the result if needed.',
   free: 'Anything that fits no other type.',
   'spec-index': 'Writes the index of a spec folder.',
 };

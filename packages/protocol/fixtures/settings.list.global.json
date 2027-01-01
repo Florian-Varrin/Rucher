@@ -23,7 +23,7 @@
           "label": "Interface",
           "global": true,
           "workspace": false,
-          "applies": "Kept by the app on this device. Applies right away.",
+          "applies": "Kept on this device. Applies right away.",
           "device": true
         },
         {
