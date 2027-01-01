@@ -31,6 +31,7 @@ import {
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { leadBriefText } from './orchestrator.ts';
 import { takeover } from './takeover.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -356,14 +357,21 @@ function withRepoContext(
   workspace: Workspace,
   agent: Agent,
   env: NodeJS.ProcessEnv,
+  // Where the job reads some repos, by their path: their instruction files are read there.
+  delivered: readonly { repo: string; path: string }[],
 ): string {
   const dialect = findHarnessDialect(agent.harness);
-  const context = workspaceContext(workspace, {
-    nativeFiles: dialect?.nativeInstructionFiles ?? [],
-    harness: dialect?.id,
-    // The run directory's own file brings the workspace's instructions.
-    workspaceText: false,
-  });
+  const at = new Map(delivered.map(({ repo, path }) => [repo, path]));
+  const repos = workspace.repos.map((repo) => ({ ...repo, path: at.get(repo.path) ?? repo.path }));
+  const context = workspaceContext(
+    { ...workspace, repos },
+    {
+      nativeFiles: dialect?.nativeInstructionFiles ?? [],
+      harness: dialect?.id,
+      // The run directory's own file brings the workspace's instructions.
+      workspaceText: false,
+    },
+  );
   const own = contextAppend(context, {
     workspace: dialect?.appendsRepoContext === true,
     repoFiles: true,
@@ -418,8 +426,14 @@ export function prepareAgentStart(
   const temporary = temporaryFolder(carnet, agent);
   // Both spellings where a parent is a link, as /tmp is on macOS.
   const own = temporary ? [...new Set([temporary, realPathStrict(temporary)])] : [];
+  // Before the brief, which names these folders.
+  const job = agent.job === null ? undefined : carnet.jobs.require(agent.session, agent.job);
+  const delivered = job?.destination
+    ? WORKSPACE_PROVIDER.aimFolders(carnet, agent.session, job.id, job.destination)
+    : [];
+  const repos = workspace.repos.map((repo) => repo.path);
   const dirs = [
-    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path), ...own]),
+    ...new Set([workspace.runDirectory, ...repos, ...delivered.map(({ path }) => path), ...own]),
   ].filter((dir) => dir !== fence.cwd);
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
@@ -453,6 +467,7 @@ export function prepareAgentStart(
             workspace,
             agent,
             carnet.env,
+            delivered,
           ),
           firstMessage,
         }
@@ -478,6 +493,7 @@ export function prepareAgentStart(
         workspace,
         agent,
         carnet.env,
+        delivered,
       ),
       firstMessage: (live) =>
         coldLaunchMessage(

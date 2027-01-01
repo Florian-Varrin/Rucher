@@ -1,4 +1,6 @@
-import { expect, test } from 'vite-plus/test';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
+import { type Fixture, git, makeFixture, put, SESSION as SERVED } from './apply-fixture.ts';
 import {
   baselineJobMoves,
   createWorkspace,
@@ -42,6 +44,12 @@ function server() {
 }
 
 const host = {};
+
+const fixtures: Fixture[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const fixture of fixtures.splice(0)) fixture.dispose();
+});
 
 test('steps are refused with the messages of a plan, and no job opens', () => {
   const { carnet, session } = server();
@@ -302,4 +310,67 @@ test('a job with no stored move has no block, so its line stays as it was', () =
   baselineJobMoves(s.carnet, s.session);
   expect(recordJobMoves(s.carnet, s.session).events).toEqual([]);
   expect(jobBlocks(s.carnet, s.session).size).toBe(0);
+});
+
+describe('a job with a destination', () => {
+  const NEW = { name: 'feature/cart', from: 'config' };
+  const review = { ...step('r1', 'look'), kind: 'review', target: 'main:HEAD~1..HEAD' };
+  const build = { ...step('s1', 'alpha'), kind: 'implement' };
+
+  function withRepos(names: string[]) {
+    const f = makeFixture(names, undefined, true);
+    fixtures.push(f);
+    git(f.repo, 'checkout', '-q', '-b', 'config');
+    put(f.repo, 'config.txt', 'config\n');
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-q', '-m', 'config');
+    git(f.repo, 'checkout', '-q', 'main');
+    return { f, carnet: f.store.workspace('shop') };
+  }
+
+  test('a range is checked where the job is to deliver', () => {
+    const { carnet } = withRepos(['api']);
+    expect(carnet.jobs.start(SERVED, request([review])).result).toHaveProperty('problems');
+    const started = carnet.jobs.start(SERVED, { ...request([review]), destination: NEW });
+    expect(started.result).not.toHaveProperty('problems');
+  });
+
+  test('a step for a repo without the starting point is a plan problem', () => {
+    const { carnet } = withRepos(['api', 'web']);
+    const steps = [{ ...build, repos: ['web'] }];
+    expect(carnet.jobs.start(SERVED, { ...request(steps), destination: NEW }).result).toMatchObject(
+      {
+        problems: [
+          {
+            step: 's1',
+            field: 'repos',
+            message: 'web has no commit named config',
+            fix: 'name another repo, or create config in web',
+          },
+        ],
+      },
+    );
+  });
+
+  test('a locked destination delays the steps of its jobs only', () => {
+    const { f, carnet } = withRepos(['api']);
+    git(f.repo, 'branch', 'feature/cart', 'config');
+    const folder = join(f.root, 'cart');
+    git(f.repo, 'worktree', 'add', '-q', folder, 'feature/cart');
+    const locks = vi.spyOn(carnet.applies, 'locks').mockReturnValue([{ repo: folder } as never]);
+    const { result } = carnet.jobs.start(SERVED, request([build]));
+    const aimed = (result as { job: number }).job;
+    const starts = { [f.repo]: git(f.repo, 'rev-parse', 'config').trim() };
+    carnet.jobs.update(SERVED, aimed, { destination: { name: 'feature/cart', starts } });
+    carnet.jobs.start(SERVED, { ...request([build]), title: 'Plain' });
+    const started = () => carnet.agents.list(SERVED).map((agent) => agent.job);
+
+    startReadySteps(carnet, SERVED, host);
+    expect(started()).toHaveLength(1);
+    expect(started()).not.toContain(aimed);
+
+    locks.mockReturnValue([]);
+    startReadySteps(carnet, SERVED, host);
+    expect(started()).toContain(aimed);
+  });
 });

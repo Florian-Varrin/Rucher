@@ -5,11 +5,12 @@ import { chmodSync, existsSync, readdirSync, realpathSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { CreateAgentInput } from '../src/actions/launch.ts';
+import type { Workspace } from '../src/workspace/workspace.ts';
 import { startInSpace } from '../src/actions/launch.ts';
-import { destinationFolder, destinationOf } from '../src/code/destination.ts';
+import { destinationFolder, destinationOf, destinationTouches } from '../src/code/destination.ts';
 import { gitCleanup } from '../src/code/git-clean.ts';
 import { type Fixture, git, makeFixture, put, read, SESSION, status } from './apply-fixture.ts';
-import { builtInDef } from './helpers.ts';
+import { builtInDef, tempDirectory } from './helpers.ts';
 
 const open: Fixture[] = [];
 afterEach(() => {
@@ -429,4 +430,12 @@ test('a copy of the data writes nothing in the real repos', () => {
   writeFileSync(join(f.env.RUCHER_HOME!, 'copy.json'), '{}');
   expect(() => f.launch('one', { destination: NEW })).toThrow('Outside this copy');
   expect(f.branches()).toEqual(['main']);
+});
+
+test('a repo of the workspace that is gone does not stop the look at its locks', () => {
+  const root = tempDirectory();
+  const workspace = { repos: [{ name: 'web', path: join(root, 'web') }] } as unknown as Workspace;
+  const destination = { name: 'feature/cart', starts: {} };
+  expect(destinationTouches(workspace, destination, join(root, 'web'))).toBe(true);
+  expect(destinationTouches(workspace, destination, join(root, 'api'))).toBe(false);
 });

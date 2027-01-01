@@ -7,6 +7,7 @@ import {
   loopProblems,
   type PlanJobStep,
   sharedRepos,
+  type ProviderData,
 } from '@rucher/carnet';
 import {
   CHAIN_STEP_PREFIX,
@@ -171,6 +172,7 @@ function kindProblems(
   { draft, run, definition }: Checked,
   continued: Checked | undefined,
   changing: number,
+  destination: ProviderData | null | undefined,
 ): StepProblem[] {
   const { fields: step, label } = draft;
   const problems: StepProblem[] = [];
@@ -188,6 +190,7 @@ function kindProblems(
     const problem = REVIEW_TARGETS.rangeProblem(carnet, {
       target: step.target,
       repos: step.repos,
+      destination,
     });
     if (problem) add('target', problem, 'write target: main:<from>..<to>, with refs git knows');
   }
@@ -282,6 +285,24 @@ function repoProblems(
       fix: `write repos: [<one of ${names.join(', ')}>]`,
     },
   ];
+}
+
+// A repo the job has yet to take must hold what its destination starts from.
+function destinationProblems(
+  carnet: Carnet,
+  { draft }: Checked,
+  destination: ProviderData | null | undefined,
+): StepProblem[] {
+  const repos = carnet.workspace?.repos ?? [];
+  const { fields: step, label } = draft;
+  if (!destination) return [];
+  const named = step.repos ?? (repos.length === 1 ? [repos[0]!.name] : []);
+  return repos
+    .filter((repo) => named.includes(repo.name))
+    .flatMap((repo) => {
+      const problem = WORKSPACE_PROVIDER.aimProblem(carnet, repo.path, destination);
+      return problem ? [{ step: label, field: 'repos', ...problem }] : [];
+    });
 }
 
 const ties = (step: Partial<Step>): string[] =>
@@ -541,8 +562,9 @@ export function checkPlan(
   content: string,
   host: StepRunHost = {},
   agent?: Agent,
+  aimed?: ProviderData | null,
 ): PlanSteps {
-  return resolvePlan(carnet, session, content, host, agent).result;
+  return resolvePlan(carnet, session, content, host, agent, aimed).result;
 }
 
 /** The check, with each step's choice when the block can be approved. */
@@ -552,7 +574,11 @@ export function resolvePlan(
   content: string,
   host: StepRunHost = {},
   agent?: Agent,
+  aimed?: ProviderData | null,
 ): { result: PlanSteps; steps: FrozenStep[] } {
+  const destination =
+    aimed ??
+    (agent?.job == null ? undefined : carnet.jobs.require(agent.session, agent.job).destination);
   const read: ReadPlan | undefined = readPlanSteps(content);
   if (!read) return { result: {}, steps: [] };
   const { drafts } = read;
@@ -571,7 +597,7 @@ export function resolvePlan(
     const continued = continuedBy(one.draft);
     const own: Found = { problems: [], warnings: [] };
     if (!one.frozen) runProblems(carnet, one, catalogue, continued, own);
-    const kinds = kindProblems(carnet, one, continued, changing);
+    const kinds = kindProblems(carnet, one, continued, changing, destination);
     const { loop, target } = one.draft.fields;
     if (!one.frozen && loop?.exhausted && target && readsApplied({ target } as Step)) {
       own.warnings.push({
@@ -584,7 +610,12 @@ export function resolvePlan(
     own.problems.push(
       ...(one.frozen ? kinds.filter(({ field }) => field === 'deliver.target') : kinds),
     );
-    if (!one.frozen) own.problems.push(...repoProblems(carnet, one, continuedBy));
+    if (!one.frozen) {
+      own.problems.push(
+        ...repoProblems(carnet, one, continuedBy),
+        ...destinationProblems(carnet, one, destination),
+      );
+    }
     const { index } = one.draft;
     for (const problem of own.problems) found.problems.push({ ...problem, index });
     for (const warning of own.warnings) found.warnings.push({ ...warning, index });

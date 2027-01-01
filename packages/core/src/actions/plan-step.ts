@@ -2,6 +2,7 @@ import {
   type Agent,
   deliverablesOf,
   type PlanJobStep,
+  type ProviderData,
   readsApplied,
   type Session,
 } from '@rucher/carnet';
@@ -82,9 +83,15 @@ function repoOf({ step }: PlanJobStep): string | undefined {
   return step.repos?.[0];
 }
 
-export function repoBusy(carnet: Carnet): boolean {
-  const repos = new Set(carnet.workspace?.repos.map((repo) => realPath(repo.path)));
-  return carnet.applies.locks().some((lock) => repos.has(realPath(lock.repo)));
+/** Whether a write under way changes what a job with this destination, or none, starts from. */
+export function repoBusy(carnet: Carnet, aim: ProviderData | null): boolean {
+  const { workspace } = carnet;
+  const main = new Set(workspace?.repos.map((repo) => realPath(repo.path)));
+  return carnet.applies
+    .locks()
+    .some(({ repo }) =>
+      aim ? WORKSPACE_PROVIDER.aimTouches(workspace, aim, repo) : main.has(realPath(repo)),
+    );
 }
 
 const SETTLED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
@@ -233,7 +240,10 @@ export function startPlanStep(
   const { step, kindDef, preset } = frozen;
   if (lacksRepo(carnet, kindDef)) refuse(noRepoStepText(carnet.workspace!.name));
   // A worktree made while the repo is being written would start from half of it.
-  if ((WORKSPACE_PROVIDER.needed(kindDef) || readsApplied(step)) && repoBusy(carnet)) return [];
+  const { destination } = carnet.jobs.require(session, job);
+  if ((WORKSPACE_PROVIDER.needed(kindDef) || readsApplied(step)) && repoBusy(carnet, destination)) {
+    return [];
+  }
   let prepared: PreparedTarget | undefined;
   if (readsApplied(step)) {
     // Written before this write, and again once the applies it was made from differ.

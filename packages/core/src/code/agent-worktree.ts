@@ -1,6 +1,6 @@
 import { RucherError } from '@rucher/protocol';
-import { resolve } from 'node:path';
-import { type Agent, deliverOf } from '@rucher/carnet';
+import { basename, resolve } from 'node:path';
+import { type Agent, deliverOf, type ProviderData } from '@rucher/carnet';
 import { baseCommitOf } from '@rucher/render';
 import {
   exists,
@@ -16,7 +16,17 @@ import { ApplyRefusal } from '../apply-provider.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
 import { resolveFor } from './deliver.ts';
-import { destinationFolder, destinationOf, takeDestination, takeIn } from './destination.ts';
+import {
+  destinationFolder,
+  destinationOf,
+  destinationTarget,
+  destinationText,
+  destinationTouches,
+  readFolders,
+  startProblem,
+  takeDestination,
+  takeIn,
+} from './destination.ts';
 import { holdsSnapshot, mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
@@ -365,8 +375,21 @@ function aimedFolder(carnet: Carnet, session: string, target: Aim, repo: string)
   }
 }
 
+const parsed = (aim: ProviderData) => destinationOf({ destination: aim })!;
+
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   aim,
+  aimProblem: (carnet, repo, aim) => {
+    const destination = parsed(aim);
+    const message = startProblem(carnet, repo, destination);
+    if (!message) return undefined;
+    const start = destination.from ?? destination.name;
+    return { message, fix: `name another repo, or create ${start} in ${basename(repo)}` };
+  },
+  aimNote: (workspace, aim, space) => destinationText(workspace, parsed(aim), space),
+  aimTarget: (workspace, aim, range) => destinationTarget(workspace, parsed(aim), range),
+  aimFolders: (carnet, session, job, aim) => readFolders(carnet, session, job, parsed(aim)),
+  aimTouches: (workspace, aim, folder) => destinationTouches(workspace, parsed(aim), folder),
   sameRefusal: (carnet, session, one, other) =>
     sameReason(one, other, sessionLabel(carnet.sessions.require(session))),
   unapplied: unappliedWork,

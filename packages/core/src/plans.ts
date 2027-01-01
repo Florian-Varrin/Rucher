@@ -134,7 +134,15 @@ export function approvePlan(carnet: Carnet, agent: Agent, host: StepRunHost): vo
   const content = latest?.content ?? reportPlan(agent);
   if (content === undefined) return;
   if (!latest?.frozenAt) {
-    const { problems } = checkPlan(carnet, agent.session, content, host);
+    const held = agent.job === null ? undefined : carnet.jobs.require(agent.session, agent.job);
+    const { problems } = checkPlan(
+      carnet,
+      agent.session,
+      content,
+      host,
+      undefined,
+      held?.destination,
+    );
     if (problems) {
       throw new RucherError('INVALID_INPUT', planRefusedMessage(agent.name, problems));
     }

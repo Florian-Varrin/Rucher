@@ -9,6 +9,8 @@ import {
   getAgent,
   getAgentById,
   mainTargetRange,
+  requireJob,
+  type ProviderData,
   JOB_TARGET,
   agentTarget,
   promotionOf,
@@ -172,11 +174,14 @@ export function targetText(
   session: string,
   target: string,
   written?: string,
+  // The job's, when it has a destination.
+  delivery?: { workspace: BriefHost['workspace'] | undefined; aim: ProviderData },
 ): string | undefined {
   if (target === JOB_TARGET) return written;
   const range = mainTargetRange(target);
   if (range && written) return written;
   if (range !== undefined) {
+    if (delivery) return WORKSPACE_PROVIDER.aimTarget(delivery.workspace, delivery.aim, range);
     return range
       ? `target main, commits ${range}`
       : 'target main, the uncommitted changes of the main repo';
@@ -297,7 +302,13 @@ function findingsPart(
   // Promoted to fix them, a review no longer targets what it reviewed.
   const reviewed = review.target ?? promotionOf(ctx, review.id)?.formerTarget;
   const target = reviewed
-    ? targetText(ctx, review.session, reviewed, writtenTarget(host, review.id))
+    ? targetText(
+        ctx,
+        review.session,
+        reviewed,
+        writtenTarget(host, review.id),
+        deliveryOf(ctx, review, host),
+      )
     : undefined;
   const lines = [`From review ${review.name} of ${reviewed ?? 'its target'}.`];
   if (target) lines.push(target);
@@ -507,6 +518,11 @@ function writtenTarget(host: BriefHost | undefined, agentId: number): string | u
   return host?.workspace ? reviewTargetText(host.workspace, agentId) : undefined;
 }
 
+function deliveryOf(ctx: Ctx, agent: Agent, host: BriefHost | undefined) {
+  const job = agent.job === null ? undefined : requireJob(ctx, agent.session, agent.job);
+  return job?.destination ? { workspace: host?.workspace, aim: job.destination } : undefined;
+}
+
 export function buildBrief(
   ctx: Ctx,
   agentId: number,
@@ -522,12 +538,18 @@ export function buildBrief(
     WORKSPACE_PROVIDER.atBase(agent) && 'the worktree is on its base commit: nothing to reset',
     agent.sandbox && `sandbox: ${agent.sandbox}`,
   ].filter(Boolean);
+  const destination = deliveryOf(ctx, agent, host)?.aim;
+  if (destination) {
+    const { workspace } = host ?? {};
+    workplace.push(WORKSPACE_PROVIDER.aimNote(workspace, destination, agent.isolatedSpace));
+  }
   if (workplace.length) {
     parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
   }
   if (agent.target) {
     const written = writtenTarget(host, agent.id);
-    const text = targetText(ctx, agent.session, agent.target, written);
+    const delivery = deliveryOf(ctx, agent, host);
+    const text = targetText(ctx, agent.session, agent.target, written, delivery);
     parts.push(
       text
         ? { type: 'target', title: `Target ${agent.target}`, text }

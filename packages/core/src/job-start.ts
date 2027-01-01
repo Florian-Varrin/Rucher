@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type FrozenStep, JOB_TITLE_MAX } from '@rucher/carnet';
+import { type FrozenStep, JOB_TITLE_MAX, type ProviderData } from '@rucher/carnet';
 import {
   type Handover,
   type JobStartResult,
@@ -26,6 +26,8 @@ export interface JobStartRequest {
   // What an orchestrator is told when its harness cannot fork the session.
   brief?: string | undefined;
   host?: StepRunHost | undefined;
+  // Where the job is to deliver; one already open under this title keeps its own.
+  destination?: ProviderData | undefined;
 }
 
 export interface JobStarted {
@@ -41,9 +43,17 @@ function checkSteps(
   session: string,
   steps: readonly unknown[],
   host: StepRunHost,
+  destination: ProviderData | undefined,
 ): { frozen: FrozenStep[]; problems: StepProblem[]; warnings: StepProblem[] } {
   const block = `\`\`\`yaml\n${stringify({ steps }, { lineWidth: 0 })}\`\`\`\n`;
-  const { result, steps: frozen } = resolvePlan(carnet, session, block, host);
+  const { result, steps: frozen } = resolvePlan(
+    carnet,
+    session,
+    block,
+    host,
+    undefined,
+    destination,
+  );
   // The lines are those of a text the caller never wrote.
   const unplaced = (list: readonly StepProblem[] = []) =>
     list.map(({ line: _line, ...problem }) => problem);
@@ -92,11 +102,15 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
   }
   // It would read as a job's number.
   if (/^\d+$/.test(title)) throw new RucherError('INVALID_INPUT', 'A job title needs a word');
+  const open = carnet.jobs
+    .list(session, 'open')
+    .find((job) => job.title.toLowerCase() === title.toLowerCase());
   const { frozen, problems, warnings } = checkSteps(
     carnet,
     session,
     request.steps,
     request.host ?? {},
+    open?.destination ?? request.destination,
   );
   const noted = warnings.length ? { warnings } : {};
   if (problems.length) return { result: { problems, ...noted }, effects: [] };

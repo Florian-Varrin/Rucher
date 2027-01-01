@@ -130,3 +130,27 @@ test('a failed start keeps no reference row from its doc attachments', () => {
   ).toThrow('already open');
   expect(carnet.db.prepare('SELECT COUNT(*) AS n FROM reference_docs').get()).toEqual({ n: 0 });
 });
+
+test('a brief says which branch the job works on', () => {
+  const { carnet } = withSession();
+  const job = carnet.jobs.open(SESSION, 'Cart').id;
+  carnet.agents.start(SESSION, { name: 'look', task: 't', kind: 'review', target: 'main', job });
+  carnet.jobs.update(SESSION, job, { destination: { name: 'feature/cart', starts: {} } });
+  const parts = carnet.brief(SESSION, 'look').parts;
+  expect(parts.find((part) => part.type === 'workplace')?.text).toContain(
+    'The job works on branch feature/cart',
+  );
+  expect(parts.find((part) => part.type === 'target')?.text).toContain(
+    "the uncommitted changes: run git in the folder of the job's destination",
+  );
+});
+
+test('a range reviewed in a job with a destination names where to run git', () => {
+  const { carnet } = withSession();
+  const job = carnet.jobs.open(SESSION, 'Cart').id;
+  const target = 'main:HEAD~1..HEAD';
+  carnet.agents.start(SESSION, { name: 'look', task: 't', kind: 'review', target, job });
+  carnet.jobs.update(SESSION, job, { destination: { name: 'feature/cart', starts: {} } });
+  const part = carnet.brief(SESSION, 'look').parts.find((one) => one.type === 'target');
+  expect(part?.text).toContain('commits HEAD~1..HEAD: run git in the folder');
+});

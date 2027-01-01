@@ -1,6 +1,7 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
 import type { Deliver, DeliverInput, DestinationInput, KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
+import type { Workspace } from './workspace/workspace.ts';
 
 export interface WorkspaceInput {
   name: string;
@@ -47,6 +48,29 @@ export interface WorkspaceProvider {
     session: string,
     input: { job?: number | undefined; destination?: DestinationInput | undefined },
   ): Aim | undefined;
+  // Why a job delivering there cannot take this repo.
+  aimProblem(
+    carnet: Carnet,
+    repo: string,
+    aim: ProviderData,
+  ): { message: string; fix: string } | undefined;
+  // Where a job delivering there works, as told to its agents; `space` is the agent's own.
+  aimNote(workspace: Workspace | null | undefined, aim: ProviderData, space: string | null): string;
+  // What a target on the session's own code, a range or none, means for such a job.
+  aimTarget(
+    workspace: Workspace | null | undefined,
+    aim: ProviderData,
+    range: string | null,
+  ): string;
+  // The folders its agents read, by the path of their repo, made where missing.
+  aimFolders(
+    carnet: Carnet,
+    session: string,
+    job: number,
+    aim: ProviderData,
+  ): { repo: string; path: string }[];
+  // Whether a write in this folder changes what such a job starts from.
+  aimTouches(workspace: Workspace | null | undefined, aim: ProviderData, folder: string): boolean;
   // Throws what provide would refuse, without making anything.
   check(carnet: Carnet, session: string, input: WorkspaceInput): void;
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;

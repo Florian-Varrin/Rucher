@@ -13,7 +13,7 @@ const DestinationSchema = z.object({
   name: z.string(),
   from: z.string().optional(),
   // By repo path, the commit the branch held when the job took it.
-  starts: z.record(z.string(), z.string()),
+  starts: z.record(z.string(), z.string()).default({}),
 });
 export type Destination = z.infer<typeof DestinationSchema>;
 
@@ -85,6 +85,141 @@ function inspect(
     );
   }
   return { repo, commit: start, missing: !held };
+}
+
+export type Aimed = Pick<Destination, 'name' | 'from'> & { starts?: Destination['starts'] };
+
+/** Why the job cannot take its destination in this repo; undefined when it has or can. */
+export function startProblem(carnet: Carnet, repo: string, aimed: Aimed): string | undefined {
+  if (aimed.starts?.[repo]) return undefined;
+  try {
+    inspect(carnet, repo, aimed);
+  } catch (error) {
+    if (error instanceof RucherError) return error.message;
+    throw error;
+  }
+  return undefined;
+}
+
+/**
+ * Where the destination is read in a repo, nothing made: the folder that has it checked out, and the
+ * ref that stands for its HEAD while there is none.
+ */
+export function destinationRead(
+  repo: string,
+  { name, from, starts }: Aimed,
+): { folder: string | undefined; head: string } {
+  const holder = listWorktrees(repo).find((tree) => tree.branch === name);
+  const folder = holder && exists(holder.path) ? topLevel(holder.path) : undefined;
+  // A branch the job took and lost resolves to nothing: `from` only stands in before that.
+  const untaken = !starts?.[repo] && from !== undefined && !tip(repo, name);
+  return { folder, head: untaken ? from : `refs/heads/${name}` };
+}
+
+// Where to read each repo of a job with a destination, but the one at `except`.
+function folderLines(
+  workspace: Workspace | null | undefined,
+  destination: Destination,
+  except?: string,
+): string[] {
+  return (workspace?.repos ?? [])
+    .filter((repo) => repo.path !== except)
+    .map((repo) => {
+      if (!destination.starts[repo.path]) {
+        return `- ${repo.name}: not part of the destination, read its main folder ${repo.path}`;
+      }
+      const { folder } = destinationRead(repo.path, destination);
+      if (!folder) return `- ${repo.name}: no folder has it checked out yet`;
+      if (folder === topLevel(repo.path))
+        return `- ${repo.name}: ${folder}, which has it checked out`;
+      return `- ${repo.name}: ${folder}, not the main folder ${repo.path}`;
+    });
+}
+
+/** Which branch a job works on and where to read it; `space` is the agent's own worktree. */
+export function destinationText(
+  workspace: Workspace | null | undefined,
+  destination: Destination,
+  space: string | null,
+): string {
+  const { name } = destination;
+  if (space) {
+    const own = repoOfFolder(workspace, space)?.path;
+    const others = folderLines(workspace, destination, own);
+    return [
+      `The job works on branch ${name}, which your worktree starts from: work there. The main folder of that repo is not the code to read.`,
+      ...(others.length ? ['Read the other repos here, never writing in them:', ...others] : []),
+    ].join('\n');
+  }
+  return [
+    `The job works on branch ${name}: read each repo in the folder given here, and never write in it.`,
+    ...folderLines(workspace, destination),
+  ].join('\n');
+}
+
+/** What a target on the session's own code means for a job with a destination. */
+export function destinationTarget(
+  workspace: Workspace | null | undefined,
+  destination: Destination,
+  range: string | null,
+): string {
+  const what = range ? `commits ${range}` : 'the uncommitted changes';
+  return [
+    `target main, ${what}: run git in the folder of the job's destination, which replaces the main repo of your contract.`,
+    ...folderLines(workspace, destination),
+  ].join('\n');
+}
+
+/** Whether a write in this folder changes what a job with this destination starts from. */
+export function destinationTouches(
+  workspace: Workspace | null | undefined,
+  destination: Destination,
+  folder: string,
+): boolean {
+  const real = realPath(folder);
+  return (workspace?.repos ?? []).some((repo) => {
+    // A repo the job has yet to take is read in its main folder.
+    let read = destination.starts[repo.path] ? undefined : repo.path;
+    try {
+      read = destinationRead(repo.path, destination).folder ?? read;
+    } catch {
+      // Gone, or no git repo: no folder of it holds the branch.
+      read = repo.path;
+    }
+    return !!read && realPath(read) === real;
+  });
+}
+
+/** The folders a job's destination is read in, made where none has the branch checked out. */
+export function readFolders(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  destination: Destination,
+): { repo: string; path: string }[] {
+  return (carnet.workspace?.repos ?? [])
+    .filter((repo) => destination.starts[repo.path])
+    .map((repo) => ({
+      repo: repo.path,
+      path: destinationFolder(carnet, session, job, repo.path, destination).path,
+    }));
+}
+
+/** The workspace repo a folder belongs to, wherever it is. */
+export function repoOfFolder(
+  workspace: Workspace | null | undefined,
+  folder: string,
+): Workspace['repos'][number] | undefined {
+  const repos = workspace?.repos ?? [];
+  const real = realPath(folder);
+  const main = repos.find((repo) => realPath(repo.path) === real);
+  if (main) return main;
+  try {
+    const common = commonDirectory(folder);
+    return repos.find((repo) => commonDirectory(repo.path) === common);
+  } catch {
+    return undefined;
+  }
 }
 
 function createBranch(repo: string, name: string, commit: string): () => void {
