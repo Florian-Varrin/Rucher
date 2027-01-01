@@ -6,9 +6,21 @@ const props = defineProps<{
   items: readonly FrameItem[];
   selected: string | null;
   empty: string;
+  add?: { group: string; label: string } | null;
 }>();
-const emit = defineEmits<{ select: [id: string] }>();
+const emit = defineEmits<{ select: [id: string]; add: [] }>();
 const list = ref<HTMLElement | null>(null);
+
+const groups = (): { title: string | null; items: FrameItem[] }[] => {
+  const grouped: { title: string | null; items: FrameItem[] }[] = [];
+  for (const item of props.items) {
+    const title = item.group ?? null;
+    const last = grouped.at(-1);
+    if (last && last.title === title) last.items.push(item);
+    else grouped.push({ title, items: [item] });
+  }
+  return grouped;
+};
 
 function tabOf(id: string, index: number): number {
   if (props.selected) return props.selected === id ? 0 : -1;
@@ -43,21 +55,48 @@ function keydown(event: KeyboardEvent): void {
       data-testid="settings-list"
       @keydown="keydown"
     >
-      <button
-        v-for="(item, index) in items"
-        :key="item.id"
-        type="button"
-        role="option"
-        class="item"
-        :aria-selected="selected === item.id"
-        :tabindex="tabOf(item.id, index)"
-        :data-item="item.id"
-        :data-testid="`frame-${item.id}`"
-        @click="emit('select', item.id)"
-      >
-        <span class="name">{{ item.label }}</span>
-        <span class="layer">{{ item.layer }}</span>
-      </button>
+      <template v-for="(group, groupIndex) in groups()" :key="group.title ?? groupIndex">
+        <div v-if="group.title" class="group">
+          <span>{{ group.title }}</span>
+          <button
+            v-if="add && add.group === group.title"
+            type="button"
+            class="add"
+            :aria-label="add.label"
+            data-testid="frame-add"
+            @click="emit('add')"
+          >
+            New
+          </button>
+        </div>
+        <button
+          v-for="item in group.items"
+          :key="item.id"
+          type="button"
+          role="option"
+          class="item"
+          :aria-selected="selected === item.id"
+          :tabindex="tabOf(item.id, items.indexOf(item))"
+          :data-item="item.id"
+          :data-testid="`frame-${item.id}`"
+          @click="emit('select', item.id)"
+        >
+          <span class="name">{{ item.label }}</span>
+          <span class="layer">{{ item.layer }}</span>
+        </button>
+      </template>
+      <div v-if="items.length === 0 && add" class="group">
+        <span>{{ add.group }}</span>
+        <button
+          type="button"
+          class="add"
+          :aria-label="add.label"
+          data-testid="frame-add"
+          @click="emit('add')"
+        >
+          New
+        </button>
+      </div>
       <p v-if="items.length === 0" class="empty">{{ empty }}</p>
     </div>
     <div class="detail" data-testid="settings-detail">
@@ -109,5 +148,24 @@ function keydown(event: KeyboardEvent): void {
 .empty {
   color: var(--muted);
   padding: 12px;
+}
+.group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 6px 0 0 12px;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--fg-2);
+}
+.add {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-strong);
+  font-weight: 500;
 }
 </style>

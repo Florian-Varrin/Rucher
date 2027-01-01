@@ -17,7 +17,7 @@
           "label": "plan",
           "editable": true,
           "group": "Rules for every agent",
-          "note": "Listed to every agent",
+          "note": "Global",
           "exists": true
         },
         {

@@ -18,7 +18,7 @@
       "label": "check",
       "editable": true,
       "group": "Rules for every agent",
-      "note": null,
+      "note": "Global",
       "exists": true,
       "revision": "1"
     }

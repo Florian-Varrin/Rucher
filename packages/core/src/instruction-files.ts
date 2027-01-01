@@ -67,7 +67,7 @@ function ruleFile(env: NodeJS.ProcessEnv, id: string): InstructionFile {
     label: basename(id, '.md'),
     editable: true,
     group: 'Rules for every agent',
-    note: existsFile ? 'Listed to every agent' : 'Nothing yet',
+    note: existsFile ? 'Global' : 'Nothing yet',
     exists: existsFile,
   };
 }
@@ -81,7 +81,7 @@ function workspaceAgents(workspace: Workspace): InstructionFile {
     label: 'AGENTS.md',
     editable: true,
     group: 'This workspace',
-    note: existsFile ? 'Listed to every agent' : 'Nothing yet',
+    note: existsFile ? 'All repos' : 'Nothing yet',
     exists: existsFile,
   };
 }
@@ -95,7 +95,7 @@ function repoNote(workspace: Workspace, repo: string): InstructionFile {
     label: repo,
     editable: true,
     group: 'Your notes by repo',
-    note: existsFile ? 'Listed to every agent' : 'Nothing yet',
+    note: existsFile ? 'Never committed' : 'Nothing yet',
     exists: existsFile,
   };
 }
@@ -108,10 +108,10 @@ function foundRepoFile(workspace: Workspace, repo: string): InstructionFile | un
   return {
     id: `repo:${repo}`,
     path: join(held.path, file),
-    label: `${repo} ${file}`,
+    label: `${repo}/${file}`,
     editable: false,
     group: 'Found in the repos',
-    note: null,
+    note: 'Listed to every agent',
     exists: true,
   };
 }

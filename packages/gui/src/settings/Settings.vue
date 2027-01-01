@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import type { SettingCategory, SettingRow as Row } from '@rucher/protocol';
 import { clickOutside } from '../ui/outside.ts';
 import EditorFrame from './EditorFrame.vue';
+import InstructionsPane from './InstructionsPane.vue';
 import { isField, isTextField, settingsKey, stepCategory } from './keys.ts';
 import { visibleRows } from './search.ts';
 import SettingRow from './SettingRow.vue';
@@ -117,7 +118,7 @@ watch(
 );
 
 function close(): void {
-  props.settings.hide();
+  void props.settings.hide();
 }
 
 function escape(): void {
@@ -183,7 +184,7 @@ async function recover(): Promise<void> {
 function moveCategory(delta: 1 | -1): void {
   const ids = categories.value.map((item) => item.id);
   const next = stepCategory(ids, state.category, delta);
-  props.settings.setCategory(next);
+  void props.settings.setCategory(next);
   void nextTick(() => focusCategory());
 }
 
@@ -212,7 +213,7 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function pickCategory(id: SettingCategory): void {
-  props.settings.setCategory(id);
+  void props.settings.setCategory(id);
 }
 
 function changedCount(id: SettingCategory): string {
@@ -330,7 +331,7 @@ function changedCount(id: SettingCategory): string {
             <p>{{ category?.applies }}</p>
           </div>
           <button
-            v-if="state.category !== 'interface'"
+            v-if="state.category !== 'interface' && !settings.frame()"
             type="button"
             class="ghost"
             data-testid="settings-open-file"
@@ -365,7 +366,13 @@ function changedCount(id: SettingCategory): string {
           :items="frameItems"
           :selected="state.selected"
           empty="Nothing listed yet."
-          @select="state.selected = $event"
+          :add="
+            state.category === 'instructions' && state.page === null
+              ? { group: 'Rules for every agent', label: 'New rule' }
+              : null
+          "
+          @select="settings.select($event)"
+          @add="settings.newRule()"
         >
           <SettingRow
             v-for="row in frameRows"
@@ -375,7 +382,8 @@ function changedCount(id: SettingCategory): string {
             :disabled="settings.locked()"
             @reset="settings.reset(row.key)"
           />
-          <p v-if="state.category !== 'agents'" class="muted">
+          <InstructionsPane v-if="state.category === 'instructions'" :settings="settings" />
+          <p v-else-if="state.category !== 'agents'" class="muted">
             The editor for this item comes later. The list is here so it can be reached.
           </p>
         </EditorFrame>

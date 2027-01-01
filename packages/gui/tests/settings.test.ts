@@ -65,7 +65,32 @@ function fakeClient(page: Page, wait?: Promise<void>): Client {
         return { presets: [{ name: 'feature', layer: 'built-in' }], problems: [], warnings: [] };
       }
       if (method === 'instructions.list') {
-        return { files: [{ id: 'rules/plan.md', label: 'plan', group: 'Rules' }] };
+        return {
+          files: [
+            {
+              id: 'rules/plan.md',
+              path: '/tmp/rules/plan.md',
+              label: 'plan',
+              editable: true,
+              group: 'Rules for every agent',
+              note: 'Global',
+              exists: true,
+            },
+          ],
+        };
+      }
+      if (method === 'instructions.show') {
+        return {
+          id: 'rules/plan.md',
+          path: '/tmp/rules/plan.md',
+          label: 'plan',
+          editable: true,
+          group: 'Rules for every agent',
+          note: 'Global',
+          exists: true,
+          text: 'Plan first\n',
+          revision: '1',
+        };
       }
       if (method === 'settings.set') {
         const key = (params as { key: string }).key;
@@ -249,7 +274,7 @@ test('changing page drops Undo, and choosing a category clears the search', asyn
   await settings.setPage('shop');
   expect(settings.state.undo).toBeNull();
   settings.setQuery('memory');
-  settings.setCategory('machine');
+  await settings.setCategory('machine');
   expect(settings.state.query).toBe('');
   expect(settings.state.category).toBe('machine');
 });
@@ -280,7 +305,7 @@ test('the window lists Interface, searches, undoes and shows the broken banner',
   expect(host.querySelector('[data-testid="setting-gui.vim"]')).toBeTruthy();
   expect(host.querySelector('[data-testid="settings-cat-interface"]')).toBeTruthy();
 
-  settings.setCategory('general');
+  await settings.setCategory('general');
   await nextTick();
   expect(host.querySelector('[data-testid="setting-apply.check"]')).toBeTruthy();
   await settings.change('apply.check', 'pnpm test');
@@ -295,7 +320,7 @@ test('the window lists Interface, searches, undoes and shows the broken banner',
   await nextTick();
   expect(host.querySelector('[data-testid="setting-context.harnessMemory"]')).toBeTruthy();
   expect(host.querySelector('[data-testid="setting-apply.check"]')).toBeNull();
-  settings.setCategory('machine');
+  await settings.setCategory('machine');
   await nextTick();
   expect(settings.state.query).toBe('');
   settings.setQuery('memory');
@@ -348,7 +373,7 @@ test('focus lands on the category, stays in a field, and comes back after Undo',
   await flush();
   expect(document.activeElement?.getAttribute('data-testid')).toBe('settings-cat-interface');
 
-  settings.setCategory('general');
+  await settings.setCategory('general');
   await flush();
   host.querySelector<HTMLElement>('[data-testid="settings-cat-general"]')!.focus();
   const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
@@ -369,7 +394,7 @@ test('focus lands on the category, stays in a field, and comes back after Undo',
   expect(document.activeElement).not.toBe(document.body);
   expect(host.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
 
-  settings.hide();
+  await settings.hide();
   await flush();
   expect(document.activeElement).toBe(opener);
   app.unmount();
@@ -391,7 +416,7 @@ test('Tab is left alone on an empty or broken page, and a lost opener asks to re
   });
   app.mount(host);
   await flush();
-  settings.setCategory('autonomy');
+  await settings.setCategory('autonomy');
   await flush();
   const cat = host.querySelector<HTMLElement>('[data-testid="settings-cat-autonomy"]')!;
   cat.focus();
@@ -428,7 +453,7 @@ test('Tab is left alone on an empty or broken page, and a lost opener asks to re
   await flush();
   expect(document.activeElement?.getAttribute('data-testid')).toBe('settings-open-broken');
   opener.remove();
-  broken.hide();
+  await broken.hide();
   await flush();
   expect(returned).toBe(1);
   app2.unmount();
@@ -438,7 +463,7 @@ test('an empty key field does not remove the key, and a typed draft survives a r
   const settings = createSettings(device());
   settings.attach(fakeClient(pageOf()));
   await settings.show();
-  settings.setCategory('systemOne');
+  await settings.setCategory('systemOne');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -452,7 +477,7 @@ test('an empty key field does not remove the key, and a typed draft survives a r
   await flush();
   expect(settings.state.message).not.toBe('Key removed.');
 
-  settings.setCategory('general');
+  await settings.setCategory('general');
   await flush();
   const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
   field.value = 'pnpm typing';
@@ -495,7 +520,7 @@ test('a refused edit drops Saved and Undo, and a broken file shows its banner', 
   const settings = createSettings(device());
   settings.attach(client);
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -556,7 +581,7 @@ test('a refusal stays on its page, and a later typing is not overwritten', async
   const settings = createSettings(device());
   settings.attach(client);
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: ['shop'] });
@@ -624,7 +649,7 @@ test('a refused write keeps the key draft and puts a list back', async () => {
   const settings = createSettings(device());
   settings.attach(refusing(fakeClient(pageOf())));
   await settings.show();
-  settings.setCategory('systemOne');
+  await settings.setCategory('systemOne');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -668,7 +693,7 @@ test('focus stays in the dialog after Remove, the last record, and Check again',
   app.mount(host);
   await flush();
 
-  settings.setCategory('systemOne');
+  await settings.setCategory('systemOne');
   await flush();
   const remove = host.querySelector<HTMLButtonElement>('[data-testid="key-remove"]')!;
   remove.focus();
@@ -680,7 +705,7 @@ test('focus stays in the dialog after Remove, the last record, and Check again',
   expect(host.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
   expect(document.activeElement).not.toBe(document.body);
 
-  settings.setCategory('general');
+  await settings.setCategory('general');
   await flush();
   const last = host.querySelector<HTMLButtonElement>(
     '[data-testid="records-heavy"] tbody button.ghost',
@@ -728,7 +753,7 @@ test('Add keeps a heavy row until every cell is filled, even if incomplete rows 
   const settings = createSettings(device());
   settings.attach(refusingIncomplete(fakeClient(pageOf())));
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -770,7 +795,7 @@ test('a refused records text write keeps the typed cells', async () => {
   const settings = createSettings(device());
   settings.attach(refusing(fakeClient(pageOf())));
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -798,7 +823,7 @@ test('an unfinished record does not hold back the saved ones', async () => {
   const settings = createSettings(device());
   settings.attach(fakeClient(pageOf()));
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });
@@ -839,7 +864,7 @@ test('a refused removal puts the saved record back beside the unfinished one', a
   const settings = createSettings(device());
   settings.attach(refusing(fakeClient(pageOf())));
   await settings.show();
-  settings.setCategory('general');
+  await settings.setCategory('general');
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp(Settings, { settings, pages: [] });

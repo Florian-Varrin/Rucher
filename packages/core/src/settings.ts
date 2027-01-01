@@ -124,7 +124,7 @@ const CATEGORIES = [
     label: 'Instructions',
     global: true,
     workspace: true,
-    applies: 'Applies to the next agents.',
+    applies: 'Given to the next agents. Agents already running keep what they received.',
     device: false,
   },
 ];

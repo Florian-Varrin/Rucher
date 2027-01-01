@@ -19,7 +19,7 @@
           "label": "AGENTS.md",
           "editable": true,
           "group": "This workspace",
-          "note": "Listed to every agent",
+          "note": "All repos",
           "exists": true
         },
         {
@@ -34,10 +34,10 @@
         {
           "id": "repo:shop-api",
           "path": "/home/dev/src/shop-api/AGENTS.md",
-          "label": "shop-api AGENTS.md",
+          "label": "shop-api/AGENTS.md",
           "editable": false,
           "group": "Found in the repos",
-          "note": null,
+          "note": "Listed to every agent",
           "exists": true
         }
       ]

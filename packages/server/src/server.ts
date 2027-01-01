@@ -2981,7 +2981,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const folders = new Map<string, HeldWatch>();
   const linked = new Map<string, HeldWatch>();
   const touched = new Set<string | null>();
+  const instructionsTouched = new Set<string | null>();
+  const repoHolders = new Map<string, Set<string>>();
   const definitionFolders = ['profiles', 'kinds', 'presets'] as const;
+  const instructionNames = new Set(['AGENTS.md', 'CLAUDE.md']);
   const unwatched = (error: Error) => log.write(`settings not watched: ${error.message}`);
   const arm = () => {
     clearTimeout(settling);
@@ -3007,7 +3010,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   };
   // Watch the folder, not the tree: on Linux a recursive watch goes silent after a rename.
-  const watchFolder = (directory: string, onChange: (filename: string) => void) => {
+  const watchFolder = (directory: string, onChange: (filename: string) => unknown) => {
     const stamp = folderStamp(directory);
     if (!stamp) {
       dropWatch(folders, directory);
@@ -3018,8 +3021,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     dropWatch(folders, directory);
     try {
       const watcher = watch(directory, { persistent: false }, (_event, filename) => {
-        onChange(filename ? String(filename) : '');
-        arm();
+        if (onChange(filename ? String(filename) : '') !== false) arm();
       });
       watcher.on('error', (error) => {
         unwatched(error);
@@ -3030,7 +3032,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       unwatched(error as Error);
     }
   };
-  const watchLinked = (path: string, workspace: string | null) => {
+  const watchLinked = (path: string, workspace: string | null, instructions = false) => {
     const key = `${workspace ?? ''}\n${path}`;
     try {
       if (!lstatSync(path).isSymbolicLink()) {
@@ -3047,7 +3049,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (current && sameFolder(current, stamp, directory)) return;
       dropWatch(linked, key);
       const watcher = watch(directory, { persistent: false }, () => {
-        touched.add(workspace);
+        if (instructions) instructionsTouched.add(workspace);
+        else touched.add(workspace);
         arm();
       });
       watcher.on('error', (error) => {
@@ -3066,16 +3069,55 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   };
   const workspaces = join(config, 'workspaces');
+  const watchRepoRoots = (listed: Iterable<string>) => {
+    const next = new Map<string, Set<string>>();
+    for (const name of listed) {
+      try {
+        for (const repo of loadWorkspace(name, env).repos) {
+          const holders = next.get(repo.path) ?? new Set<string>();
+          holders.add(name);
+          next.set(repo.path, holders);
+        }
+      } catch {
+        // A workspace that cannot be loaded is left to the next write.
+      }
+    }
+    for (const path of repoHolders.keys()) {
+      if (!next.has(path)) dropWatch(folders, path);
+    }
+    repoHolders.clear();
+    for (const [path, holders] of next) {
+      repoHolders.set(path, holders);
+      watchFolder(path, (filename) => {
+        if (filename && !instructionNames.has(filename)) return false;
+        for (const workspace of repoHolders.get(path) ?? []) instructionsTouched.add(workspace);
+      });
+    }
+  };
+  const watchRepos = (name: string) => {
+    const directory = join(workspaces, name);
+    watchFolder(join(directory, 'repos'), () => instructionsTouched.add(name));
+  };
   const watchWorkspace = (name: string) => {
     const directory = join(workspaces, name);
     watchFolder(directory, (filename) => {
-      if (!filename || filename === 'workspace.json') touched.add(name);
+      if (!filename || filename === 'workspace.json') {
+        touched.add(name);
+        watchRepos(name);
+      }
+      if (!filename || instructionNames.has(filename) || filename === 'repos') {
+        instructionsTouched.add(name);
+        watchRepos(name);
+      }
       if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
         watchDefinitions(directory, name);
       }
     });
     watchDefinitions(directory, name);
+    watchRepos(name);
     watchLinked(join(directory, 'workspace.json'), name);
+    watchLinked(join(directory, 'AGENTS.md'), name, true);
+    watchLinked(join(directory, 'CLAUDE.md'), name, true);
   };
   const workspaceNameOf = (path: string): string | undefined => {
     const rest = relative(workspaces, path);
@@ -3096,11 +3138,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     try {
       if (!existsSync(workspaces)) {
         dropMissingWorkspaces(new Set());
+        watchRepoRoots([]);
         return;
       }
       const listed = readdirSync(workspaces);
       dropMissingWorkspaces(new Set(listed));
       for (const name of listed) watchWorkspace(name);
+      watchRepoRoots(listed);
     } catch (error) {
       unwatched(error as Error);
     }
@@ -3111,23 +3155,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   const announce = () => {
     watchDefinitions(config, null);
+    watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
     watchWorkspaces();
     watchLinked(join(config, 'config.json'), null);
     settingsChanged();
-    const pages = touched.size ? [...touched] : [null];
+    if (touched.size > 0 || instructionsTouched.size === 0) {
+      const pages = touched.size ? [...touched] : [null];
+      for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+    }
     touched.clear();
-    for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+    const files = [...instructionsTouched];
+    instructionsTouched.clear();
+    for (const workspace of files) broadcast('instructions.changed', { workspace }, true);
   };
   try {
     mkdirSync(config, { recursive: true });
     watchFolder(config, (filename) => {
       if (!filename || filename === 'config.json') touched.add(null);
       if (!filename || filename === 'workspaces') watchWorkspaces();
+      if (!filename || filename === 'rules') {
+        watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
+      }
       if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
         watchDefinitions(config, null);
       }
     });
     watchDefinitions(config, null);
+    watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
     watchLinked(join(config, 'config.json'), null);
     watchWorkspaces();
   } catch (error) {

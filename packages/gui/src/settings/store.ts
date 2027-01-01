@@ -16,6 +16,25 @@ export interface FrameItem {
   id: string;
   label: string;
   layer: string;
+  group?: string;
+}
+
+type Instruction = MethodResult<'instructions.show'>;
+
+interface HeldDraft {
+  workspace: string | null;
+  id: string;
+  text: string;
+  revision: string;
+  draft: string;
+}
+
+interface InstructionUndo {
+  workspace: string | null;
+  id: string;
+  text: string;
+  revision: string;
+  recreate?: boolean;
 }
 
 export interface SettingsState {
@@ -33,17 +52,21 @@ export interface SettingsState {
   kinds: FrameItem[];
   presets: FrameItem[];
   instructions: FrameItem[];
+  instruction: Instruction | null;
+  instructionPage: string | null;
+  draft: string;
+  disk: { text: string; revision: string } | null;
 }
 
 export interface Settings {
   readonly state: SettingsState;
   attach(client: Client): void;
   show(page?: string | null): Promise<void>;
-  hide(): void;
+  hide(): Promise<void>;
   toggle(): Promise<void>;
   load(): Promise<void>;
   setPage(page: string | null): Promise<void>;
-  setCategory(category: SettingCategory): void;
+  setCategory(category: SettingCategory): Promise<void>;
   setQuery(query: string): void;
   change(key: string, value: unknown): Promise<boolean>;
   reset(key: string): Promise<void>;
@@ -53,6 +76,16 @@ export interface Settings {
   saveKey(id: string, value: string): Promise<boolean>;
   login(harness: string, action: 'login' | 'cancel'): Promise<void>;
   openFile(line?: number | null): Promise<void>;
+  select(id: string): Promise<void>;
+  setDraft(text: string): void;
+  saveInstruction(): Promise<boolean>;
+  keepMine(): Promise<void>;
+  takeFile(): void;
+  discardDraft(): Promise<void>;
+  renameInstruction(name: string): Promise<void>;
+  deleteInstruction(): Promise<void>;
+  newRule(): Promise<void>;
+  openInstruction(): Promise<void>;
   rows(): SettingRow[];
   categories(): Page['categories'];
   broken(): { file: File; line: number | null } | null;
@@ -81,20 +114,49 @@ export function createSettings(
     kinds: [],
     presets: [],
     instructions: [],
+    instruction: null,
+    instructionPage: null,
+    draft: '',
+    disk: null,
   });
   let client: Client | undefined;
   let asked = 0;
   let pending = 0;
   let epoch = 0;
   const undos = new Map<string, { key: InterfaceKey; value: boolean }>();
+  const instructionUndos = new Map<string, InstructionUndo>();
+  const drafts = new Map<string, HeldDraft>();
   let undoSeq = 0;
+  let saveLock = Promise.resolve();
+  let heldReason: string | null = null;
 
-  const params = () => (state.page ? { workspace: state.page } : {});
+  const params = (workspace: string | null = state.page) => (workspace ? { workspace } : {});
+  const draftKey = (workspace: string | null, id: string) => `${workspace ?? ''}\n${id}`;
 
   function apply(row: SettingRow): void {
     if (!state.list) return;
     const index = state.list.settings.findIndex((item) => item.key === row.key);
     if (index >= 0) state.list.settings[index] = row;
+  }
+
+  function dirty(): boolean {
+    return Boolean(state.instruction && state.draft !== state.instruction.text);
+  }
+
+  function rememberDraft(): void {
+    const file = state.instruction;
+    if (!file) return;
+    const key = draftKey(state.instructionPage, file.id);
+    if (state.draft === file.text && !state.disk) drafts.delete(key);
+    else {
+      drafts.set(key, {
+        workspace: state.instructionPage,
+        id: file.id,
+        text: file.text,
+        revision: file.revision,
+        draft: state.draft,
+      });
+    }
   }
 
   async function load(): Promise<void> {
@@ -144,12 +206,66 @@ export function createSettings(
       state.instructions = files.files.map((file) => ({
         id: file.id,
         label: file.label,
-        layer: file.group,
+        layer: file.note ?? '',
+        group: file.group,
       }));
-    } catch {
-      state.instructions = [];
+      pickFrame();
+    } catch (error) {
+      state.error = (error as Error).message;
     }
-    pickFrame();
+    if (state.category === 'instructions') await showInstruction();
+  }
+
+  async function showInstruction(): Promise<void> {
+    if (!client || !state.selected) {
+      if (!dirty()) {
+        state.instruction = null;
+        state.instructionPage = null;
+        state.draft = '';
+        state.disk = null;
+      }
+      return;
+    }
+    const workspace = state.page;
+    const id = state.selected;
+    try {
+      const shown = await client.request('instructions.show', {
+        ...params(workspace),
+        id,
+      });
+      if (state.selected !== shown.id || state.page !== workspace) return;
+      const held = drafts.get(draftKey(workspace, id));
+      const same =
+        state.instruction?.id === shown.id && state.instructionPage === workspace && dirty();
+      if (same || held) {
+        const base = same
+          ? {
+              text: state.instruction!.text,
+              revision: state.instruction!.revision,
+              draft: state.draft,
+            }
+          : held!;
+        state.instruction = {
+          ...shown,
+          text: base.text,
+          revision: base.revision,
+        };
+        state.instructionPage = workspace;
+        state.draft = base.draft;
+        state.disk =
+          shown.revision !== base.revision || shown.text !== base.text
+            ? { text: shown.text, revision: shown.revision }
+            : null;
+        rememberDraft();
+        return;
+      }
+      state.instruction = shown;
+      state.instructionPage = workspace;
+      state.draft = shown.text;
+      state.disk = null;
+    } catch (error) {
+      state.error = (error as Error).message;
+    }
   }
 
   function pickFrame(): void {
@@ -164,9 +280,9 @@ export function createSettings(
       return;
     }
     if (state.category === 'instructions') {
-      if (!state.instructions.some((item) => item.id === state.selected)) {
-        state.selected = state.instructions[0]?.id ?? null;
-      }
+      if (state.instructions.some((item) => item.id === state.selected)) return;
+      if (state.selected && dirty() && state.instructionPage === state.page) return;
+      state.selected = state.instructions[0]?.id ?? null;
     }
   }
 
@@ -251,6 +367,19 @@ export function createSettings(
     }
   }
 
+  async function openPath(path: string, line?: number): Promise<void> {
+    if (!openFile) {
+      state.message = path;
+      return;
+    }
+    try {
+      await openFile(path, line);
+      state.error = null;
+    } catch (error) {
+      state.error = (error as Error).message;
+    }
+  }
+
   async function undo(): Promise<void> {
     const token = state.undo;
     if (!token) return;
@@ -260,6 +389,27 @@ export function createSettings(
       undos.delete(token);
       state.undo = null;
       state.message = 'Undone.';
+      return;
+    }
+    const instruction = instructionUndos.get(token);
+    if (instruction && client) {
+      try {
+        await client.request('instructions.save', {
+          ...params(instruction.workspace),
+          id: instruction.id,
+          text: instruction.text,
+          revision: instruction.revision,
+        });
+        instructionUndos.delete(token);
+        state.undo = null;
+        state.message = 'Undone.';
+        if (state.page === instruction.workspace) {
+          state.selected = instruction.id;
+          await loadFrames();
+        }
+      } catch (error) {
+        state.error = (error as Error).message;
+      }
       return;
     }
     if (!client) return;
@@ -276,6 +426,79 @@ export function createSettings(
     }
   }
 
+  async function saveInstruction(): Promise<boolean> {
+    let release!: () => void;
+    const previous = saveLock;
+    saveLock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await writeInstruction();
+    } finally {
+      release();
+    }
+  }
+
+  async function writeInstruction(): Promise<boolean> {
+    const file = state.instruction;
+    if (!client || !file || !file.editable || locked()) {
+      if (dirty()) {
+        state.error = locked()
+          ? 'The settings file is broken, so the draft cannot be saved.'
+          : 'The draft could not be saved.';
+        heldReason = state.error;
+        rememberDraft();
+      }
+      return !dirty();
+    }
+    if (state.disk) return false;
+    if (state.draft === file.text) return true;
+    const sent = state.draft;
+    const previous = file.text;
+    const workspace = state.instructionPage;
+    try {
+      const saved = await client.request('instructions.save', {
+        ...params(workspace),
+        id: file.id,
+        text: sent,
+        revision: file.revision,
+      });
+      if (state.instruction?.id === file.id && state.instructionPage === workspace) {
+        state.instruction = { ...file, ...saved, text: sent, revision: saved.revision };
+        if (state.draft === sent) state.disk = null;
+      }
+      drafts.delete(draftKey(workspace, file.id));
+      epoch += 1;
+      state.undo = `instruction:${file.id}:${++undoSeq}`;
+      instructionUndos.set(state.undo, {
+        workspace,
+        id: file.id,
+        text: previous,
+        revision: saved.revision,
+      });
+      state.message = `Saved to ${saved.path}.`;
+      state.error = null;
+      heldReason = null;
+      if (state.page === workspace) await loadFrames();
+      if (state.draft !== sent && state.instruction?.id === file.id) return writeInstruction();
+      return true;
+    } catch (error) {
+      state.message = '';
+      state.error = (error as Error).message;
+      heldReason = state.error;
+      rememberDraft();
+      await showInstruction();
+      return false;
+    }
+  }
+
+  async function leaveInstruction(): Promise<boolean> {
+    if (state.category !== 'instructions') return true;
+    rememberDraft();
+    return saveInstruction();
+  }
+
   return {
     state,
     attach(next) {
@@ -284,6 +507,11 @@ export function createSettings(
         if (!state.open) return;
         if ((event.workspace ?? null) !== state.page && event.workspace !== null) return;
         void load();
+      });
+      next.on('instructions.changed', (event) => {
+        if (!state.open) return;
+        if ((event.workspace ?? null) !== state.page) return;
+        void loadFrames();
       });
       next.on('harness.login', () => {
         if (state.open) void load();
@@ -295,31 +523,48 @@ export function createSettings(
       state.query = '';
       state.message = '';
       state.undo = null;
-      state.error = null;
+      state.error = heldReason;
       epoch += 1;
       await load();
+      if (heldReason) state.error = heldReason;
       const shown = categories();
       if (!shown.some((category) => category.id === state.category)) {
         state.category = shown[0]?.id ?? 'general';
       }
     },
-    hide() {
+    async hide() {
+      rememberDraft();
+      if (state.category === 'instructions') {
+        const saved = await saveInstruction();
+        if (!saved && dirty()) {
+          if (!state.error) {
+            state.error = locked()
+              ? 'The settings file is broken, so the draft cannot be saved.'
+              : 'The draft could not be saved.';
+          }
+          heldReason = state.error;
+          rememberDraft();
+        }
+      }
       state.open = false;
       state.query = '';
       state.revealed = {};
     },
     async toggle() {
-      if (state.open) {
-        state.open = false;
-        state.query = '';
-        state.revealed = {};
-      } else await this.show();
+      if (state.open) await this.hide();
+      else await this.show();
     },
     load,
     async setPage(page) {
+      if (!(await leaveInstruction())) return;
+      rememberDraft();
       state.page = page;
       state.query = '';
       state.selected = null;
+      state.instruction = null;
+      state.instructionPage = null;
+      state.draft = '';
+      state.disk = null;
       state.undo = null;
       state.message = '';
       state.error = null;
@@ -330,11 +575,17 @@ export function createSettings(
         state.category = shown[0]?.id ?? 'general';
       }
     },
-    setCategory(category) {
+    async setCategory(category) {
+      if (category === state.category) {
+        state.query = '';
+        return;
+      }
+      if (state.category === 'instructions' && !(await leaveInstruction())) return;
       state.category = category;
       state.query = '';
       state.selected = category === 'agents' ? 'default' : null;
       pickFrame();
+      if (category === 'instructions') await showInstruction();
     },
     setQuery(query) {
       state.query = query;
@@ -386,16 +637,138 @@ export function createSettings(
     async openFile(line) {
       const file = broken()?.file ?? state.list?.file;
       if (!file) return;
-      if (!openFile) {
-        state.message = file.path;
+      await openPath(file.path, line ?? undefined);
+    },
+    async select(id) {
+      if (state.category === 'instructions' && id !== state.selected) {
+        if (!(await leaveInstruction())) return;
+      }
+      state.selected = id;
+      if (state.category === 'instructions') await showInstruction();
+    },
+    setDraft(text) {
+      state.draft = text;
+      rememberDraft();
+    },
+    saveInstruction,
+    async keepMine() {
+      if (!state.instruction || !state.disk) return;
+      state.instruction = { ...state.instruction, revision: state.disk.revision };
+      state.disk = null;
+      rememberDraft();
+      await saveInstruction();
+    },
+    takeFile() {
+      if (!state.disk || !state.instruction) return;
+      state.instruction = {
+        ...state.instruction,
+        text: state.disk.text,
+        revision: state.disk.revision,
+      };
+      state.draft = state.disk.text;
+      state.disk = null;
+      heldReason = null;
+      state.error = null;
+      rememberDraft();
+    },
+    async discardDraft() {
+      const file = state.instruction;
+      if (!file) return;
+      drafts.delete(draftKey(state.instructionPage, file.id));
+      heldReason = null;
+      state.error = null;
+      state.disk = null;
+      if (state.instructions.some((item) => item.id === file.id)) {
+        state.selected = file.id;
+        state.instruction = null;
+        state.draft = '';
+        await showInstruction();
         return;
       }
+      state.instruction = null;
+      state.instructionPage = null;
+      state.draft = '';
+      state.selected = null;
+      pickFrame();
+      await showInstruction();
+    },
+    async renameInstruction(name) {
+      const file = state.instruction;
+      if (!client || !file || state.page || locked()) return;
+      const trimmed = name.trim().replace(/\.md$/i, '');
+      if (!trimmed || trimmed === file.label) return;
+      if (!(await saveInstruction())) return;
       try {
-        await openFile(file.path, line ?? undefined);
+        const saved = await client.request('instructions.rename', {
+          id: file.id,
+          to: `rules/${trimmed}.md`,
+        });
+        if (state.undo) {
+          const held = instructionUndos.get(state.undo);
+          if (held?.id === file.id) held.id = saved.id;
+        }
+        drafts.delete(draftKey(null, file.id));
+        state.selected = saved.id;
+        state.message = `Renamed to ${saved.path}.`;
         state.error = null;
+        await loadFrames();
       } catch (error) {
         state.error = (error as Error).message;
       }
+    },
+    async deleteInstruction() {
+      const file = state.instruction;
+      if (!client || !file || state.page || locked()) return;
+      const text = state.draft;
+      try {
+        await client.request('instructions.delete', { id: file.id });
+        const gone = await client.request('instructions.show', { id: file.id });
+        drafts.delete(draftKey(null, file.id));
+        state.undo = `instruction:${file.id}:${++undoSeq}`;
+        instructionUndos.set(state.undo, {
+          workspace: null,
+          id: file.id,
+          text,
+          revision: gone.revision,
+          recreate: true,
+        });
+        state.selected = null;
+        state.instruction = null;
+        state.instructionPage = null;
+        state.draft = '';
+        state.disk = null;
+        state.message = `${file.label} is deleted.`;
+        state.error = null;
+        await loadFrames();
+      } catch (error) {
+        state.error = (error as Error).message;
+      }
+    },
+    async newRule() {
+      if (!client || state.page || locked()) return;
+      if (!(await leaveInstruction())) return;
+      const taken = new Set(state.instructions.map((item) => item.id));
+      let name = 'new-rule';
+      let n = 2;
+      while (taken.has(`rules/${name}.md`)) name = `new-rule-${n++}`;
+      try {
+        const saved = await client.request('instructions.save', {
+          id: `rules/${name}.md`,
+          text: '',
+        });
+        state.undo = null;
+        state.selected = saved.id;
+        state.message = `Saved to ${saved.path}.`;
+        state.error = null;
+        await loadFrames();
+      } catch (error) {
+        state.error = (error as Error).message;
+      }
+    },
+    async openInstruction() {
+      const path = state.instruction?.path;
+      if (!path) return;
+      await openPath(path);
     },
     rows,
     categories,

@@ -2,11 +2,8 @@ import type { MethodResult, SettingRow } from '@rucher/protocol';
 import harnessLogin from '@rucher/protocol/fixtures/harness.login.json' with { type: 'json' };
 import harnessLoginCancel from '@rucher/protocol/fixtures/harness.loginCancel.json' with { type: 'json' };
 import harnessLoginStatus from '@rucher/protocol/fixtures/harness.loginStatus.json' with { type: 'json' };
-import instructionsDelete from '@rucher/protocol/fixtures/instructions.delete.json' with { type: 'json' };
 import instructionsList from '@rucher/protocol/fixtures/instructions.list.json' with { type: 'json' };
 import instructionsListGlobal from '@rucher/protocol/fixtures/instructions.list.global.json' with { type: 'json' };
-import instructionsRename from '@rucher/protocol/fixtures/instructions.rename.json' with { type: 'json' };
-import instructionsSave from '@rucher/protocol/fixtures/instructions.save.json' with { type: 'json' };
 import instructionsShow from '@rucher/protocol/fixtures/instructions.show.json' with { type: 'json' };
 import kindsOriginal from '@rucher/protocol/fixtures/kinds.original.json' with { type: 'json' };
 import kindsRename from '@rucher/protocol/fixtures/kinds.rename.json' with { type: 'json' };
@@ -62,6 +59,21 @@ export function createSettingsMock() {
   let login: MethodResult<'harness.loginStatus'> = clone(
     harnessLoginStatus.response.result as MethodResult<'harness.loginStatus'>,
   );
+  const textKey = (workspace: unknown, id: string) =>
+    `${typeof workspace === 'string' ? workspace : ''}\n${id}`;
+  const texts = new Map<string, string>([
+    ['\nrules/plan.md', 'Plan first\n'],
+    ['shop\nAGENTS.md', instructionsShow.response.result.text],
+  ]);
+  const listed = (workspace: unknown) =>
+    clone(
+      (typeof workspace === 'string' ? instructionsList : instructionsListGlobal).response.result,
+    ) as MethodResult<'instructions.list'>;
+  const fileOf = (workspace: unknown, id: string) => {
+    const file = listed(workspace).files.find((item) => item.id === id);
+    if (!file) throw new Error(`Unknown instruction file: ${id}`);
+    return file;
+  };
 
   const typedOf = (page: Page, key: string) =>
     page.settings.find((row) => row.key === key)?.typed ??
@@ -164,18 +176,70 @@ export function createSettingsMock() {
         return write(page.settings[index]!, 'Undone.', null);
       }
       case 'instructions.list':
-        return clone(
-          (typeof params.workspace === 'string' ? instructionsList : instructionsListGlobal)
-            .response.result,
-        );
-      case 'instructions.show':
-        return instructionsShow.response.result;
-      case 'instructions.save':
-        return instructionsSave.response.result;
-      case 'instructions.rename':
-        return instructionsRename.response.result;
-      case 'instructions.delete':
-        return instructionsDelete.response.result;
+        return listed(params.workspace);
+      case 'instructions.show': {
+        const id = String(params.id);
+        const listedFile = listed(params.workspace).files.find((item) => item.id === id);
+        const text = texts.get(textKey(params.workspace, id)) ?? '';
+        const file = listedFile ?? {
+          id,
+          path: id,
+          label: id.replace(/^rules\//, '').replace(/\.md$/, ''),
+          editable: true,
+          group: 'Rules for every agent',
+          note: text ? 'Global' : 'Nothing yet',
+          exists: Boolean(text),
+        };
+        return {
+          ...file,
+          exists: Boolean(text) || file.exists,
+          text,
+          revision: String(text.length),
+        };
+      }
+      case 'instructions.save': {
+        const id = String(params.id);
+        const text = typeof params.text === 'string' ? params.text : '';
+        const key = textKey(params.workspace, id);
+        const current = texts.get(key) ?? '';
+        if (typeof params.revision === 'string' && params.revision !== String(current.length)) {
+          throw new Error('The file changed since it was read');
+        }
+        texts.set(key, text);
+        const file = listed(params.workspace).files.find((item) => item.id === id) ?? {
+          id,
+          path: id,
+          label: id.replace(/^rules\//, '').replace(/\.md$/, ''),
+          editable: true,
+          group: 'Rules for every agent',
+          note: 'Global',
+          exists: true,
+        };
+        return {
+          ...file,
+          exists: true,
+          note: file.note ?? 'Global',
+          revision: String(text.length),
+        };
+      }
+      case 'instructions.rename': {
+        const from = String(params.id);
+        const to = String(params.to);
+        texts.set(textKey(undefined, to), texts.get(textKey(undefined, from)) ?? '');
+        texts.delete(textKey(undefined, from));
+        return {
+          ...fileOf(undefined, from),
+          id: to,
+          path: to,
+          label: to.replace(/^rules\//, '').replace(/\.md$/, ''),
+          revision: '1',
+        };
+      }
+      case 'instructions.delete': {
+        const id = String(params.id);
+        texts.delete(textKey(undefined, id));
+        return { ...fileOf(undefined, id), exists: false, note: 'Nothing yet' };
+      }
       case 'presets.show':
         return presetsShow.response.result;
       case 'presets.check':
