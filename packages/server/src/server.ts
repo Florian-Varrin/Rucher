@@ -1243,8 +1243,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
     const carried = carryOut(outcome.effects, { unpauses: true });
-    // An approval's effect starts the orchestrator, which lasts until its process shows a sign of life.
-    if (!input.option?.startsWith(APPROVE_OPTION)) await carried;
+    // The agent's process may be long to close or start: only what must not pass ahead waits for it.
+    if (outcome.toSession.length > 0 || outcome.toThread) await carried;
     try {
       const type = outcome.items.find((entry) => entry.id === params.item)?.type;
       for (const { text, label } of outcome.toSession) {

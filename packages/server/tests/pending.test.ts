@@ -1,8 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { MethodParams, PendingItem, ReplyLine } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { LONG } from '../../system/tests/patience.ts';
 import { bootHost } from './bare-host.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -17,8 +18,8 @@ const OWN_BRANCH = { deliver: { level: 'commit', target: 'own' } } as const;
 // The session leads its jobs: by default its hand-ins would not be the user's.
 const USERS_OWN = { autonomy: { gestures: { question: 'human', triage: 'human' } } };
 
-async function boot() {
-  const host = await bootHost(USERS_OWN);
+async function boot(options?: Parameters<typeof bootHost>[1]) {
+  const host = await bootHost(USERS_OWN, options);
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,
@@ -74,7 +75,13 @@ async function boot() {
     host.harness.runners.findLast((runner) =>
       runner.sent[0]?.text.startsWith(`You are agent \`${name}\``),
     );
-  const handIn = async (name: string, text: string, extra: Record<string, unknown> = {}) => {
+  const handIn = async (
+    name: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+    // A close held open may leave the message's call without an end.
+    { awaitSent = true } = {},
+  ) => {
     const done = new Promise<void>((resolve) => {
       const off = client.on('agent.done', (payload) => {
         if (payload.agent !== name) return;
@@ -83,7 +90,9 @@ async function boot() {
       });
     });
     const call = JSON.stringify({ name, report_path: host.write(name, text), ...extra });
-    await say(`call agent_done ${call}`, name);
+    const sent = say(`call agent_done ${call}`, name);
+    if (awaitSent) await sent;
+    else sent.catch(() => {});
     await done;
   };
   const lineState = (line: ReplyLine | null) => lines.get(line!.id)?.state;
@@ -171,6 +180,42 @@ test('four kinds of items are answered in a row by following next, with no turn 
   await expect(reply(permission.id, { option: 'allow' })).rejects.toMatchObject({
     data: { code: 'PENDING_GONE' },
   });
+});
+
+test('a reply is answered while its agent still closes, which then gets it once', async () => {
+  // Never reached: only the release ends the close.
+  const { host, client, of, reply, launch, handIn, runnerOf } = await boot({
+    closeTimeoutMs: 600_000,
+  });
+  await launch('ttl', 'plan');
+  const runner = runnerOf('ttl')!;
+  let release = () => {};
+  runner.closeGate = new Promise((resolve) => (release = resolve));
+  cleanups.unshift(() => release());
+  const questions = [{ text: 'Which client?', recommendation: 'ioredis' }];
+  await handIn(
+    'ttl',
+    '## Understanding\n\nCarts never expire.\n',
+    { questions },
+    { awaitSent: false },
+  );
+  await vi.waitFor(() => expect(runner.closed).toBe(true), LONG);
+  const got = () =>
+    host.harness.runners
+      .filter((entry) => entry.opts.agent)
+      .flatMap((entry) => entry.sent)
+      .filter((input) => input.text.includes('valkey'));
+
+  const item = await of('ttl', 'question');
+  const answered = await reply(item.id, { text: 'valkey' });
+  expect(answered.line).toMatchObject({ to: { type: 'agent', name: 'ttl' } });
+  expect(got()).toHaveLength(0);
+
+  release();
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  // A round trip later, no second copy has followed.
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
 });
 
 test('Later on a question puts the whole agent off', async () => {
