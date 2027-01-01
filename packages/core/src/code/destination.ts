@@ -201,7 +201,7 @@ export function readFolders(
     .filter((repo) => destination.starts[repo.path])
     .map((repo) => ({
       repo: repo.path,
-      path: destinationFolder(carnet, session, job, repo.path, destination).path,
+      path: destinationFolder(carnet, repo.path, destination).path,
     }));
 }
 
@@ -328,22 +328,25 @@ const topLevel = (folder: string) => realPath(git(folder, ['rev-parse', '--show-
 
 const branchOf = (folder: string) => git(folder, ['branch', '--show-current']).trim();
 
-// Another folder would leave the job's applied work behind, uncommitted.
-function refuseLeftWork(carnet: Carnet, session: string, job: number, repo: string, name: string) {
+// Another folder would leave applied work behind, uncommitted, and keep its folder off the branch.
+function refuseLeftWork(carnet: Carnet, repo: string, name: string) {
   const common = commonDirectory(repo);
-  for (const apply of carnet.applies.ofJob(session, job)) {
-    const written = (folder: string) =>
-      apply.state === 'applying' ||
-      apply.state === 'applied' ||
-      // A failed check leaves its changes in place.
-      !!apply.blocked?.some((block) => block.repo === folder && block.cause === 'check');
-    for (const { repo: folder } of apply.repos) {
-      if (!written(folder)) continue;
-      if (!exists(folder) || commonDirectory(folder) !== common) continue;
-      if (branchOf(folder) === name) continue;
-      if (!git(folder, ['status', '--porcelain', '--untracked-files=normal']).trim()) continue;
+  for (const { repo: folder, stack, queue } of carnet.applies.status()) {
+    if (!exists(folder) || commonDirectory(folder) !== common) continue;
+    if (branchOf(folder) === name) continue;
+    if (!git(folder, ['status', '--porcelain', '--untracked-files=normal']).trim()) continue;
+    for (const apply of [...stack, ...queue]) {
+      const written =
+        apply.state === 'applying' ||
+        apply.state === 'applied' ||
+        // A failed check leaves its changes in place.
+        !!apply.blocked?.some((block) => block.repo === folder && block.cause === 'check');
+      const data = carnet.applies.providerData(apply.id, folder) as { ref?: string } | undefined;
+      if (!written || data?.ref !== `refs/heads/${name}`) continue;
+      const { job, session } = carnet.agents.byId(carnet.applies.agentId(apply.id)!)!;
+      const title = carnet.jobs.require(session, job!).title;
       refuse(
-        `The job's applied, uncommitted work is in ${folder}, which left ${name}: check ${name} out there again, or commit that work`,
+        `${apply.agent} of job ${title} has applied, uncommitted work in ${folder}, which left ${name}: check ${name} out there again, then commit that work or take it back`,
       );
     }
   }
@@ -385,8 +388,6 @@ function folderPlace(repo: string, path: string, made: boolean): string {
  */
 export function destinationFolder(
   carnet: Carnet,
-  session: string,
-  job: number | undefined,
   repo: string,
   { name }: Destination,
 ): DestinationFolder {
@@ -397,7 +398,7 @@ export function destinationFolder(
         `The destination branch ${name} is gone from ${basename(repo)}, and is never made again: restore it`,
       );
     }
-    if (job !== undefined) refuseLeftWork(carnet, session, job, repo, name);
+    refuseLeftWork(carnet, repo, name);
     const holder = listWorktrees(repo).find((tree) => tree.branch === name);
     if (holder && exists(holder.path)) {
       const path = topLevel(holder.path);

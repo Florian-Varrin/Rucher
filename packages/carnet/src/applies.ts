@@ -442,7 +442,7 @@ export function applyProviderData(ctx: Ctx, id: number, repo: string): ProviderD
 /**
  * Moves an apply on and frees the locks it holds. `blocked` comes with that state; `flags` add to
  * those kept, and are dropped by a move that leaves nothing written. Going back to `queued` keeps
- * its place; from `sent-back` it is a new attempt, on `repos` when they changed.
+ * its place; from `sent-back`, or from `blocked` with `repos`, it is a new attempt.
  */
 export function moveApply(
   ctx: Ctx,
@@ -457,13 +457,18 @@ export function moveApply(
   return transaction(ctx, () => {
     const before = getApply(ctx, id);
     setState(ctx, id, to);
-    const again = before?.state === 'sent-back' && to === 'queued';
+    const again =
+      to === 'queued' &&
+      (before?.state === 'sent-back' || (before?.state === 'blocked' && !!details.repos));
     if (again) {
       const repos = details.repos ?? before.repos.map(({ repo }) => repo);
       ctx.db.prepare('DELETE FROM apply_repos WHERE apply_id = ?').run(id);
       insertRepos(ctx, id, repos);
     } else if (details.repos) {
-      throw new RucherError('APPLY_STATE', `Apply ${id} only takes new repos from sent-back`);
+      throw new RucherError(
+        'APPLY_STATE',
+        `Apply ${id} only takes new repos from sent-back or blocked`,
+      );
     }
     const nothingWritten = to === 'queued' || to === 'sent-back' || to === 'cancelled';
     const kept = nothingWritten

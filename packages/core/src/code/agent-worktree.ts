@@ -173,13 +173,23 @@ function removable(carnet: Carnet, space: Space): boolean {
   return strictlyInside(realPath(space.path), root);
 }
 
+// Whether its work goes into a checkout, the main one or a destination's.
+const appliedInto = (agent: Agent) => ['main', 'task'].includes(deliverOf(agent)?.target ?? '');
+
+// The ref of the destination it delivers to.
+function destinationRef(carnet: Carnet, agent: Agent): string | undefined {
+  if (deliverOf(agent)?.target !== 'task' || agent.job === null) return undefined;
+  const held = destinationOf(carnet.jobs.require(agent.session, agent.job));
+  return held && `refs/heads/${held.name}`;
+}
+
 /** Why closing a server's agent as committed would lose its work: none of it was applied. */
 export function unappliedWork(
   carnet: Carnet,
   agent: Agent,
   commit: string | undefined,
 ): string | undefined {
-  if (!guarded(carnet, agent) || !carnet.workspace || deliverOf(agent)?.target !== 'main') {
+  if (!guarded(carnet, agent) || !carnet.workspace || !appliedInto(agent)) {
     return undefined;
   }
   const applies = carnet.applies.ofAgent(agent.id);
@@ -203,11 +213,11 @@ export function releaseAgentWorktree(
   return `${said} (${left.map((space) => space.path).join(', ')})`;
 }
 
-// Once its work is committed on the main checkout, its worktrees hold nothing more: only a
+// Once its work is committed on its checkout, its worktrees hold nothing more: only a
 // worktree under the run directory goes, and a branch whose work is committed or that has none.
 function release(carnet: Carnet, agent: Agent, commit: string | undefined): string | undefined {
   const workspace = carnet.workspace;
-  if (!workspace || !agent.isolatedSpace || deliverOf(agent)?.target !== 'main') return undefined;
+  if (!workspace || !agent.isolatedSpace || !appliedInto(agent)) return undefined;
   const applies = carnet.applies.ofAgent(agent.id);
   const spaces = spacesOf(agent);
   if (spaces.some((space) => outsideCopy(carnet, 'the worktree', space.path))) {
@@ -234,6 +244,7 @@ function release(carnet: Carnet, agent: Agent, commit: string | undefined): stri
       | undefined;
     if (kept?.space && kept.workTree) trees.set(kept.space, kept.workTree);
   }
+  const into = destinationRef(carnet, agent);
   const said = spaces.flatMap((space) => {
     const committed = taken ? { tree: trees.get(space.path) } : undefined;
     const refusal = (path: string) => {
@@ -242,7 +253,7 @@ function release(carnet: Carnet, agent: Agent, commit: string | undefined): stri
       if (served && !reason) return undefined;
       return committed ? 'it holds more than what was committed' : reason;
     };
-    return releaseSpace(carnet, space, committed, refusal) ?? [];
+    return releaseSpace(carnet, space, committed, refusal, into) ?? [];
   });
   return said.join('; ') || undefined;
 }
@@ -258,6 +269,15 @@ function holds(carnet: Carnet, path: string, tree: string | undefined): boolean 
   }
 }
 
+function isAncestor(repo: string, commit: string, of: string): boolean {
+  try {
+    git(repo, ['merge-base', '--is-ancestor', commit, of]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // `committed` is given for an agent the server applied: the tree its commit took. `refusal` says why
 // the worktree at a path must stay.
 function releaseSpace(
@@ -265,6 +285,8 @@ function releaseSpace(
   space: Space,
   committed: { tree: string | undefined } | undefined,
   refusal: (path: string) => string | undefined,
+  // The destination: `git branch -d` only compares a branch with the main folder's.
+  into: string | undefined,
 ): string | undefined {
   const workspace = carnet.workspace!;
   const path = realPath(space.path);
@@ -283,7 +305,8 @@ function releaseSpace(
       tip === space.baseCommit &&
       git(repo, ['log', '-1', '--format=%ae', tip]).trim() === SNAPSHOT_EMAIL;
     const taken = git(repo, ['rev-parse', `${tip}^{tree}`]).trim() === committed?.tree;
-    git(repo, ['branch', taken || bare ? '-D' : '-d', branch]);
+    const held = into !== undefined && isAncestor(repo, tip, into);
+    git(repo, ['branch', taken || bare || held ? '-D' : '-d', branch]);
   };
   for (const repo of workspace.repos) {
     let tree: Worktree | undefined;
@@ -357,10 +380,10 @@ function aim(
 }
 
 // The destination's folder in this repo, which takes the branch first when it is new to the job.
-function aimedFolder(carnet: Carnet, session: string, target: Aim, repo: string) {
+function aimedFolder(carnet: Carnet, target: Aim, repo: string) {
   const taken = takeIn(carnet, destinationOf({ destination: target.data })!, [repo]);
   try {
-    const folder = destinationFolder(carnet, session, target.job, repo, taken.destination);
+    const folder = destinationFolder(carnet, repo, taken.destination);
     target.data = taken.destination;
     return {
       path: folder.path,
@@ -412,7 +435,6 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
       input.aim &&
       aimedFolder(
         carnet,
-        session,
         input.aim,
         worktreeRepo(carnet, session, input.name, input.kind, input.repo),
       );

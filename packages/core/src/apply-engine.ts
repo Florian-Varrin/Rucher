@@ -10,7 +10,7 @@ import type {
 } from '@rucher/protocol';
 import { type Agent, JOB_TARGET, kindWord, type ProviderData } from '@rucher/carnet';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
-import { processMatches, runAsync } from '@rucher/system';
+import { exists, processMatches, runAsync } from '@rucher/system';
 import {
   blockedCauses,
   commitRefusedLines,
@@ -549,7 +549,7 @@ export class ApplyEngine {
     const kept = this.kept(carnet, id);
     const blocked = kept.flatMap(({ data }) => (data.why ?? []) as ApplyBlock[]);
     const feedback = kept.map(({ data }) => data.feedback as string | undefined).find(Boolean);
-    const sides = kept.flatMap(({ data }) => this.provider.sides(data));
+    const sides = kept.flatMap(({ repo, data }) => this.provider.sides(data, repo));
     return sentBackMessage(blocked.length ? blocked : undefined, feedback, sides, merged);
   }
 
@@ -592,6 +592,7 @@ export class ApplyEngine {
     const written = kept.filter(({ data }) => data.written);
     if (!written.length || written.some(({ data }) => data.partial)) return false;
     for (const { repo, data } of written) {
+      if (await this.provider.lost(repo, data)) return false;
       if ((await this.provider.missing(repo, data)).length) return false;
     }
     return true;
@@ -855,7 +856,7 @@ export class ApplyEngine {
   // What the server takes back by itself must not be in the history: the next commit would undo it.
   private async requireUncommitted(carnet: Carnet, id: number): Promise<void> {
     for (const { repo, data } of this.kept(carnet, id)) {
-      if (!data.written) continue;
+      if (!data.written || (await this.provider.lost(repo, data))) continue;
       const files = await this.provider.committed(repo, data);
       if (files.length) {
         throw new RucherError(
@@ -976,7 +977,9 @@ export class ApplyEngine {
     const tag = tagOf(entry.id);
     try {
       refuseOutsideCopy(this.outside(carnet, agent, repos));
-      if ((await this.provider.repos(carnet, agent)).join('\0') !== repos.join('\0')) return false;
+      if ((await this.provider.repos(carnet, agent, repos)).join('\0') !== repos.join('\0')) {
+        return false;
+      }
       for (const repo of repos) {
         parts.push({ repo, ...(await this.provider.prepare(carnet, agent, repo, tag)) });
       }
@@ -1329,9 +1332,14 @@ export class ApplyEngine {
     if (refused) {
       return { done: false, blocked: holders.map((repo) => block(repo, 'target', [refused])) };
     }
+    // Nothing is left to take back in a folder that is gone.
+    const gone = new Set<ProviderData>();
+    for (const { repo, data } of kept) {
+      if (data.written && (await this.provider.lost(repo, data))) gone.add(data);
+    }
     const written = holders.flatMap((repo) => {
       const steps = kept.flatMap((one) =>
-        one.repo === repo && one.data.written ? [one.data] : [],
+        one.repo === repo && one.data.written && !gone.has(one.data) ? [one.data] : [],
       );
       return steps.length ? [{ repo, data: steps[0]!, steps }] : [];
     });
@@ -1340,6 +1348,7 @@ export class ApplyEngine {
         carnet.applies.unapplied(id, [], older);
         await this.discardTaken(carnet, [id, ...older]);
       }
+      if (gone.size) this.noteGone(carnet, id);
       return { done: true };
     }
     const repos = written.map(({ repo }) => repo);
@@ -1408,6 +1417,15 @@ export class ApplyEngine {
     }
   }
 
+  private noteGone(carnet: Carnet, id: number): void {
+    const agent = carnet.agents.byId(carnet.applies.agentId(id)!)!;
+    if (agent.status === 'closed') return;
+    carnet.agents.update(agent.session, agent.name, {
+      status: agent.status,
+      note: 'its folder is missing: nothing to take back',
+    });
+  }
+
   // Takes back unfinished writes, one repo's failure leaving the others to be done.
   private async restore(writes: readonly { repo: string; data: ProviderData; files: string[] }[]) {
     const left: ApplyBlock[] = [];
@@ -1460,7 +1478,7 @@ export class ApplyEngine {
       const targets = entry.repos.map(({ repo }) => repo);
       refuseOutsideCopy(this.refusedFor(carnet, id, targets));
       const repos =
-        entry.state === 'sent-back'
+        entry.state === 'sent-back' || targets.some((repo) => !exists(repo))
           ? await this.reposOf(carnet, carnet.agents.byId(agentId)!)
           : undefined;
       // A send back may have set it to work again meanwhile.
@@ -1619,6 +1637,14 @@ export class ApplyEngine {
         return { done: true, entries: [], kept: [], effects: [] };
       }
       if (input.byHand) {
+        const refused: ApplyBlock[] = [];
+        for (const { repo, entries } of stacks) {
+          const steps = entries.map(({ id }) => carnet.applies.providerData(id, repo)!);
+          await this.provider
+            .requireFolder(repo, steps)
+            .catch((error: unknown) => refused.push(refusal(repo, error)));
+        }
+        if (refused.length) return { done: false, blocked: refused };
         for (const repo of repos) this.markCommit(carnet, repo, {}, ids, 'made');
         marked = true;
         const none = new Map(repos.map((repo) => [repo, {}]));
@@ -1681,7 +1707,7 @@ export class ApplyEngine {
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
       const made = new Map<number, string>();
-      const added: MadeCommit[] = [];
+      const added: (MadeCommit & { ids: number[] })[] = [];
       for (const { repo, commits } of work) {
         try {
           for (const { step, message, ids: of } of commits) {
@@ -1702,6 +1728,7 @@ export class ApplyEngine {
               ref: plan.ref as string,
               hashes: await this.provider.between(repo, at, hash),
               jobs: of.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!.job),
+              ids: of,
             });
           }
         } catch (error) {
@@ -1757,7 +1784,7 @@ export class ApplyEngine {
     plans: ReadonlyMap<string, ProviderData>,
     commits: ReadonlyMap<number, string>,
     // What each commit added, where this process made it.
-    added?: readonly MadeCommit[],
+    added?: readonly (MadeCommit & { ids: number[] })[],
   ): Promise<CommitResult> {
     const carnet = this.carnetOf(ids[0]!);
     // Before anything that releases the repos: cut after it, the push is still asked.
@@ -1774,12 +1801,22 @@ export class ApplyEngine {
         kept.push(`${repo} still shows the commit as staged changes: ${(error as Error).message}`);
       }
     }
+    // By agent, whose work its destination does not hold: it stays applied, with its worktree.
+    const lacking = await this.lacking(carnet, ids, added);
     for (const id of ids) {
-      if (carnet.applies.get(id)!.state === 'applied') carnet.applies.move(id, 'committed');
+      const agentId = carnet.applies.agentId(id)!;
+      if (lacking.has(agentId)) {
+        const asked = askedCommit(carnet, id);
+        if (asked) setAskedCommit(carnet, id, { ...asked, behind: undefined });
+        const { name } = carnet.agents.byId(agentId)!;
+        const said = `${name}: kept applied, ${lacking.get(agentId)}`;
+        if (!kept.includes(said)) kept.push(said);
+      } else if (carnet.applies.get(id)!.state === 'applied') carnet.applies.move(id, 'committed');
     }
     const entries = ids.map((id) => carnet.applies.get(id)!);
     const latest = new Map(entries.map((entry) => [carnet.applies.agentId(entry.id)!, entry]));
     for (const [agentId, last] of latest) {
+      if (lacking.has(agentId)) continue;
       try {
         const hash = commits.get(last.id) ?? (await this.provider.head(last.repos[0]!.repo));
         const said = await this.close(carnet, agentId, last, hash.slice(0, 8), effects);
@@ -1848,6 +1885,27 @@ export class ApplyEngine {
       if (hashes.length) made.push({ repo, ref: plan.ref as string, hashes, jobs });
     }
     return made;
+  }
+
+  private async lacking(
+    carnet: Carnet,
+    ids: readonly number[],
+    added: readonly { repo: string; ids: number[] }[] = [],
+  ): Promise<Map<number, string>> {
+    const found = new Map<number, string>();
+    const repos = ids.flatMap((id) => carnet.applies.get(id)!.repos.map(({ repo }) => repo));
+    for (const repo of new Set(repos)) {
+      const stack = carnet.applies.repo(repo).stack.filter(({ id }) => ids.includes(id));
+      const steps = stack.map(({ id }) => carnet.applies.providerData(id, repo)!);
+      const said = await this.provider.lacking(repo, steps);
+      const fresh = new Set(added.filter((one) => one.repo === repo).flatMap((one) => one.ids));
+      for (const [at, why] of said.entries()) {
+        // Just committed from its change: what a hook did to it there is the repo's choice.
+        if (why && !fresh.has(stack[at]!.id))
+          found.set(carnet.applies.agentId(stack[at]!.id)!, why);
+      }
+    }
+    return found;
   }
 
   // Closes an agent whose work is all committed, and takes back its spaces.
@@ -2152,7 +2210,7 @@ export class ApplyEngine {
         | string
         | undefined;
       refuseOutsideCopy(this.outside(carnet, agent, repos));
-      const found = await this.provider.repos(carnet, agent);
+      const found = await this.provider.repos(carnet, agent, repos);
       if (found.join('\0') !== repos.join('\0')) {
         throw new ApplyRefusal(['Its worktrees are not those it was queued with: apply it again']);
       }

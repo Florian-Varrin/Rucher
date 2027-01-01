@@ -10,6 +10,7 @@ import {
   makeFixture,
   mark,
   put,
+  SESSION,
   status,
 } from '../../core/tests/apply-fixture.ts';
 import { startServer } from '../src/index.ts';
@@ -98,3 +99,31 @@ export const AFTER = `"$REAL" "$@"; ${KILL}`;
 // The second time the command runs.
 export const second = (then: string) =>
   `if [ -e "$HOME/seen" ]; then ${then}; else touch "$HOME/seen"; fi`;
+
+/** An apply queued for a job's destination, beside the main folder's own work. */
+export async function toDestination() {
+  const f = makeFixture(['api'], undefined, true);
+  fixtures.push(f);
+  mark(f.repo, 'user.txt', 3, 'USER');
+  const carnet = f.store.workspace('shop');
+  const w = carnet.agents.create(SESSION, {
+    name: 'one',
+    task: 'one task',
+    kind: 'implement',
+    cold: true,
+    mission: 'm',
+    destination: { name: 'feature/cart', from: 'main' },
+  }).agent.isolatedSpace!;
+  mark(w, 'mod.txt', 3, 'A');
+  put(w, 'new', 'n\n');
+  const [queued] = await f.queue('one');
+  const main = () => ({
+    head: git(f.repo, 'rev-parse', 'HEAD'),
+    files: files(f.repo),
+    index: indexBytes(f.repo).toString('latin1'),
+  });
+  status(f.repo);
+  const folder = queued!.repos[0]!.repo;
+  expect(folder).not.toBe(f.repo);
+  return { f, carnet, folder, entry: queued!.id, main, mainBefore: main() };
+}

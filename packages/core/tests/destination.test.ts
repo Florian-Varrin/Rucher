@@ -231,7 +231,7 @@ test('a branch checked out in the main folder is used there', () => {
   const agent = f.launch('one', { destination: { name: 'main' } });
   expect(read(agent.isolatedSpace!, 'mine.txt')).toBe('mine\n');
   expect(f.folders()).toHaveLength(2);
-  const found = destinationFolder(f.carnet, SESSION, undefined, f.repo, {
+  const found = destinationFolder(f.carnet, f.repo, {
     name: 'main',
     starts: {},
   });
@@ -280,9 +280,12 @@ test('applied work left in a folder that left the branch stops everything', () =
   const folder = f.folderOf('feature/cart')!;
   put(folder, 'applied.txt', 'applied\n');
   git(folder, 'checkout', '-q', '-b', 'elsewhere');
-  vi.spyOn(f.carnet.applies, 'ofJob').mockReturnValue([
-    { state: 'applied', repos: [{ repo: folder }] } as never,
+  const { applies } = f.carnet;
+  vi.spyOn(applies, 'status').mockReturnValue([
+    { repo: folder, queue: [], stack: [{ id: 1, agent: 'one', state: 'applied' }] } as never,
   ]);
+  vi.spyOn(applies, 'providerData').mockReturnValue({ ref: 'refs/heads/feature/cart' });
+  vi.spyOn(applies, 'agentId').mockReturnValue(f.carnet.agents.get(SESSION, 'one')!.id);
   expect(() => f.launch('two', { job })).toThrow('which left feature/cart');
   expect(f.folderOf('feature/cart')).toBeUndefined();
   expect(f.folders()).toHaveLength(3);

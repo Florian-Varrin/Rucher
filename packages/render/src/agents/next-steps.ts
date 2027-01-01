@@ -467,7 +467,7 @@ function stepsText(input: NextStepsInput): string | undefined {
       asked = true;
       parts.push(askText(gesture, agent, input));
       parts.push(...optionsBlock(input, input.applicable, step, own));
-      if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target === 'main') {
+      if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target !== 'own') {
         parts.push(part('apply', 'now', server) ?? '');
       }
     }

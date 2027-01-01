@@ -1,6 +1,7 @@
-import type { Agent, ProviderData } from '@rucher/carnet';
-import type { ApplyEntry } from '@rucher/protocol';
-import { exists, processStart, realPath } from '@rucher/system';
+import { type Agent, deliverOf, type ProviderData } from '@rucher/carnet';
+import { type ApplyEntry, RucherError } from '@rucher/protocol';
+import { exists, processStart, readFile, realPath, writeFile } from '@rucher/system';
+import { join } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type ApplyProvider,
@@ -11,6 +12,8 @@ import {
 import type { Carnet } from '../carnet.ts';
 import { extractSection, readReport } from '../report.ts';
 import { type Change, type Entry, fields, Git, linesOf } from './apply-git.ts';
+import { type Destination, destinationFolder, destinationOf } from './destination.ts';
+import { listWorktrees } from './git-clean.ts';
 import { followed, pushCommit } from './git-push.ts';
 
 const spaceSchema = z.object({
@@ -53,6 +56,10 @@ const dataSchema = z.looseObject({
   base: z.string().optional(),
   branch: z.string().optional(),
   space: z.string().optional(),
+  // The destination branch the folder has to be on.
+  ref: z.string().optional(),
+  // What tells that folder from one made again at its path.
+  folder: z.string().optional(),
   // The tree of the agent's work, which outlives its commit.
   workTree: z.string().optional(),
   // The folder of refs that keeps those commits.
@@ -76,6 +83,10 @@ const planSchema = z.looseObject({
   ref: z.string(),
   tag: z.string(),
   stashes: z.array(z.string()),
+  destination: z.boolean().optional(),
+  // Of that folder, and the repo's own, which outlives it.
+  folder: z.string().optional(),
+  common: z.string().optional(),
 });
 type Plan = z.infer<typeof planSchema>;
 
@@ -84,6 +95,40 @@ const actionOf = (tag: string) => `rucher-commit ${tag}`;
 
 const REF_NAMES = ['before', 'after', 'work'] as const;
 const GITLINK = '160000';
+
+const branchName = (ref: string) => ref.replace('refs/heads/', '');
+
+// The branch a stash says it was made on.
+const STASHED_ON = /^(?:WIP on|On) ([^:]+):/;
+
+const offDestination = (repo: string, ref: string) =>
+  new ApplyRefusal([
+    `${repo} is no longer on the destination ${branchName(ref)}: check it out there again`,
+  ]);
+
+const lostFolder = (repo: string) =>
+  new ApplyRefusal([
+    `${repo} is missing, or was made again without what was applied there: take that work back, then apply it again`,
+  ]);
+
+// Kept in git's own folder for it, which goes with the folder.
+async function stampFile(git: Git): Promise<string> {
+  return join(await git.text(['rev-parse', '--absolute-git-dir']), 'rucher-folder');
+}
+
+async function stampFolder(git: Git): Promise<string> {
+  const file = await stampFile(git);
+  if (!exists(file)) writeFile(file, Math.random().toString(36).slice(2, 10));
+  return readFile(file);
+}
+
+function destinationFor(carnet: Carnet, agent: Agent): Destination | undefined {
+  if (deliverOf(agent)?.target !== 'task') return undefined;
+  const held =
+    agent.job === null ? undefined : destinationOf(carnet.jobs.require(agent.session, agent.job));
+  if (!held) throw new ApplyRefusal([`The job of ${agent.name} has no destination`]);
+  return held;
+}
 
 const same = (a: Entry | undefined, b: Entry | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.mode === b.mode && a.oid === b.oid);
@@ -116,10 +161,33 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     return [own, ...spaces];
   }
 
-  // The top level of the workspace repo a worktree belongs to.
-  async function targetOf(carnet: Carnet, space: string): Promise<string> {
+  // The folder the work of a worktree goes into: the top level of its workspace repo, or the one
+  // holding the destination.
+  async function targetOf(carnet: Carnet, agent: Agent, space: string): Promise<string> {
+    const { top, repo } = await checkoutOf(carnet, space);
+    const held = destinationFor(carnet, agent);
+    if (!held) return top;
+    if (!held.starts[repo]) {
+      throw new ApplyRefusal([`The job has not taken its destination ${held.name} in ${repo}`]);
+    }
+    try {
+      return destinationFolder(carnet, repo, held).path;
+    } catch (error) {
+      if (error instanceof RucherError) throw new ApplyRefusal([error.message]);
+      throw error;
+    }
+  }
+
+  // A folder removed by hand is made again at its path.
+  async function requireOn(git: Git, { name }: Destination): Promise<void> {
+    const ref = `refs/heads/${name}`;
+    if (exists(git.path) && (await git.headRef()) !== ref) throw offDestination(git.path, ref);
+  }
+
+  // The top level of the workspace repo a worktree belongs to, and that repo.
+  async function checkoutOf(carnet: Carnet, space: string) {
     const common = await open(space).commonDirectory();
-    const found = new Map<string, boolean>();
+    const found = new Map<string, { main: boolean; repo: string }>();
     for (const { path } of carnet.workspace?.repos ?? []) {
       let top: string;
       let main: boolean;
@@ -133,11 +201,11 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         if (error instanceof ApplyRefusal) continue;
         throw error;
       }
-      if (top !== realPath(space)) found.set(top, main);
+      if (top !== realPath(space)) found.set(top, { main, repo: path });
     }
-    const mains = [...found].filter(([, main]) => main);
+    const mains = [...found].filter(([, { main }]) => main);
     const [target, ...others] = mains.length ? mains : [...found];
-    if (target && !others.length) return target[0];
+    if (target && !others.length) return { top: target[0], repo: target[1].repo };
     throw new ApplyRefusal([
       target
         ? `${space} could go into several repos of the workspace: ${[...found.keys()].join(', ')}`
@@ -148,7 +216,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   async function targets(carnet: Carnet, agent: Agent): Promise<Map<string, Space>> {
     const found = new Map<string, Space>();
     for (const space of spacesOf(agent)) {
-      const target = await targetOf(carnet, space.path);
+      const target = await targetOf(carnet, agent, space.path);
       if (found.has(target)) {
         throw new ApplyRefusal([`${agent.name} has two worktrees of ${target}`]);
       }
@@ -287,6 +355,18 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     missed: string[];
   }
 
+  // What an apply kept for this worktree, under whichever folder it went into.
+  function dataFor(carnet: Carnet, { id, repos }: ApplyEntry, space: string) {
+    let unread = false;
+    for (const { repo } of repos) {
+      const raw = carnet.applies.providerData(id, repo);
+      const data = dataSchema.safeParse(raw).data;
+      if (data?.space === space) return { found: { repo, raw: raw!, data }, unread };
+      unread ||= !data;
+    }
+    return { found: undefined, unread };
+  }
+
   // Where the merge starts: once applied, what that apply took, so only what changed since comes.
   async function mergeBase(
     git: Git,
@@ -300,13 +380,17 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     let last: Data | undefined;
     let lastId: number | undefined;
     const stack: number[] = [];
-    for (const { id, state } of applies) {
+    const gone = new Set<number>();
+    for (const apply of applies) {
+      const { id, state } = apply;
       if (state !== 'applied' && state !== 'committed') continue;
       stack.push(id);
-      const data = dataSchema.safeParse(carnet.applies.providerData(id, repo)).data;
+      const { found } = dataFor(carnet, apply, space.path);
+      if (!found) continue;
+      if (state === 'applied' && (await lost(found.repo, found.raw))) gone.add(id);
       // Another base: its space was handed the repo's state since.
-      if (data?.work && data.base === base && data.space === space.path) {
-        last = data;
+      else if (found.repo === repo && found.data.work && found.data.base === base) {
+        last = found.data;
         lastId = id;
       }
     }
@@ -322,15 +406,18 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       );
       from = await git.commit(tree, base);
     }
-    const taken = applies.filter(({ id, state }) => state === 'unapplied' && rests.includes(id));
-    return { stack, ...(await withoutTaken(git, carnet, repo, from, rests, taken)) };
+    // Taken back, or gone with its folder: this one brings it again.
+    const taken = applies.filter(
+      ({ id, state }) => rests.includes(id) && (state === 'unapplied' || gone.has(id)),
+    );
+    return { stack, ...(await withoutTaken(git, carnet, space.path, from, rests, taken)) };
   }
 
   // Leaves out of `from` what was taken back since, which the merge then brings again.
   async function withoutTaken(
     git: Git,
     carnet: Carnet,
-    repo: string,
+    space: string,
     start: string,
     rests: readonly number[],
     taken: readonly ApplyEntry[],
@@ -339,15 +426,18 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     const missed = new Set<string>();
     const kept = new Set(rests);
     const brought = new Set<number>();
-    for (const { id, repos } of taken.toReversed()) {
-      const raw = carnet.applies.providerData(id, repo);
-      if (!raw) {
+    for (const apply of taken.toReversed()) {
+      const { id } = apply;
+      const { found, unread } = dataFor(carnet, apply, space);
+      const data = found?.data;
+      // It never was of this worktree.
+      if (!data && !unread) {
         kept.delete(id);
         continue;
       }
-      const data = dataSchema.parse(raw);
-      if (!(await exist(git, data.before)) || !(await exist(git, data.after))) {
-        for (const path of repos.find((one) => one.repo === repo)!.files) missed.add(path);
+      if (!data || !(await exist(git, data.before)) || !(await exist(git, data.after))) {
+        const repos = apply.repos.filter((one) => !found || one.repo === found.repo);
+        for (const path of repos.flatMap((one) => one.files)) missed.add(path);
         continue;
       }
       const changes = await git.changes(data.before, data.after);
@@ -377,8 +467,93 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     return { from, rests: [...kept], brought: [...brought], missed: [...missed] };
   }
 
+  async function stampedAs(repo: string, folder: string | undefined): Promise<boolean> {
+    try {
+      const file = await stampFile(open(repo));
+      return exists(file) && readFile(file) === folder;
+    } catch (error) {
+      if (error instanceof ApplyRefusal) return false;
+      throw error;
+    }
+  }
+
+  async function lost(repo: string, raw: ProviderData): Promise<boolean> {
+    const { ref, folder } = dataSchema.parse(raw);
+    if (!ref) return false;
+    return !exists(repo) || !(await stampedAs(repo, folder));
+  }
+
+  // A commit is never taken off a branch that a folder was made from since.
+  async function madeAgain(repo: string, plan: Plan): Promise<boolean> {
+    if (exists(repo)) return !(await stampedAs(repo, plan.folder));
+    return listWorktrees(plan.common!).some(
+      (tree) => tree.branch === branchName(plan.ref) && exists(tree.path),
+    );
+  }
+
+  async function requireFolder(repo: string, steps: CommitStep): Promise<void> {
+    for (const raw of steps) {
+      const { ref } = dataSchema.parse(raw);
+      if (!ref) continue;
+      if (await lost(repo, raw)) throw lostFolder(repo);
+      if ((await open(repo).headRef()) !== ref) throw offDestination(repo, ref);
+    }
+  }
+
+  // Branches the other folders of the repo are on.
+  function heldElsewhere(repo: string): Set<string | undefined> {
+    const here = realPath(repo);
+    return new Set(
+      listWorktrees(repo)
+        .filter((tree) => !exists(tree.path) || realPath(tree.path) !== here)
+        .map((tree) => tree.branch),
+    );
+  }
+
   return {
+    lost,
+    requireFolder,
+
+    async lacking(repo, steps) {
+      const found: (string | undefined)[] = steps.map(() => undefined);
+      // Paths a later step has the say on.
+      const later = new Set<string>();
+      for (let at = steps.length - 1; at >= 0; at -= 1) {
+        const { ref, base, work, before, after } = dataSchema.parse(steps[at]);
+        if (!ref || !base || !work) continue;
+        if (!exists(repo)) {
+          found[at] = `${repo} is missing, so ${branchName(ref)} cannot be checked`;
+          continue;
+        }
+        const git = open(repo);
+        const changes = await git.changes(base, work);
+        const paths = changes.map((c) => c.path).filter((path) => !later.has(path));
+        let files = paths;
+        if (await exist(git, ref)) {
+          const merged = await git.merge(base, ref, work);
+          // Where both changed the same lines, what was committed is a choice made there.
+          const chosen = new Set(merged.conflict?.files);
+          const there = await git.entries(ref, paths);
+          const added = await git.entries(merged.tree, paths);
+          // A hook may have formatted part of the change away: some of it is enough.
+          const taken = await git.entries((await git.merge(work, ref, base)).tree, paths);
+          files = paths.filter(
+            (path) =>
+              !chosen.has(path) &&
+              !same(there.get(path), added.get(path)) &&
+              same(there.get(path), taken.get(path)),
+          );
+        }
+        if (files.length) {
+          found[at] = `${branchName(ref)} does not hold its change to ${files.join(', ')}`;
+        }
+        for (const { path } of [...changes, ...(await git.changes(before, after))]) later.add(path);
+      }
+      return found;
+    },
+
     async planCommit(repo, steps) {
+      await requireFolder(repo, steps.flat());
       const git = open(repo);
       await git.requireVersion();
       await git.unmerged();
@@ -386,7 +561,19 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       await git.indexLocked();
       const head = await git.text(['rev-parse', '--verify', 'HEAD^{commit}']);
       const tag = Math.random().toString(36).slice(2, 10);
-      const data: Plan = { head, ref: await git.headRef(), tag, stashes: await git.stashes() };
+      const aimed = steps
+        .flat()
+        .map((raw) => dataSchema.parse(raw))
+        .find(({ ref }) => ref);
+      const data: Plan = {
+        head,
+        ref: await git.headRef(),
+        tag,
+        stashes: await git.stashes(),
+        ...(aimed
+          ? { destination: true, folder: aimed.folder, common: await git.commonDirectory() }
+          : {}),
+      };
       let commit = head;
       let staged = await git.commit(await git.indexTree(), head);
       for (const step of steps) {
@@ -445,7 +632,26 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       }
       const made = await tip();
       if ((await git.headRef()) !== plan.ref || made === at || !(await git.isAncestor(at, made))) {
-        throw new ApplyRefusal([`A hook of ${repo} switched branches or moved ${plan.ref}`]);
+        const lines = [`A hook of ${repo} switched branches or moved ${plan.ref}`];
+        const stray =
+          made === at
+            ? (await git.reflog('HEAD')).find(
+                ({ commit, subject }) =>
+                  commit !== plan.head && subject.startsWith(`${actionOf(plan.tag)}:`),
+              )?.commit
+            : undefined;
+        if (stray) {
+          const named = await git.text([
+            'for-each-ref',
+            '--contains',
+            stray,
+            '--format=%(refname:short)',
+            'refs/heads',
+          ]);
+          const on = linesOf(named).join(', ') || 'no branch';
+          lines.push(`The commit ${stray.slice(0, 8)} landed on ${on}, where it stays`);
+        }
+        throw new ApplyRefusal(lines);
       }
       // What a hook added on top of the plan, where the checkout held more than the plan.
       const users = new Set(await paths(next.commit, before));
@@ -473,9 +679,30 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     push: (repo, ask, signal) => pushCommit(repo, env, ask, signal),
 
     async uncommit(repo, raw) {
-      const git = open(repo);
       const plan = planSchema.parse(raw);
-      const stashed = (await git.stashes()).filter((line) => !plan.stashes.includes(line));
+      if (plan.destination && (await madeAgain(repo, plan))) {
+        return [
+          `A folder was made again from ${branchName(plan.ref)}: what was committed on it stays`,
+        ];
+      }
+      const there = exists(repo);
+      const git = open(!there && plan.destination ? plan.common! : repo);
+      const stashed: string[] = [];
+      // The list is shared by all folders of the repo.
+      const elsewhere = plan.destination && there ? heldElsewhere(repo) : undefined;
+      // git lists none without a folder.
+      for (const line of await git.stashes().catch((error) => {
+        if (there) throw error;
+        return [];
+      })) {
+        if (plan.stashes.includes(line)) continue;
+        if (elsewhere) {
+          const said = await git.text(['log', '-1', '--format=%s', line.split(' ')[0]!]);
+          const on = STASHED_ON.exec(said)?.[1];
+          if (on && elsewhere.has(on)) continue;
+        }
+        stashed.push(line);
+      }
       const left = stashed.length
         ? [`New stashes in ${repo}, which may hold edits a hook set aside`, ...stashed]
         : [];
@@ -507,8 +734,10 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     },
 
     async syncIndex(repo, raw) {
-      const git = open(repo);
       const plan = planSchema.parse(raw);
+      // The index that held it is gone.
+      if (plan.destination && (!exists(repo) || !(await stampedAs(repo, plan.folder)))) return;
+      const git = open(repo);
       let last: string | undefined;
       // The reflog also names commits that were undone.
       for (const commit of await madeBy(git, plan)) {
@@ -545,13 +774,20 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       return (await tree(await git.snapshot())) === (await tree(work));
     },
 
-    async repos(carnet, agent) {
+    async repos(carnet, agent, queued = []) {
+      // Checked first: reading the targets gives a branch no folder holds a new one.
+      const held = destinationFor(carnet, agent);
+      for (const repo of held ? queued : []) await requireOn(open(repo), held!);
       return [...(await targets(carnet, agent)).keys()].sort();
     },
 
     async prepare(carnet, agent, repo, tag, anyway) {
       const git = open(repo);
       await git.requireVersion();
+      const held = destinationFor(carnet, agent);
+      const ref = held && `refs/heads/${held.name}`;
+      // Before the targets, which would give the branch another folder.
+      if (held) await requireOn(git, held);
       const space = (await targets(carnet, agent)).get(repo);
       if (!space) throw new ApplyRefusal([`${agent.name} no longer has a worktree of ${repo}`]);
       if (
@@ -587,6 +823,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         space: space.path,
         refs: `refs/rucher/apply/${tag}`,
         ...(branch ? { branch } : {}),
+        ...(ref ? { ref, folder: await stampFolder(git) } : {}),
       };
       let conflict = merged.conflict ?? (await leftMarkers(git, data, space.markers));
       let unmarked: string[] = [];
@@ -663,27 +900,33 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       const data = dataSchema.parse(raw);
       const changes = await git.changes(data.before, data.after);
       const paths = changes.map((change) => change.path);
-      const head = await git.text(['rev-parse', '--verify', 'HEAD^{commit}']);
-      // HEAD without the change: it differs from HEAD only where HEAD holds some of it.
-      const without = await git.merge(data.after, head, data.before);
-      const there = await git.entries(head, paths);
-      const left = await git.entries(without.tree, paths);
-      const failed = new Set(without.conflict?.files);
-      return changes
-        .filter(({ path, from, to }) => {
+      const heads = [await git.text(['rev-parse', '--verify', 'HEAD^{commit}'])];
+      // The folder may have left the destination since its change was committed there.
+      if (data.ref && (await exist(git, data.ref))) {
+        heads.push(await git.text(['rev-parse', '--verify', `${data.ref}^{commit}`]));
+      }
+      const held = new Set<string>();
+      for (const head of new Set(heads)) {
+        // The head without the change: it differs from it only where it holds some of it.
+        const without = await git.merge(data.after, head, data.before);
+        const there = await git.entries(head, paths);
+        const left = await git.entries(without.tree, paths);
+        const failed = new Set(without.conflict?.files);
+        for (const { path, from, to } of changes) {
           const now = there.get(path);
-          if (same(now, from)) return false;
-          if (same(now, to)) return true;
+          if (same(now, from)) continue;
           // An untracked file of the user's that the change edits.
-          if (!now && from && to) return false;
-          return failed.has(path) || !same(left.get(path), now);
-        })
-        .map((change) => change.path);
+          if (!same(now, to) && !now && from && to) continue;
+          if (same(now, to) || failed.has(path) || !same(left.get(path), now)) held.add(path);
+        }
+      }
+      return paths.filter((path) => held.has(path));
     },
 
     async moved(repo, raw) {
       const git = open(repo);
       const data = dataSchema.parse(raw);
+      if (data.ref && (await git.headRef()) !== data.ref) return true;
       const changes = await git.changes(data.before, data.after);
       if (occupied(git, changes).length) return true;
       const now = await git.snapshot(changes.filter((c) => c.from).map((c) => c.path));
@@ -699,6 +942,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     differing,
 
     async restore(repo, raw) {
+      if (await lost(repo, raw)) return { left: [], rebuilt: [], reverted: 0 };
       const git = open(repo);
       const data = dataSchema.parse(raw);
       const changes = await git.changes(data.before, data.after);
@@ -761,12 +1005,16 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         .map((c) => c.path);
     },
 
-    sides(raw) {
-      const { space, base, before, work, unmarked = [], untouched = {} } = dataSchema.parse(raw);
+    sides(raw, repo) {
+      const data = dataSchema.parse(raw);
+      const { ref, space, base, before, work, unmarked = [], untouched = {} } = data;
       if (!space || !base || !work) return [];
       const lines = [
         `In ${space}, \`git diff ${base} ${work}\` is what the agent changed and \`git diff ${base} ${before}\` what the repo did meanwhile.`,
       ];
+      if (ref && !exists(repo)) {
+        lines.push(`The folder ${repo} is missing: nothing was left there to take back.`);
+      }
       const versions = {
         ...Object.fromEntries(unmarked.map((path) => [path, work])),
         ...untouched,
@@ -876,6 +1124,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     },
 
     async discard(repo, raw) {
+      // They may then hold the only copy of the work.
+      if (await lost(repo, raw)) return;
       const git = open(repo);
       const { refs } = dataSchema.parse(raw);
       // A ref that stays only keeps objects alive.

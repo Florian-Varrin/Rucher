@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
@@ -23,6 +23,7 @@ import {
   runKilled,
   serverStart,
   stacked,
+  toDestination,
 } from './apply-recovery-fixture.ts';
 
 // Real repos and processes: slow beside the other suites.
@@ -215,4 +216,53 @@ test.each([
     // Only those of the entry still stacked.
     expect(applyRefs(f.repo)).toHaveLength(3);
   }
+});
+
+test.each([
+  ['during the write', PART, 'run'],
+  ['during the commit', at(' commit -q -F ', AFTER), 'commit'],
+])(
+  'a server stopped %s on a destination leaves the main folder alone',
+  async (_, script, during) => {
+    const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+    const written = during === 'commit';
+    if (written) await f.engine.run(entry);
+    const before = {
+      files: files(folder),
+      status: status(folder),
+      head: git(folder, 'rev-parse', 'HEAD'),
+    };
+    runKilled(f, script, ...(written ? ['commit', SESSION] : [String(entry)]));
+    expect(carnet.applies.locks()).toMatchObject([{ repo: folder }]);
+
+    await serverStart(f);
+
+    expect(files(folder)).toEqual(before.files);
+    expect(status(folder)).toBe(before.status);
+    expect(git(folder, 'rev-parse', 'HEAD')).toBe(before.head);
+    expect(carnet.applies.locks()).toEqual([]);
+    expect(carnet.applies.get(entry)!.state).toBe(written ? 'applied' : 'blocked');
+    expect(main()).toEqual(mainBefore);
+  },
+);
+
+test('a folder removed after a cut commit loses no work', async () => {
+  const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+  await f.engine.run(entry);
+  const tip = () => git(f.repo, 'rev-parse', 'feature/cart');
+  const start = tip();
+  runKilled(f, at(' commit -q -F ', AFTER), 'commit', SESSION);
+  expect(tip()).not.toBe(start);
+  rmSync(folder, { recursive: true, force: true });
+
+  await serverStart(f);
+
+  expect(tip()).toBe(start);
+  expect(carnet.applies.locks()).toEqual([]);
+  const engine = f.newEngine();
+  expect(await engine.unapply(SESSION, 'one')).toMatchObject({ done: true });
+  expect(await f.apply('one')).toMatchObject({ state: 'applied' });
+  expect(await engine.commit(SESSION)).toMatchObject({ done: true });
+  expect(git(f.repo, 'show', 'feature/cart:mod.txt')).toContain('line 3 A');
+  expect(main()).toEqual(mainBefore);
 });
