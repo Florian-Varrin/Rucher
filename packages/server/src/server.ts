@@ -63,6 +63,7 @@ import {
   decideResultData,
   definitions,
   discussionContexts,
+  type EditorCatalogue,
   type EnqueueMainContextInput,
   findingsData,
   injectedContext,
@@ -70,7 +71,6 @@ import {
   kindsListData,
   presetsListData,
   launchFixes,
-  kindsShowData,
   launchProposalView,
   launchedContext,
   laterContext,
@@ -2334,8 +2334,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
-    'kinds.show': (params: { workspace?: string; name: string }) =>
-      kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
     'ref.add': (params: { session: string; path: string; agent?: string }) => {
       absolutePath(params.path);
       const { carnet, session } = runners.resolve(params.session);
@@ -2521,7 +2519,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     ...definitionHandlers(env),
     ...settingsHandlers(),
-    ...presetHandlers(),
+    ...presetHandlers(
+      env,
+      () =>
+        Object.fromEntries(
+          runners.harnesses().map((harness) => [
+            harness.id,
+            {
+              models: harness.models,
+              efforts: (model: string) =>
+                harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
+            },
+          ]),
+        ) as Partial<Record<string, EditorCatalogue>>,
+    ),
     ...instructionHandlers(),
     ...harnessLoginHandlers({
       of: (id) => runners.held(id),

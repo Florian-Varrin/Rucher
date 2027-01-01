@@ -105,7 +105,14 @@ export {
   reportSummaryData,
   runStepData,
 } from './agent-data.ts';
-export { kindsListData, presetsListData, kindsShowData } from './catalog-data.ts';
+export {
+  kindsListData,
+  presetsListData,
+  kindsShowData,
+  presetsShowData,
+  presetSources,
+} from './catalog-data.ts';
+export { editorRunChoices, type EditorCatalogue } from './editor-choices.ts';
 export {
   type LaunchHost,
   type LaunchSuggestInput,
@@ -536,13 +543,23 @@ export {
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
   checkDraft,
+  checkPresetDraft,
+  chooseOriginal,
+  choosePresetOriginal,
   customizeDefinition,
+  customizePreset,
   deleteDefinition,
+  deletePreset,
   type DefinitionDraft,
   type DefinitionProblem,
   type DeletedDefinition,
   type EditableLayer,
+  originalState,
+  presetWarnings,
+  renameDefinition,
+  renamePreset,
   saveDefinition,
+  savePreset,
   type SavedDefinition,
 } from './definition-files.ts';
 export {

@@ -434,6 +434,108 @@ test('a typed launch is kept whole as the human’s message, before what it star
   expect((await read(again.client)).line).toEqual(before.line);
 });
 
+test('the preset editor customizes, follows an untouched text, and settles a changed original', async () => {
+  const { client, preset } = await boot();
+  preset('study', '---\nkind: research\nmode: cold\n---\nFirst text.\n');
+  const customized = await client.request('presets.customize', {
+    workspace: 'shop',
+    name: 'study',
+    layer: 'workspace',
+  });
+  expect(customized).toMatchObject({ name: 'study', layer: 'workspace', created: true });
+  const shown = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(shown.file).toEqual({ extends: 'study', fields: {}, body: '' });
+  expect(shown.sources).toMatchObject({ kind: 'study', text: 'study' });
+  expect(shown.choices.starts).toEqual([
+    { value: 'fork', label: 'Fork' },
+    { value: 'cold', label: 'Cold' },
+  ]);
+
+  preset('study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
+  const followed = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(followed.preset?.text).toBe('Second text.');
+  expect(followed.originalChanged).toBe(false);
+
+  await client.request('presets.save', {
+    workspace: 'shop',
+    layer: 'workspace',
+    name: 'study',
+    extends: 'study',
+    fields: {},
+    body: 'Mine.',
+  });
+  preset('study', '---\nkind: research\nmode: cold\n---\nThird text.\n');
+  const flagged = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(flagged.originalChanged).toBe(true);
+  expect(flagged.differences).toEqual({ before: 'Second text.', after: 'Third text.' });
+
+  const kept = await client.request('presets.original', {
+    workspace: 'shop',
+    name: 'study',
+    choice: 'keep',
+  });
+  expect(kept.preset?.text).toBe('Mine.');
+  expect(kept.originalChanged).toBe(false);
+
+  preset('study', '---\nkind: research\nmode: cold\n---\nFourth text.\n');
+  const taken = await client.request('presets.original', {
+    workspace: 'shop',
+    name: 'study',
+    choice: 'take',
+  });
+  expect(taken.preset?.text).toBe('Fourth text.');
+  expect(taken.file?.body).toBe('');
+});
+
+test('a fork preset on another model is flagged, and a preset can be renamed or deleted', async () => {
+  const { client } = await boot();
+  await client.request('presets.save', {
+    workspace: 'shop',
+    layer: 'workspace',
+    name: 'study',
+    fields: { kind: 'research', mode: 'fork', run: { model: 'opus' } },
+    body: '',
+  });
+  const shown = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(shown.warnings.join('\n')).toMatch(/fork keeps the session's harness and model/);
+  const unsaved = await client.request('presets.check', {
+    workspace: 'shop',
+    draft: {
+      layer: 'workspace',
+      name: 'draft',
+      fields: { kind: 'research', mode: 'fork', run: { model: 'opus' } },
+      body: '',
+    },
+  });
+  expect(unsaved.warnings.join('\n')).toMatch(/fork keeps the session's harness and model/);
+  const checked = await client.request('presets.check', {
+    workspace: 'shop',
+    draft: {
+      layer: 'workspace',
+      name: 'study',
+      fields: { kind: 'research', mode: 'cold' },
+      body: 'Read.',
+    },
+  });
+  expect(checked.preview).toContain('kind: research');
+  expect(checked.problems).toEqual([]);
+  expect(checked.warnings.join('\n')).not.toMatch(/fork keeps the session's harness and model/);
+
+  const renamed = await client.request('presets.rename', {
+    workspace: 'shop',
+    name: 'study',
+    to: 'notes',
+    layer: 'workspace',
+  });
+  expect(renamed.name).toBe('notes');
+  expect(
+    await client.request('presets.delete', { workspace: 'shop', name: 'notes' }),
+  ).toMatchObject({
+    name: 'notes',
+    layer: 'workspace',
+  });
+});
+
 test('two typed launches keep a message each, and a refused one adds none', async () => {
   const { client, session } = await boot();
   const launch = (preset: string, message: string) =>

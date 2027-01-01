@@ -5,11 +5,26 @@ import { requireKind } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import {
   checkDraft,
+  checkPresetDraft,
+  chooseOriginal,
+  choosePresetOriginal,
+  createWorkspace,
   customizeDefinition,
+  customizePreset,
   definitions,
+  deletePreset,
+  dropWorkspace,
   kindsListData,
   kindsShowData,
+  loadWorkspace,
+  openWorkspaceCarnet,
+  originalState,
+  presetsShowData,
+  renameDefinition,
+  renamePreset,
+  renameWorkspace,
   saveDefinition,
+  savePreset,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -270,4 +285,505 @@ test('a cyclic base is left out of the draft, and an invalid row keeps its decla
     (kind) => kind.name === 'bad',
   );
   expect(row).toMatchObject({ extends: 'review' });
+});
+
+function writeKind(folder: string, name: string, text: string) {
+  mkdirSync(join(folder, 'kinds'), { recursive: true });
+  writeFileSync(join(folder, 'kinds', `${name}.md`), text);
+}
+
+function writePreset(folder: string, name: string, text: string) {
+  mkdirSync(join(folder, 'presets'), { recursive: true });
+  writeFileSync(join(folder, 'presets', `${name}.md`), text);
+}
+
+const REVIEWER = `---
+name: checker
+abbr: ck
+mode: fork
+access: read-only
+produces: [report]
+supervisor: [read]
+then: [inject]
+---
+Original contract.
+`;
+
+test('a customized kind keeps only what changes, so an untouched prompt follows an update', () => {
+  const { env, workspace, user } = setup();
+  writeKind(user, 'checker', REVIEWER);
+  const saved = customizeDefinition(env, workspace, { name: 'checker', layer: 'workspace' });
+  expect(readFileSync(saved.path, 'utf8')).toBe('---\nname: checker\nextends: checker\n---\n');
+  writeKind(user, 'checker', REVIEWER.replace('Original contract.', 'Updated contract.'));
+  expect(requireKind(definitions(env, workspace).kinds(), 'checker').contract).toBe(
+    'Updated contract.',
+  );
+  expect(originalState(env, workspace, 'kinds', 'checker')).toEqual({
+    originalChanged: false,
+    differences: null,
+  });
+});
+
+test('a changed prompt is flagged when the original moves, and both choices settle it', () => {
+  const { env, workspace, user } = setup();
+  writeKind(user, 'checker', REVIEWER);
+  customizeDefinition(env, workspace, { name: 'checker', layer: 'workspace' });
+  saveDefinition(env, workspace, {
+    layer: 'workspace',
+    name: 'checker',
+    extends: 'checker',
+    fields: {},
+    body: 'Mine.',
+  });
+  expect(readFileSync(join(workspace.definition, 'kinds', 'checker.md'), 'utf8')).toContain(
+    'Mine.',
+  );
+  writeKind(user, 'checker', REVIEWER.replace('Original contract.', 'Updated contract.'));
+  expect(originalState(env, workspace, 'kinds', 'checker')).toEqual({
+    originalChanged: true,
+    differences: { before: 'Original contract.', after: 'Updated contract.' },
+  });
+  chooseOriginal(env, workspace, 'checker', 'keep');
+  expect(requireKind(definitions(env, workspace).kinds(), 'checker').contract).toBe('Mine.');
+  expect(originalState(env, workspace, 'kinds', 'checker').originalChanged).toBe(false);
+
+  writeKind(user, 'checker', REVIEWER.replace('Original contract.', 'Third contract.'));
+  expect(originalState(env, workspace, 'kinds', 'checker').originalChanged).toBe(true);
+  chooseOriginal(env, workspace, 'checker', 'take');
+  expect(readFileSync(join(workspace.definition, 'kinds', 'checker.md'), 'utf8')).toBe(
+    '---\nname: checker\nextends: checker\n---\n',
+  );
+  expect(requireKind(definitions(env, workspace).kinds(), 'checker').contract).toBe(
+    'Third contract.',
+  );
+  expect(originalState(env, workspace, 'kinds', 'checker').originalChanged).toBe(false);
+});
+
+test('saving the inherited prompt does not copy it', () => {
+  const { env, workspace, user } = setup();
+  writeKind(user, 'checker', REVIEWER);
+  customizeDefinition(env, workspace, { name: 'checker', layer: 'workspace' });
+  saveDefinition(env, workspace, {
+    layer: 'workspace',
+    name: 'checker',
+    extends: 'checker',
+    fields: { abbr: 'ck' },
+    body: 'Original contract.',
+  });
+  expect(readFileSync(join(workspace.definition, 'kinds', 'checker.md'), 'utf8')).toBe(
+    '---\nname: checker\nextends: checker\nabbr: ck\n---\n',
+  );
+});
+
+test('a kind can be renamed in its layer', () => {
+  const { env, workspace } = setup();
+  saveDefinition(env, workspace, {
+    layer: 'user',
+    name: 'checker',
+    fields: CHECKER,
+    body: 'Check the docs.',
+  });
+  const renamed = renameDefinition(env, workspace, {
+    name: 'checker',
+    to: 'auditor',
+    layer: 'user',
+  });
+  expect(renamed).toMatchObject({ name: 'auditor', layer: 'user', created: false });
+  expect(requireKind(definitions(env, workspace).kinds(), 'auditor').abbr).toBe('ck');
+});
+
+test('a customized preset keeps only what changes, so an untouched text follows an update', () => {
+  const { env, workspace, user } = setup();
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nFirst text.\n');
+  const saved = customizePreset(env, workspace, { name: 'study', layer: 'workspace' });
+  expect(readFileSync(saved.path, 'utf8')).toBe('---\nname: study\nextends: study\n---\n');
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'study').preset?.text).toBe(
+    'Second text.',
+  );
+  expect(originalState(env, workspace, 'presets', 'study').originalChanged).toBe(false);
+});
+
+test('a changed preset text is flagged, and Keep mine or Take the new one settle it', () => {
+  const { env, workspace, user } = setup();
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nFirst text.\n');
+  customizePreset(env, workspace, { name: 'study', layer: 'workspace' });
+  savePreset(env, workspace, {
+    layer: 'workspace',
+    name: 'study',
+    extends: 'study',
+    fields: {},
+    body: 'Mine.',
+  });
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
+  expect(originalState(env, workspace, 'presets', 'study')).toEqual({
+    originalChanged: true,
+    differences: { before: 'First text.', after: 'Second text.' },
+  });
+  choosePresetOriginal(env, workspace, 'study', 'keep');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'study').preset?.text).toBe(
+    'Mine.',
+  );
+  expect(originalState(env, workspace, 'presets', 'study').originalChanged).toBe(false);
+
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nThird text.\n');
+  choosePresetOriginal(env, workspace, 'study', 'take');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'study').preset?.text).toBe(
+    'Third text.',
+  );
+});
+
+test('a preset draft is checked, previewed and renamed', () => {
+  const { env, workspace } = setup();
+  const draft = {
+    layer: 'user' as const,
+    name: 'study',
+    fields: { kind: 'research', mode: 'cold' },
+    body: 'Read first.',
+  };
+  const checked = checkPresetDraft(env, workspace, draft);
+  expect(checked.problems).toEqual([]);
+  expect(checked.preview).toContain('kind: research');
+  expect(checked.resolved).toMatchObject({ name: 'study', kind: 'research', text: 'Read first.' });
+  expect(checked.sources).toMatchObject({ kind: 'study', text: 'study' });
+  savePreset(env, workspace, draft);
+  const renamed = renamePreset(env, workspace, { name: 'study', to: 'notes', layer: 'user' });
+  expect(renamed.name).toBe('notes');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'notes').sources).toMatchObject({
+    kind: 'notes',
+    text: 'notes',
+  });
+});
+
+test('a broken customized file is shown as invalid, and a form save cannot erase it', () => {
+  const { env, workspace } = setup();
+  const prompt = 'Keep this long prompt until the file is fixed.';
+  writePreset(
+    workspace.definition,
+    'feature',
+    `---\nname: feature\nextends: feature\nmode: banana\n---\n${prompt}\n`,
+  );
+  const shown = presetsShowData(definitions(env, workspace).presets(), 'feature');
+  expect(shown).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'presets', 'feature.md'),
+  });
+  expect(shown.raw).toContain(prompt);
+  expect(shown.raw).toContain('mode: banana');
+  expect(() =>
+    savePreset(env, workspace, {
+      layer: 'workspace',
+      name: 'feature',
+      extends: 'feature',
+      fields: {},
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+  expect(readFileSync(join(workspace.definition, 'presets', 'feature.md'), 'utf8')).toContain(
+    prompt,
+  );
+  savePreset(
+    env,
+    workspace,
+    { layer: 'workspace', name: 'feature', fields: {}, body: '' },
+    `---\nname: feature\nextends: feature\n---\n`,
+  );
+  expect(presetsShowData(definitions(env, workspace).presets(), 'feature').valid).toBe(true);
+
+  writeKind(
+    workspace.definition,
+    'review',
+    `---\nname: review\nextends: review\nmode: banana\n---\nKeep this contract.\n`,
+  );
+  const kind = kindsShowData(definitions(env, workspace).kinds(), 'review');
+  expect(kind).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'kinds', 'review.md'),
+  });
+  expect(kind.raw).toContain('Keep this contract.');
+  expect(() =>
+    saveDefinition(env, workspace, {
+      layer: 'workspace',
+      name: 'review',
+      extends: 'review',
+      fields: {},
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+});
+
+test('a raw save that still holds the inherited text does not copy it', () => {
+  const { env, workspace, user } = setup();
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nFirst text.\n');
+  customizePreset(env, workspace, { name: 'study', layer: 'workspace' });
+  savePreset(
+    env,
+    workspace,
+    { layer: 'workspace', name: 'study', fields: {}, body: '' },
+    '---\nname: study\nextends: study\nmode: cold\n---\nFirst text.\n',
+  );
+  expect(readFileSync(join(workspace.definition, 'presets', 'study.md'), 'utf8')).toBe(
+    '---\nname: study\nextends: study\nmode: cold\n---\n',
+  );
+  writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'study').preset?.text).toBe(
+    'Second text.',
+  );
+});
+
+test('rename is refused while another definition or a run key still uses the old name', () => {
+  const { env, workspace, user } = setup();
+  savePreset(env, workspace, {
+    layer: 'user',
+    name: 'study',
+    fields: { kind: 'research', mode: 'cold' },
+    body: 'Read first.',
+  });
+  savePreset(env, workspace, {
+    layer: 'user',
+    name: 'notes',
+    extends: 'study',
+    fields: {},
+    body: '',
+  });
+  expect(() => renamePreset(env, workspace, { name: 'study', to: 'brief', layer: 'user' })).toThrow(
+    /used by preset notes/,
+  );
+  expect(existsSync(join(user, 'presets', 'study.md'))).toBe(true);
+
+  saveDefinition(env, workspace, {
+    layer: 'user',
+    name: 'chk',
+    fields: CHECKER,
+    body: 'Check.',
+  });
+  savePreset(env, workspace, {
+    layer: 'user',
+    name: 'audit',
+    fields: { kind: 'chk', mode: 'fork' },
+    body: '',
+  });
+  expect(() =>
+    renameDefinition(env, workspace, { name: 'chk', to: 'auditk', layer: 'user' }),
+  ).toThrow(/used by preset audit/);
+
+  deletePreset(env, workspace, 'audit');
+  writeFileSync(join(user, 'config.json'), JSON.stringify({ run: { chk: { model: 'opus' } } }));
+  expect(() =>
+    renameDefinition(env, workspace, { name: 'chk', to: 'auditk', layer: 'user' }),
+  ).toThrow(/config\.json/);
+});
+
+test('a new save never overwrites a duplicate file dropped from the loaded names', () => {
+  const { env, workspace } = setup();
+  const directory = join(workspace.definition, 'presets');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'a.md'), '---\nname: x\nkind: research\n---\nKeep a.\n');
+  writeFileSync(join(directory, 'b.md'), '---\nname: x\nkind: research\n---\nKeep b.\n');
+  expect(() =>
+    savePreset(env, workspace, {
+      layer: 'workspace',
+      name: 'b',
+      fields: { kind: 'research' },
+      body: 'New.',
+    }),
+  ).toThrow(/already holds a preset/);
+  expect(readFileSync(join(directory, 'b.md'), 'utf8')).toContain('Keep b.');
+});
+
+test('a definition can be renamed to its file name', () => {
+  const { env, workspace, user } = setup();
+  mkdirSync(join(user, 'presets'), { recursive: true });
+  writeFileSync(
+    join(user, 'presets', 'notes.md'),
+    '---\nname: study\nkind: research\nmode: cold\n---\nRead first.\n',
+  );
+  const renamed = renamePreset(env, workspace, { name: 'study', to: 'notes', layer: 'user' });
+  expect(renamed).toMatchObject({ name: 'notes', path: join(user, 'presets', 'notes.md') });
+  expect(readFileSync(renamed.path, 'utf8')).toMatch(/^---\nname: notes\n/);
+  expect(presetsShowData(definitions(env, workspace).presets(), 'notes').preset?.text).toBe(
+    'Read first.',
+  );
+});
+
+test('renaming a workspace moves the stored originals with it', () => {
+  const env = testHome();
+  const repo = tempDirectory('repo-');
+  mkdirSync(repo, { recursive: true });
+  createWorkspace('shop', { env, repos: [repo] });
+  const workspace = loadWorkspace('shop', env);
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  writePreset(
+    rucherPaths(env).config,
+    'study',
+    '---\nkind: research\nmode: cold\n---\nFirst text.\n',
+  );
+  customizePreset(env, workspace, { name: 'study', layer: 'workspace' });
+  savePreset(env, workspace, {
+    layer: 'workspace',
+    name: 'study',
+    extends: 'study',
+    fields: {},
+    body: 'Mine.',
+  });
+  writePreset(
+    rucherPaths(env).config,
+    'study',
+    '---\nkind: research\nmode: cold\n---\nSecond text.\n',
+  );
+  expect(originalState(env, workspace, 'presets', 'study').originalChanged).toBe(true);
+  renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: () => false });
+  const store = loadWorkspace('store', env);
+  expect(originalState(env, store, 'presets', 'study')).toEqual({
+    originalChanged: true,
+    differences: { before: 'First text.', after: 'Second text.' },
+  });
+  carnet.close();
+});
+
+test('a file that reads but does not resolve is shown as invalid, and a form save cannot erase it', () => {
+  const { env, workspace } = setup();
+  const prompt = 'Keep this prompt while the base is missing.';
+  writePreset(
+    workspace.definition,
+    'feature',
+    `---\nname: feature\nextends: nope\n---\n${prompt}\n`,
+  );
+  const missingBase = presetsShowData(definitions(env, workspace).presets(), 'feature');
+  expect(missingBase).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'presets', 'feature.md'),
+  });
+  expect(missingBase.raw).toContain(prompt);
+  expect(missingBase.file).toMatchObject({ extends: 'nope', body: prompt });
+  expect(() =>
+    savePreset(env, workspace, {
+      layer: 'workspace',
+      name: 'feature',
+      extends: 'feature',
+      fields: {},
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+  expect(readFileSync(join(workspace.definition, 'presets', 'feature.md'), 'utf8')).toContain(
+    prompt,
+  );
+
+  writePreset(workspace.definition, 'study', `---\nname: study\nkind: nope\n---\n${prompt}\n`);
+  const missingKind = presetsShowData(definitions(env, workspace).presets(), 'study');
+  expect(missingKind).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'presets', 'study.md'),
+  });
+  expect(missingKind.raw).toContain('kind: nope');
+  expect(() =>
+    savePreset(env, workspace, {
+      layer: 'workspace',
+      name: 'study',
+      fields: { kind: 'research' },
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+
+  writeKind(
+    workspace.definition,
+    'review',
+    `---\nname: review\nextends: nope\n---\nKeep this contract.\n`,
+  );
+  const kindBase = kindsShowData(definitions(env, workspace).kinds(), 'review');
+  expect(kindBase).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'kinds', 'review.md'),
+  });
+  expect(kindBase.raw).toContain('Keep this contract.');
+  expect(kindBase.file).toMatchObject({ extends: 'nope' });
+  expect(() =>
+    saveDefinition(env, workspace, {
+      layer: 'workspace',
+      name: 'review',
+      extends: 'review',
+      fields: {},
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+
+  writeKind(
+    workspace.definition,
+    'plan',
+    `---\nname: plan\nextends: plan\nmode: nope\n---\nKeep this plan.\n`,
+  );
+  const kindCheck = kindsShowData(definitions(env, workspace).kinds(), 'plan');
+  expect(kindCheck).toMatchObject({
+    valid: false,
+    path: join(workspace.definition, 'kinds', 'plan.md'),
+  });
+  expect(kindCheck.raw).toContain('Keep this plan.');
+  expect(() =>
+    saveDefinition(env, workspace, {
+      layer: 'workspace',
+      name: 'plan',
+      extends: 'plan',
+      fields: {},
+      body: '',
+    }),
+  ).toThrow(/fix the file before saving from the form/);
+});
+
+test('renaming a preset is not blocked by a kind of the same name', () => {
+  const { env, workspace, user } = setup();
+  writePreset(user, 'review', '---\nkind: research\nmode: cold\n---\nRead first.\n');
+  customizeDefinition(env, workspace, { name: 'review', layer: 'user' });
+  const renamed = renamePreset(env, workspace, { name: 'review', to: 'notes', layer: 'user' });
+  expect(renamed.name).toBe('notes');
+  expect(presetsShowData(definitions(env, workspace).presets(), 'notes').preset?.text).toBe(
+    'Read first.',
+  );
+});
+
+test('renaming a user definition is refused when a workspace still uses the old name', () => {
+  const env = testHome();
+  const repo = tempDirectory('repo-');
+  mkdirSync(repo, { recursive: true });
+  const workspace = createWorkspace('shop', { env, repos: [repo] });
+  savePreset(env, null, {
+    layer: 'user',
+    name: 'study',
+    fields: { kind: 'research', mode: 'cold' },
+    body: 'Read first.',
+  });
+  savePreset(env, workspace, {
+    layer: 'workspace',
+    name: 'notes',
+    extends: 'study',
+    fields: {},
+    body: '',
+  });
+  expect(() => renamePreset(env, null, { name: 'study', to: 'brief', layer: 'user' })).toThrow(
+    /used by preset notes/,
+  );
+});
+
+test('dropping a workspace removes its stored originals', () => {
+  const env = testHome();
+  const repo = tempDirectory('repo-');
+  mkdirSync(repo, { recursive: true });
+  createWorkspace('shop', { env, repos: [repo] });
+  const workspace = loadWorkspace('shop', env);
+  writePreset(
+    rucherPaths(env).config,
+    'study',
+    '---\nkind: research\nmode: cold\n---\nFirst text.\n',
+  );
+  customizePreset(env, workspace, { name: 'study', layer: 'workspace' });
+  savePreset(env, workspace, {
+    layer: 'workspace',
+    name: 'study',
+    extends: 'study',
+    fields: {},
+    body: 'Mine.',
+  });
+  const originals = join(rucherPaths(env).state, 'originals', 'presets', 'workspace', 'shop');
+  expect(existsSync(originals)).toBe(true);
+  dropWorkspace('shop', { env });
+  expect(existsSync(originals)).toBe(false);
 });

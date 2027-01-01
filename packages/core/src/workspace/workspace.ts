@@ -2,6 +2,7 @@ import { DEFAULT_HARNESS, RucherError } from '@rucher/protocol';
 import { basename, dirname, join, resolve } from 'node:path';
 import { harnessNotesFile } from '../context-files.ts';
 import { workspaceConfig } from '@rucher/config';
+import { dropWorkspaceOriginals } from '../definition-files.ts';
 import type { ConfigFile } from '@rucher/config';
 import type { Workspace, WorkspaceRepo } from '@rucher/carnet';
 import { type Interface, interfacesOfHarness } from '../harnesses/registry.ts';
@@ -371,8 +372,10 @@ export interface DropWorkspaceOptions {
 }
 
 export function dropWorkspace(name: string, options: DropWorkspaceOptions = {}): Workspace {
-  const workspace = loadWorkspace(name, options.env);
+  const env = options.env ?? process.env;
+  const workspace = loadWorkspace(name, env);
   rm(workspace.definition, { recursive: true, force: true });
+  dropWorkspaceOriginals(env, name);
   if (options.purge) rm(workspace.runDirectory, { recursive: true, force: true });
   return workspace;
 }
