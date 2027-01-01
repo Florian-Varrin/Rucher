@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { expect, test } from 'vite-plus/test';
-import { processAlive, processMatches, processStart } from '../src/index.ts';
+import { processAlive, processHeld, processMatches, processStart } from '../src/index.ts';
 
 function deadProcessId(): number {
   return spawnSync('true').pid;
@@ -29,3 +29,20 @@ test.runIf(process.platform === 'linux')(
     expect(processMatches(process.pid, `${boot}+${ticks + 1}`)).toBe(false);
   },
 );
+
+test.runIf(process.platform !== 'win32')('a process is held only while it is stopped', async () => {
+  const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+  const until = async (held: boolean) => {
+    while (processHeld(child.pid!) !== held) await new Promise((next) => setTimeout(next, 10));
+  };
+  try {
+    expect(processHeld(child.pid!)).toBe(false);
+    child.kill('SIGSTOP');
+    await until(true);
+    child.kill('SIGCONT');
+    await until(false);
+  } finally {
+    child.kill('SIGKILL');
+  }
+  expect(processHeld(deadProcessId())).toBe(false);
+});

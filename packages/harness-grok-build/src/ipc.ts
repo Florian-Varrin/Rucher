@@ -91,6 +91,8 @@ export type ToWorker =
   | { type: 'steer'; seq: number; text: string }
   | { type: 'compact'; seq: number }
   | { type: 'cancel'; seq: number }
+  // Answered by `pong`, whatever the agent is doing.
+  | { type: 'ping' }
   | { type: 'close' }
   | { type: 'probe' };
 
@@ -113,6 +115,7 @@ export type FromWorker =
       status: 'finished' | 'error' | 'cancelled';
       failure?: Failure;
     }
+  | { type: 'pong' }
   | { type: 'steered'; seq: number; outcome: 'delivered' | 'requeue' }
   | { type: 'failed'; failure: Failure }
   | { type: 'probed'; models?: CatalogueItem[]; failure?: Failure };

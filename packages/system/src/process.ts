@@ -53,6 +53,23 @@ export function processMatches(processId: number, start: string): boolean {
   return current !== null && sameStart(current, start);
 }
 
+/** Whether a process is held by a stop signal: it lives, and can do nothing. */
+export function processHeld(
+  processId: number,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${processId}/stat`, 'utf8');
+      return stat.slice(stat.lastIndexOf(')') + 2).startsWith('T');
+    } catch {
+      return false;
+    }
+  }
+  const result = runCommand('ps', ['-o', 'state=', '-p', String(processId)]);
+  return result.status === 0 && result.stdout.trim().startsWith('T');
+}
+
 /** The parent of a process, null when it is gone. */
 export function processParent(
   processId: number,
