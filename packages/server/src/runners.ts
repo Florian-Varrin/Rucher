@@ -1255,6 +1255,10 @@ export class Runners {
     );
   }
 
+  held(id: string): Harness | undefined {
+    return this.all().find((harness) => harness.id === id);
+  }
+
   ids(): string[] {
     return [...this.live.keys()];
   }

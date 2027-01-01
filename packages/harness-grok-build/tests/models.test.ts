@@ -52,7 +52,12 @@ describe('tool lines', () => {
 
 describe('an SDK error', () => {
   test('never carries the email or a key', () => {
-    const { message } = failureOf(new Error('for a.b@example.co with crsr_0123456789abcdef'));
-    expect(message).toBe('for <email> with <key>');
+    const { message } = failureOf(
+      new Error('for a.b@example.co with crsr_0123456789abcdef and grok_0123456789abcdef'),
+    );
+    expect(message).toBe('for <email> with <key> and <key>');
+    expect(failureOf(new Error('model grok-code-fast-1 is not available')).message).toBe(
+      'model grok-code-fast-1 is not available',
+    );
   });
 });

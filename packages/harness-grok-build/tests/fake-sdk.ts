@@ -1,6 +1,6 @@
 // Stands for @cursor/sdk in the worker: it plays a script and notes what it was asked. No network.
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { proof } from '../src/proof.ts';
 
@@ -33,6 +33,14 @@ export interface FakeScript {
   hang?: boolean;
   // Each send leaves a command running.
   background?: boolean;
+  // Browser login: hang until cancel or `${FAKE_GROK}.done` appears; fail throws.
+  login?: 'ok' | 'hang' | 'fail';
+}
+
+const LOGIN_KEY = 'grok_0123456789abcdefLOGIN';
+
+function saveScript(next: FakeScript): void {
+  writeFileSync(process.env.FAKE_GROK!, JSON.stringify(next));
 }
 
 const script = JSON.parse(readFileSync(process.env.FAKE_GROK!, 'utf8')) as FakeScript;
@@ -269,7 +277,40 @@ export const Cursor = {
   auth: {
     async status() {
       note('status');
-      return { status: script.status ?? 'logged-in', email: 'someone@example.com' };
+      const status = script.status ?? 'logged-in';
+      return {
+        status: status === 'logged-in' ? 'logged-in' : 'logged-out',
+        email: 'someone@example.com',
+      };
+    },
+    async login(options?: { signal?: AbortSignal }) {
+      note('login');
+      if (options?.signal?.aborted) throw new AuthenticationError('login aborted');
+      if (script.login === 'fail') {
+        throw new AuthenticationError(`browser login failed ${LOGIN_KEY} of someone@example.com`);
+      }
+      if (script.login === 'hang') {
+        await new Promise<void>((resolve, reject) => {
+          const stop = () => {
+            clearInterval(poll);
+            reject(new AuthenticationError('login aborted'));
+          };
+          const poll = setInterval(() => {
+            if (options?.signal?.aborted) return stop();
+            if (existsSync(`${process.env.FAKE_GROK}.done`)) {
+              clearInterval(poll);
+              resolve();
+            }
+          }, 20);
+          options?.signal?.addEventListener('abort', stop);
+        });
+      }
+      saveScript({ ...script, status: 'logged-in', login: 'ok' });
+      return {
+        apiKey: LOGIN_KEY,
+        email: 'someone@example.com',
+        apiKeyExpiresAtMs: Date.now() + 86_400_000,
+      };
     },
   },
   models: {
@@ -304,5 +345,29 @@ export class JsonlLocalAgentStore {
 
   constructor(root: string) {
     this.root = root;
+  }
+}
+
+export class FileCredentialStore {
+  async load() {
+    if (script.status === 'expired') {
+      return {
+        version: 1,
+        backendUrl: 'https://example.test',
+        apiKey: 'grok_expired_secret_key_xx',
+        apiKeyExpiresAtMs: 1,
+        createdAtMs: 1,
+      };
+    }
+    if ((script.status ?? 'logged-in') === 'logged-in') {
+      return {
+        version: 1,
+        backendUrl: 'https://example.test',
+        apiKey: 'grok_stored_secret_key_xx',
+        apiKeyExpiresAtMs: Date.now() + 86_400_000,
+        createdAtMs: 1,
+      };
+    }
+    return undefined;
   }
 }

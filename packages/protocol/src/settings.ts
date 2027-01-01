@@ -104,6 +104,7 @@ export const HarnessLoginStatusSchema = z.object({
   status: z.string().min(1),
   action: LoginActionSchema.nullable(),
 });
+export type HarnessLoginStatus = z.infer<typeof HarnessLoginStatusSchema>;
 export const HarnessLoginParamsSchema = z.object({
   harness: z.enum(HARNESS_IDS),
 });

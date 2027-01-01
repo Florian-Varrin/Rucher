@@ -2523,7 +2523,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ...settingsHandlers(),
     ...presetHandlers(),
     ...instructionHandlers(),
-    ...harnessLoginHandlers(),
+    ...harnessLoginHandlers({
+      of: (id) => runners.held(id),
+      reread: () => runners.readModels(),
+      emit: (status) => broadcast('harness.login', status, true),
+      log: (line) => log.write(line),
+    }),
     ...apiKeyHandlers(),
   };
 

@@ -5,7 +5,7 @@ import type { Failure } from './ipc.ts';
 export function redact(message: string): string {
   return message
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '<email>')
-    .replace(/\b(crsr|key|sk)[_-][\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<key>');
+    .replace(/\b(?:(?:crsr|key|sk)[_-]|grok_)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<key>');
 }
 
 // Whether the same message can go through later; otherwise it is the message that is refused.

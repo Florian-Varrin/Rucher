@@ -1,9 +1,13 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { harnessDialect, registerHarness } from '@rucher/core';
+import { grokBuildHarness } from '@rucher/harness-grok-build';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { bootHost } from './bare-host.ts';
+import { catalogue } from '../../harness-grok-build/tests/catalogue.ts';
 import { fakeHarness } from './fake-harness.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -532,4 +536,73 @@ test.each([
     await expect.poll(() => first().sent.length).toBe(2);
     expect(s.other.runners).toHaveLength(1);
   }
+});
+
+test('signing in to Grok Build offers its models without a restart, and leaks no key', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'grok-login-'));
+  const script = join(home, 'script.json');
+  const log = join(home, 'sdk.jsonl');
+  writeFileSync(script, JSON.stringify({ models: catalogue, status: 'logged-out', login: 'hang' }));
+  writeFileSync(log, '');
+  const seen: unknown[] = [];
+  const host = await bootHost(
+    {},
+    {
+      otherHarnesses: () => [
+        grokBuildHarness({
+          env: {
+            PATH: process.env.PATH,
+            FAKE_GROK: script,
+            FAKE_GROK_LOG: log,
+          },
+          directory: join(home, 'grok-build'),
+          sdk: fileURLToPath(
+            new URL('../../harness-grok-build/tests/fake-sdk.ts', import.meta.url),
+          ),
+          hooks: { preToolUse: () => undefined },
+        }),
+      ],
+    },
+  );
+  cleanups.push(() => host.stop());
+  const client = await connectOrSpawn({
+    socketPath: host.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  client.on('harness.login', (status) => seen.push(status));
+  const before = await client.request('harness.loginStatus', { harness: 'grok-build' });
+  seen.push(before);
+  expect(before).toMatchObject({
+    harness: 'grok-build',
+    state: 'out',
+    installed: true,
+    status: 'Not signed in',
+    action: { id: 'login', label: 'Sign in' },
+  });
+  expect(before.version).toMatch(/^1\./);
+  const claude = await client.request('harness.loginStatus', { harness: 'claude-code' });
+  seen.push(claude);
+  expect(claude).toMatchObject({ harness: 'claude-code', installed: false, version: null });
+  const started = await client.request('harness.login', { harness: 'grok-build' });
+  seen.push(started);
+  expect(started).toMatchObject({ state: 'wait', status: 'Waiting for the browser' });
+  writeFileSync(`${script}.done`, '');
+  await expect
+    .poll(
+      async () => (await client.request('harness.loginStatus', { harness: 'grok-build' })).state,
+    )
+    .toBe('in');
+  await expect
+    .poll(async () => {
+      const grok = (await client.request('server.status', {})).harnesses.find(
+        ({ id }) => id === 'grok-build',
+      );
+      return grok?.models?.some((model) => model.id === 'grok-4.7');
+    })
+    .toBe(true);
+  const text = `${JSON.stringify(seen)}\n${readFileSync(log, 'utf8')}`;
+  expect(text).not.toContain('crsr_');
+  expect(text).not.toContain('grok_');
+  expect(text).not.toContain('someone@example.com');
 });

@@ -217,6 +217,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 - **The default variant of a model can be Fast with the long context** (`grok-4.7`, `composer-2.5`): always send the parameters. The effort parameter is `effort`, `reasoning_effort` or `reasoning` by model.
 - **An environment key wins over the stored login**, while `Cursor.auth.status()` only speaks of the login: with a wrong `CURSOR_API_KEY` it says logged in and every call fails with a 401. An expired login reads `logged-out`.
+- **`Cursor.auth.login()` returns the minted key**: the worker must discard that result. Status, events and logs carry the state and, for an environment key, the variable's name.
 - **A call refused by `autoReview` gets no end**: close it when the model moves on.
 - **Steering moves a running command to the background**: the model gets an empty result and is told not to wait for it, and may read that its workspace folders changed to none. The steered text says the command is still the agent's to wait for (`src/proof.ts`).
 - **The end of a background command is told to nobody** (seen on a real turn, 2026-12-31): the turn ends and nothing opens another. The server tells the agent, whose answer had the right return code.
