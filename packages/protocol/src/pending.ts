@@ -21,6 +21,14 @@ export const PermissionQuestionSchema = z.object({
 });
 export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
 
+// What an answer does to its item, to show before the reply. works: it stays while `text` is done.
+export const AnswerEffectSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('leaves') }),
+  z.object({ type: z.literal('stays') }),
+  z.object({ type: z.literal('works'), text: z.string() }),
+]);
+export type AnswerEffect = z.infer<typeof AnswerEffectSchema>;
+
 export const PendingOptionSchema = z.object({
   // Opaque for the client.
   id: z.string().min(1),
@@ -42,6 +50,7 @@ export const PendingOptionSchema = z.object({
   confirm: z.string().optional(),
   // Shown to say why, never to be sent.
   unavailable: z.boolean().optional(),
+  effect: AnswerEffectSchema.optional(),
 });
 export type PendingOption = z.infer<typeof PendingOptionSchema>;
 
@@ -73,6 +82,7 @@ export const PendingItemSchema = z.object({
   options: z.array(PendingOptionSchema),
   // What a text does; null: the item takes none.
   freeText: z.string().nullable(),
+  freeTextEffect: AnswerEffectSchema.optional(),
   // plan only: the version of the plan it is about, 0 before the first one.
   version: z.number().int().min(0).optional(),
   // session-question only.

@@ -16,7 +16,8 @@ const TYPES: Record<string, Item['type']> = {
 };
 
 function option(id: string, label: string, role: Item['options'][number]['role'] = 'act') {
-  return { id, label, recommended: false, role, turn: false, ask: [] };
+  const effect = { type: role === 'act' || role === 'close' ? 'leaves' : 'stays' } as const;
+  return { id, label, recommended: false, role, turn: false, ask: [], effect };
 }
 
 function item(id: string, type: Item['type'], agent: string | null, title: string): Item {
@@ -36,6 +37,7 @@ function item(id: string, type: Item['type'], agent: string | null, title: strin
           ? []
           : [option('close', 'Close'), option('later', 'Later', 'later')],
     freeText: type === 'permission' ? 'Deny, and say why' : null,
+    ...(type === 'permission' ? { freeTextEffect: { type: 'leaves' as const } } : {}),
     detail: null,
     at: '2026-01-01T09:00:00.000Z',
   };
@@ -96,6 +98,7 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
                   option('skip', 'Skip', 'close'),
                 ],
                 freeText: 'Something else',
+                freeTextEffect: { type: 'leaves' as const },
               }
             : {
                 detail: { type: 'raw' as const, text: JSON.stringify(permission.raw, null, 2) },
@@ -126,7 +129,11 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
           `Launch ${proposal.label}`,
         );
         const options = [
-          { ...option('launch', 'Launch'), recommended: true },
+          {
+            ...option('launch', 'Launch'),
+            recommended: true,
+            effect: { type: 'works' as const, text: 'Starting…' },
+          },
           option('edit', 'Edit', 'edit'),
           option('dismiss', 'Dismiss', 'close'),
           option('later', 'Later', 'later'),
