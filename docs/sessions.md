@@ -226,9 +226,10 @@ A session that is not idle is skipped and reported, never an error.
 - Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked, or, for an agent the server ran, its branch has commits that no other branch, tag or remote holds. `--force` removes them too.
 - Never touched: a job's destination branch, an open agent's branch, a branch checked out outside the run directory's `worktrees/`, branches outside the prefix (those created before 0.5.0 included), and worktrees given by another path.
 
-It also removes the folders Rucher made for [job destinations](agents.md), under the run directory's `worktrees/branches/`, once nothing needs them. The branch stays, and a job opened again later gets a new folder at its next launch. Files git ignores in the folder (a hand-written `.env`, `node_modules`) are deleted with it, without being listed.
+It also removes the folders Rucher made for [job destinations](agents.md), under the run directory's `worktrees/branches/`, once nothing needs them. The branch stays, and a job opened again later gets a new folder at its next launch. Files git ignores in the folder (a hand-written `.env`, `node_modules`) are deleted with it: those at the top of the folder are named, as in `also removed: .env, node_modules/`, by `--dry-run` too.
 
-- Kept and listed: an open job of a session that is not archived delivers to its branch, git sees a change or an untracked file in it, an apply waits there or is applied and not committed, it is locked (by git or by an apply), a merge, cherry-pick or revert is under way in it, or it has no branch checked out. `--force` removes none of these.
+- Kept and listed: an open job of a session that is not archived delivers to its branch, git sees a change or an untracked file in it, an apply waits there or is applied and not committed, it is locked (by git or by an apply), a merge, cherry-pick, revert, rebase or bisect is under way in it, or it has no branch checked out. `--force` removes none of these.
+- A folder deleted by hand in the middle of a rebase or a bisect: only git's record of it is removed, once every commit it holds is in a branch. Otherwise it is kept and the commits named, `--force` or not. A folder made again without its `.git` is kept while it holds files.
 - Never touched: the repo's main folder, and a folder you made elsewhere.
 
 ```bash

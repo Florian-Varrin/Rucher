@@ -6,7 +6,8 @@ import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import type { Workspace } from '../workspace/workspace.ts';
-import { listWorktrees } from './git-clean.ts';
+import { listWorktrees, type Worktree } from './git-clean.ts';
+import { dropRecord, goneKept, middleOf, midway, present, underWayIn } from './under-way.ts';
 import { worktreeSuffix } from './worktree-name.ts';
 
 const DestinationSchema = z.object({
@@ -345,8 +346,13 @@ function refuseLeftWork(carnet: Carnet, repo: string, name: string) {
       if (!written || data?.ref !== `refs/heads/${name}`) continue;
       const { job, session } = carnet.agents.byId(carnet.applies.agentId(apply.id)!)!;
       const title = carnet.jobs.require(session, job!).title;
+      const underWay = underWayIn(folder);
+      const state =
+        underWay?.branch === name
+          ? midway(folder, underWay).replace(folder, `${folder}, which`)
+          : `${folder}, which left ${name}: check ${name} out there again`;
       refuse(
-        `${apply.agent} of job ${title} has applied, uncommitted work in ${folder}, which left ${name}: check ${name} out there again, then commit that work or take it back`,
+        `${apply.agent} of job ${title} has applied, uncommitted work in ${state}, then commit that work or take it back`,
       );
     }
   }
@@ -382,6 +388,23 @@ function folderPlace(repo: string, path: string, made: boolean): string {
     : `${path}, where ${basename(repo)} already has it checked out`;
 }
 
+// The records of folders gone midway that stand in the way of a new folder for the branch.
+function leftUnderWay(repo: string, trees: readonly Worktree[], name: string): Worktree[] {
+  const mine = trees.filter(
+    (tree) => tree.underWay && (tree.branch === name || tree.underWay.branch === name),
+  );
+  const open = mine.find((tree) => tree.underWay!.branch === name && present(tree.path));
+  if (open) refuse(midway(open.path, open.underWay!));
+  const left = mine.filter((tree) => !present(tree.path));
+  for (const { path, locked, underWay } of left) {
+    const kept = locked
+      ? `${path} is missing and locked, ${middleOf(underWay!)}: bring it back and end the ${underWay!.operation} there, or unlock it (git -C ${repo} worktree unlock ${path})`
+      : goneKept(repo, path, underWay!);
+    if (kept) refuse(kept);
+  }
+  return left;
+}
+
 /**
  * The folder that has the destination's branch checked out in this repo, made when none does. The
  * branch is one the job has taken there.
@@ -399,8 +422,10 @@ export function destinationFolder(
       );
     }
     refuseLeftWork(carnet, repo, name);
-    const holder = listWorktrees(repo).find((tree) => tree.branch === name);
-    if (holder && exists(holder.path)) {
+    const trees = listWorktrees(repo);
+    const left = leftUnderWay(repo, trees, name);
+    const holder = trees.find((tree) => tree.branch === name);
+    if (holder && exists(holder.path) && !left.includes(holder)) {
       const path = topLevel(holder.path);
       return { path, place: folderPlace(repo, path, false), discard: () => {} };
     }
@@ -409,6 +434,7 @@ export function destinationFolder(
     refuseOutsideCopy(
       outsideCopy(carnet, 'the repo', repo) ?? outsideCopy(carnet, 'the folder', target),
     );
+    for (const { path } of left) dropRecord(repo, path);
     addFolder(repo, target, name, !!holder);
     const path = topLevel(target);
     return {

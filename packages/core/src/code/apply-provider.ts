@@ -14,6 +14,7 @@ import { extractSection, readReport } from '../report.ts';
 import { type Change, type Entry, fields, Git, linesOf } from './apply-git.ts';
 import { type Destination, destinationFolder, destinationOf } from './destination.ts';
 import { listWorktrees } from './git-clean.ts';
+import { midway, present, underWayIn } from './under-way.ts';
 import { followed, pushCommit } from './git-push.ts';
 
 const spaceSchema = z.object({
@@ -101,10 +102,18 @@ const branchName = (ref: string) => ref.replace('refs/heads/', '');
 // The branch a stash says it was made on.
 const STASHED_ON = /^(?:WIP on|On) ([^:]+):/;
 
-const offDestination = (repo: string, ref: string) =>
-  new ApplyRefusal([
-    `${repo} is no longer on the destination ${branchName(ref)}: check it out there again`,
-  ]);
+// A folder can be back on the branch with its rebase or bisect still under way.
+async function requireBranch(git: Git, ref: string): Promise<void> {
+  const underWay = present(git.path) ? underWayIn(git.path) : undefined;
+  if (underWay?.branch === branchName(ref)) {
+    throw new ApplyRefusal([midway(git.path, underWay)]);
+  }
+  if ((await git.headRef()) !== ref) {
+    throw new ApplyRefusal([
+      `${git.path} is no longer on the destination ${branchName(ref)}: check it out there again`,
+    ]);
+  }
+}
 
 const lostFolder = (repo: string) =>
   new ApplyRefusal([
@@ -180,8 +189,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
 
   // A folder removed by hand is made again at its path.
   async function requireOn(git: Git, { name }: Destination): Promise<void> {
-    const ref = `refs/heads/${name}`;
-    if (exists(git.path) && (await git.headRef()) !== ref) throw offDestination(git.path, ref);
+    if (exists(git.path)) await requireBranch(git, `refs/heads/${name}`);
   }
 
   // The top level of the workspace repo a worktree belongs to, and that repo.
@@ -487,7 +495,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   async function madeAgain(repo: string, plan: Plan): Promise<boolean> {
     if (exists(repo)) return !(await stampedAs(repo, plan.folder));
     return listWorktrees(plan.common!).some(
-      (tree) => tree.branch === branchName(plan.ref) && exists(tree.path),
+      (tree) =>
+        [tree.branch, tree.underWay?.branch].includes(branchName(plan.ref)) && exists(tree.path),
     );
   }
 
@@ -496,7 +505,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       const { ref } = dataSchema.parse(raw);
       if (!ref) continue;
       if (await lost(repo, raw)) throw lostFolder(repo);
-      if ((await open(repo).headRef()) !== ref) throw offDestination(repo, ref);
+      await requireBranch(open(repo), ref);
     }
   }
 

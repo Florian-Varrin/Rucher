@@ -1,7 +1,15 @@
 import { deliverOf } from '@rucher/carnet';
 import type { DestinationInput } from '@rucher/protocol';
 import { worktreesDirectory } from '@rucher/system';
-import { chmodSync, existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { CreateAgentInput } from '../src/actions/launch.ts';
@@ -441,4 +449,341 @@ test('a repo of the workspace that is gone does not stop the look at its locks',
   const destination = { name: 'feature/cart', starts: {} };
   expect(destinationTouches(workspace, destination, join(root, 'web'))).toBe(true);
   expect(destinationTouches(workspace, destination, join(root, 'api'))).toBe(false);
+});
+
+// A rebase stopped on a conflict: the folder's HEAD is detached, at the tip of main.
+function stopRebase(repo: string, folder: string): void {
+  for (const [at, text] of [
+    [folder, 'ours\n'],
+    [repo, 'theirs\n'],
+  ] as const) {
+    put(at, 'mod.txt', text);
+    git(at, 'commit', '-q', '-a', '-m', text.trim());
+  }
+  expect(() => git(folder, 'rebase', 'main')).toThrow();
+}
+
+// A commit of the detached HEAD that no branch holds.
+function commitInRebase(folder: string): string {
+  put(folder, 'mod.txt', 'both\n');
+  git(folder, 'commit', '-q', '-a', '-m', 'both');
+  return git(folder, 'rev-parse', 'HEAD').trim().slice(0, 8);
+}
+
+function rebasing() {
+  const f = fixture();
+  const first = f.launch('one', { destination: NEW });
+  const job = f.jobOf('one').id;
+  const folder = f.folderOf('feature/cart')!;
+  stopRebase(f.repo, folder);
+  const clean = (options: { force?: boolean; dryRun?: boolean } = {}) => {
+    const lines: string[] = [];
+    gitCleanup(f.carnet, (line) => lines.push(line), options);
+    return lines.filter((line) => line.includes(folder)).join('\n');
+  };
+  const close = () => f.carnet.agents.drop(SESSION, first.name, 'done');
+  const lose = () => rmSync(folder, { recursive: true, force: true });
+  return { ...f, job, folder, clean, close, lose };
+}
+
+test('a launch is refused while the folder is in a rebase of the destination', () => {
+  const f = rebasing();
+  expect(() => f.launch('two', { job: f.job })).toThrow(
+    `${f.folder} is in the middle of a rebase of feature/cart: finish or abort the rebase there`,
+  );
+  expect(f.carnet.agents.get(SESSION, 'two')).toBeUndefined();
+});
+
+test('the main folder in a rebase of the destination is named too', () => {
+  const f = fixture();
+  git(f.repo, 'checkout', '-q', '-b', 'topic');
+  git(f.repo, 'branch', '-f', 'main', 'HEAD');
+  git(f.repo, 'checkout', '-q', 'main');
+  git(f.repo, 'branch', 'other');
+  put(f.repo, 'mod.txt', 'ours\n');
+  git(f.repo, 'commit', '-q', '-a', '-m', 'ours');
+  git(f.repo, 'checkout', '-q', 'other');
+  put(f.repo, 'mod.txt', 'theirs\n');
+  git(f.repo, 'commit', '-q', '-a', '-m', 'theirs');
+  git(f.repo, 'checkout', '-q', 'main');
+  expect(() => git(f.repo, 'rebase', 'other')).toThrow();
+
+  expect(() => f.launch('one', { destination: { name: 'main' } })).toThrow(
+    `${f.repo} is in the middle of a rebase of main`,
+  );
+});
+
+test('a folder gone mid-rebase, its commits in a branch, loses its record alone', () => {
+  const f = rebasing();
+  const other = join(tempDirectory('other-'), 'folder');
+  git(f.repo, 'worktree', 'add', '-q', '-b', 'kept', other);
+  rmSync(other, { recursive: true, force: true });
+  f.lose();
+
+  f.launch('two', { job: f.job });
+
+  expect(existsSync(join(f.folderOf('feature/cart')!, 'mod.txt'))).toBe(true);
+  expect(f.folders()).toContain(other);
+  expect(f.folders()).not.toContain(f.folder);
+});
+
+test('a folder gone mid-rebase keeps its record while a commit is in no branch', () => {
+  const f = rebasing();
+  const commit = commitInRebase(f.folder);
+  f.lose();
+
+  expect(() => f.launch('two', { job: f.job })).toThrow(
+    `${f.folder} is gone in the middle of a rebase of feature/cart, and commit ${commit} is in no branch`,
+  );
+  expect(f.folders()).toContain(f.folder);
+
+  git(f.repo, 'branch', 'rescued', commit);
+  f.launch('two', { job: f.job });
+  expect(f.folderOf('feature/cart')).toBeDefined();
+});
+
+// Stopped on a conflict with unsaved work put aside, and a commit made meanwhile if asked.
+function autostashed() {
+  const f = fixture();
+  const first = f.launch('one', { destination: NEW });
+  const job = f.jobOf('one').id;
+  const folder = f.folderOf('feature/cart')!;
+  for (const [at, text] of [
+    [folder, 'ours\n'],
+    [f.repo, 'theirs\n'],
+  ] as const) {
+    put(at, 'mod.txt', text);
+    git(at, 'commit', '-q', '-a', '-m', text.trim());
+  }
+  put(folder, 'user.txt', 'unsaved\n');
+  expect(() => git(folder, 'rebase', '--autostash', 'main')).toThrow();
+  const record = git(folder, 'rev-parse', '--absolute-git-dir').trim();
+  const stash = read(record, 'rebase-merge/autostash').slice(0, 8);
+  f.carnet.agents.drop(SESSION, first.name, 'done');
+  const clean = (force = false) => {
+    const lines: string[] = [];
+    gitCleanup(f.carnet, (line) => lines.push(line), { force });
+    return lines.filter((line) => line.includes(folder)).join('\n');
+  };
+  const lose = () => rmSync(folder, { recursive: true, force: true });
+  return { ...f, job, folder, stash, clean, lose };
+}
+
+test('every commit in no branch is named, the detached HEAD and the autostash', () => {
+  const f = autostashed();
+  const commit = commitInRebase(f.folder);
+  f.lose();
+
+  expect(() => f.launch('two', { job: f.job })).toThrow(
+    `commits ${commit}, ${f.stash} are in no branch: make a branch of each`,
+  );
+  git(f.repo, 'branch', 'rescued', commit);
+  expect(() => f.launch('two', { job: f.job })).toThrow(`commit ${f.stash} is in no branch`);
+  git(f.repo, 'branch', 'stashed', f.stash);
+  f.launch('two', { job: f.job });
+  expect(f.folderOf('feature/cart')).toBeDefined();
+});
+
+test('a folder back on the branch with its rebase under way is not used nor removed', () => {
+  const f = autostashed();
+  git(f.folder, 'reset', '-q', '--hard');
+  git(f.folder, 'checkout', '-q', '--ignore-other-worktrees', 'feature/cart');
+
+  expect(() => f.launch('two', { job: f.job })).toThrow('is in the middle of a rebase of');
+  expect(f.clean(true)).toContain('a rebase under way');
+  expect(existsSync(f.folder)).toBe(true);
+
+  f.lose();
+  expect(() => f.launch('two', { job: f.job })).toThrow(`commit ${f.stash} is in no branch`);
+  expect(f.clean()).toContain(`commit ${f.stash} is in no branch`);
+  expect(f.folders()).toContain(f.folder);
+});
+
+const DETACHED = {
+  rebase(repo: string, folder: string) {
+    put(repo, 'mod.txt', 'theirs\n');
+    git(repo, 'commit', '-q', '-a', '-m', 'theirs');
+    expect(() => git(folder, 'rebase', 'main')).toThrow();
+  },
+  bisect(_: string, folder: string) {
+    git(folder, 'bisect', 'start');
+    git(folder, 'checkout', '-q', '--detach', 'main');
+  },
+};
+
+test.each(
+  (['rebase', 'bisect'] as const).flatMap((operation) =>
+    [false, true].map((force) => [operation, force] as const),
+  ),
+)(
+  'a %s started from a detached HEAD keeps the commit it started from, force %s',
+  (operation, force) => {
+    const f = fixture();
+    const first = f.launch('one', { destination: NEW });
+    const folder = f.folderOf('feature/cart')!;
+    git(folder, 'checkout', '-q', '--detach');
+    const commit = commitInRebase(folder);
+    DETACHED[operation](f.repo, folder);
+    f.carnet.agents.drop(SESSION, first.name, 'done');
+    rmSync(folder, { recursive: true, force: true });
+    const lines: string[] = [];
+
+    gitCleanup(f.carnet, (line) => lines.push(line), { force });
+
+    const said = lines.find((line) => line.includes(folder));
+    expect(said).toContain(`kept the folder ${folder}: no branch checked out`);
+    expect(said).toContain(
+      `is gone in the middle of a ${operation}, and commit ${commit} is in no branch`,
+    );
+    expect(f.folders()).toContain(folder);
+  },
+);
+
+test('the commits a branch moved during its rebase left behind are kept', () => {
+  const f = rebasing();
+  const record = git(f.folder, 'rev-parse', '--absolute-git-dir').trim();
+  const start = read(record, 'rebase-merge/orig-head').slice(0, 8);
+  git(f.repo, 'update-ref', 'refs/heads/feature/cart', 'main');
+  f.lose();
+
+  expect(() => f.launch('two', { job: f.job })).toThrow(`commit ${start} is in no branch`);
+});
+
+test('a folder made again empty mid-rebase loses its record and is made anew', () => {
+  const f = rebasing();
+  f.lose();
+  mkdirSync(f.folder);
+
+  f.launch('two', { job: f.job });
+
+  expect(existsSync(join(f.folderOf('feature/cart')!, 'mod.txt'))).toBe(true);
+});
+
+test('a folder that lost its .git mid-rebase and holds files is left to be moved', () => {
+  const f = rebasing();
+  f.close();
+  f.lose();
+  put(f.folder, 'kept.txt', 'kept\n');
+  const said = `${f.folder} has lost its .git in the middle of a rebase of feature/cart: delete or move that folder`;
+
+  expect(() => f.launch('two', { job: f.job })).toThrow(said);
+  expect(f.clean({ force: true })).toContain(said);
+  expect(read(f.folder, 'kept.txt')).toBe('kept\n');
+});
+
+test('the cleanup removes a folder made again empty mid-rebase', () => {
+  const f = rebasing();
+  f.close();
+  f.lose();
+  mkdirSync(f.folder);
+
+  expect(f.clean({ dryRun: true })).toContain('would remove');
+  expect(existsSync(f.folder)).toBe(true);
+  expect(f.clean()).toContain('removed the folder');
+  expect(existsSync(f.folder)).toBe(false);
+});
+
+test.each([false, true])('the cleanup keeps a locked folder gone mid-rebase, force %s', (force) => {
+  const f = rebasing();
+  f.close();
+  git(f.repo, 'worktree', 'lock', f.folder);
+  f.lose();
+
+  expect(f.clean({ force })).toBe(`kept the folder ${f.folder} of feature/cart: locked`);
+});
+
+test('a folder in a bisect of the destination is refused, then followed once gone', () => {
+  const f = fixture();
+  const first = f.launch('one', { destination: NEW });
+  const job = f.jobOf('one').id;
+  const folder = f.folderOf('feature/cart')!;
+  for (const text of ['one', 'two', 'three']) {
+    put(folder, 'mod.txt', `${text}\n`);
+    git(folder, 'commit', '-q', '-a', '-m', text);
+  }
+  git(folder, 'bisect', 'start', 'HEAD', 'HEAD~2');
+
+  expect(() => f.launch('two', { job })).toThrow(
+    `${folder} is in the middle of a bisect of feature/cart: run git bisect reset there`,
+  );
+  f.carnet.agents.drop(SESSION, first.name, 'done');
+  const lines: string[] = [];
+  gitCleanup(f.carnet, (line) => lines.push(line), { force: true });
+  expect(lines.join('\n')).toContain('a bisect under way');
+
+  rmSync(folder, { recursive: true, force: true });
+  f.launch('three', { job });
+  expect(f.folderOf('feature/cart')).toBeDefined();
+});
+
+test('a locked folder gone mid-rebase is left alone', () => {
+  const f = rebasing();
+  git(f.repo, 'worktree', 'lock', f.folder);
+  f.lose();
+
+  expect(() => f.launch('two', { job: f.job })).toThrow('is missing and locked');
+  expect(f.folders()).toContain(f.folder);
+});
+
+test.each([false, true])('the cleanup keeps a folder in a rebase, force %s', (force) => {
+  const f = rebasing();
+  f.close();
+
+  expect(f.clean({ force })).toBe(
+    `kept the folder ${f.folder} of feature/cart: a rebase under way (finish or abort it there), uncommitted changes`,
+  );
+});
+
+test.each([false, true])('the cleanup drops a folder gone mid-rebase, force %s', (force) => {
+  const f = rebasing();
+  f.close();
+  f.lose();
+
+  expect(f.clean({ force, dryRun: true })).toBe(
+    `would remove the folder ${f.folder} of feature/cart, the branch stays`,
+  );
+  expect(f.folders()).toContain(f.folder);
+  expect(f.clean({ force })).toBe(
+    `removed the folder ${f.folder} of feature/cart, the branch stays`,
+  );
+  expect(f.folders()).not.toContain(f.folder);
+  expect(f.branches()).toContain('feature/cart');
+});
+
+test.each([false, true])(
+  'the cleanup keeps the record of a commit in no branch, force %s',
+  (force) => {
+    const f = rebasing();
+    const commit = commitInRebase(f.folder);
+    f.close();
+    f.lose();
+
+    expect(f.clean({ force })).toContain(`commit ${commit} is in no branch`);
+    expect(f.folders()).toContain(f.folder);
+  },
+);
+
+test('the cleanup names what git ignores at the top of the folder it removes', () => {
+  const f = fixture();
+  put(f.repo, '.git/info/exclude', '.env\nnode_modules/\n*.log\n');
+  put(f.repo, 'src/app.txt', 'app\n');
+  git(f.repo, 'add', '-A');
+  git(f.repo, 'commit', '-q', '-m', 'src');
+  const first = f.launch('one', { destination: NEW });
+  const folder = f.folderOf('feature/cart')!;
+  put(folder, '.env', 'x\n');
+  put(folder, 'node_modules/pkg/index.js', 'x\n');
+  put(folder, 'src/deep.log', 'x\n');
+  f.carnet.agents.drop(SESSION, first.name, 'done');
+  const lines: string[] = [];
+
+  gitCleanup(f.carnet, (line) => lines.push(line), { dryRun: true });
+  gitCleanup(f.carnet, (line) => lines.push(line));
+
+  const named = `the folder ${folder} of feature/cart, the branch stays; also removed: .env, node_modules/`;
+  expect(lines.filter((line) => line.includes(folder))).toEqual([
+    `would remove ${named}`,
+    `removed ${named}`,
+  ]);
+  expect(existsSync(folder)).toBe(false);
 });

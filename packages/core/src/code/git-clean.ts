@@ -11,6 +11,7 @@ import {
 import type { Carnet } from '../carnet.ts';
 import { outsideCopy } from '../data-home.ts';
 import { destinationFolders, destinationOf } from './destination.ts';
+import { dropRecord, goneKept, present, type UnderWay, underWays } from './under-way.ts';
 import { guarded, holdsOnlyCopy } from './work-in.ts';
 import { branchPrefix } from './worktree-name.ts';
 
@@ -24,18 +25,22 @@ export interface Worktree {
   branch?: string | undefined;
   locked: boolean;
   prunable: boolean;
+  underWay?: UnderWay | undefined;
 }
 
 export function listWorktrees(repo: string): Worktree[] {
+  let underWayAt: ReturnType<typeof underWays> | undefined;
   return git(repo, ['worktree', 'list', '--porcelain'])
     .split(/\n\n+/)
     .filter((block) => block.startsWith('worktree '))
-    .map((block) => {
+    .map((block, index) => {
       const lines = block.split('\n');
       const field = (name: string) =>
         lines.find((line) => line === name || line.startsWith(`${name} `));
+      const path = field('worktree')!.slice('worktree '.length);
       return {
-        path: field('worktree')!.slice('worktree '.length),
+        path,
+        underWay: (underWayAt ??= underWays(repo))(path, index === 0),
         branch: field('branch')?.slice('branch refs/heads/'.length),
         locked: field('locked') !== undefined,
         prunable: field('prunable') !== undefined,
@@ -146,14 +151,26 @@ function folderKeepReasons(
   held: Destinations,
 ): string[] {
   const reasons: string[] = [];
+  const { underWay } = worktree;
+  const branches = [worktree.branch, underWay?.branch].filter((name) => name !== undefined);
+  const gone = !present(worktree.path);
   // A commit of a detached HEAD can be in no branch.
-  if (!worktree.branch) reasons.push('no branch checked out');
-  else if (held.aimed(repo, worktree.branch)) reasons.push('an open job delivers to its branch');
+  if (!branches.length) reasons.push('no branch checked out');
+  else if (branches.some((name) => held.aimed(repo, name))) {
+    reasons.push('an open job delivers to its branch');
+  }
+  if (underWay) {
+    const kept = gone
+      ? goneKept(repo, worktree.path, underWay)
+      : `a ${underWay.operation} under way (${underWay.operation === 'rebase' ? 'finish or abort it' : 'run git bisect reset'} there)`;
+    if (kept) reasons.push(kept);
+  }
   const applies = carnet.applies.repo(realPath(worktree.path));
   if (applies.queue.length) reasons.push('an apply waits there');
   if (applies.stack.length) reasons.push('applied changes not committed there');
   if (worktree.locked) reasons.push('locked');
-  if (worktree.prunable) return reasons;
+  // git does not call a locked folder prunable, gone or not.
+  if (gone || worktree.prunable) return reasons;
   if (git(worktree.path, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
     reasons.push('uncommitted changes');
   }
@@ -162,6 +179,15 @@ function folderKeepReasons(
     reasons.push('a merge, cherry-pick or revert under way');
   }
   return reasons;
+}
+
+// What git ignores at the top of a folder, which goes with it unseen.
+function ignoredIn(folder: string): string[] {
+  if (!present(folder)) return [];
+  const args = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'];
+  return git(folder, args)
+    .split('\0')
+    .filter((entry) => entry && !entry.slice(0, -1).includes('/'));
 }
 
 // Only the folder goes: the branch is the job's delivery.
@@ -173,7 +199,8 @@ function cleanDestinationFolder(
   held: Destinations,
   dryRun: boolean | undefined,
 ): void {
-  const what = `the folder ${worktree.path}${worktree.branch ? ` of ${worktree.branch}` : ''}`;
+  const branch = worktree.branch ?? worktree.underWay?.branch;
+  const what = `the folder ${worktree.path}${branch ? ` of ${branch}` : ''}`;
   const path = realPath(worktree.path);
   let taken = false;
   try {
@@ -198,12 +225,15 @@ function cleanDestinationFolder(
       report(`kept ${what}: ${reasons.join(', ')}`);
       return;
     }
+    const ignored = ignoredIn(worktree.path);
+    const also = ignored.length ? `; also removed: ${ignored.join(', ')}` : '';
     if (dryRun) {
-      report(`would remove ${what}, the branch stays`);
+      report(`would remove ${what}, the branch stays${also}`);
       return;
     }
-    removeWorktree(repo, worktree, false);
-    report(`removed ${what}, the branch stays`);
+    if (worktree.underWay) dropRecord(repo, worktree.path);
+    else removeWorktree(repo, worktree, false);
+    report(`removed ${what}, the branch stays${also}`);
   } catch (error) {
     report(`could not remove ${what}: ${(error as Error).message}`);
   } finally {
@@ -225,10 +255,14 @@ export function gitCleanup(
   const folders = realPath(destinationFolders(workspace));
   // A session named `branches` has its agents' worktrees there too.
   const spaces = new Set(agents.map((agent) => realPath(agent.isolatedSpace)));
-  const forDestination = ({ path, branch }: Worktree) =>
-    strictlyInside(realPath(path), folders) &&
-    !spaces.has(realPath(path)) &&
-    (!branch?.startsWith(`${prefix}branches/`) || held.names.has(branch));
+  const forDestination = ({ path, branch, underWay }: Worktree) => {
+    const name = branch ?? underWay?.branch;
+    return (
+      strictlyInside(realPath(path), folders) &&
+      !spaces.has(realPath(path)) &&
+      (!name?.startsWith(`${prefix}branches/`) || held.names.has(name))
+    );
+  };
   if (!options.dryRun) carnet.applies.releaseDead();
   for (const repo of workspace.repos) {
     let worktrees: Worktree[];

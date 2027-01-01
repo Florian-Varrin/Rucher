@@ -511,3 +511,60 @@ test('a change a hook formats away whole is committed by the server', async () =
   expect(await f.engine.commit(SESSION)).toMatchObject({ done: true, kept: [] });
   expect(f.entry('one').state).toBe('committed');
 });
+
+test('a queued apply is refused while the folder is in a rebase', async () => {
+  const f = fixture();
+  mark(f.launch('one'), 'mod.txt', 3, 'ONE');
+  mark(f.launch('two', { destination: { name: 'feature/cart' } }), 'mod.txt', 30, 'TWO');
+  const folder = f.folderOf();
+  await f.apply('one');
+  await f.engine.commit(SESSION);
+  const [queued] = await f.queue('two');
+  mark(f.repo, 'mod.txt', 3, 'THEIRS');
+  git(f.repo, 'commit', '-q', '-a', '-m', 'theirs');
+  expect(() => git(folder, 'rebase', 'main')).toThrow();
+  const said = `${folder} is in the middle of a rebase of feature/cart: finish or abort the rebase there`;
+
+  const refused = await f.engine.run(queued!.id);
+
+  expect(refused).toMatchObject({ state: 'blocked', blocked: [{ cause: 'target' }] });
+  expect(refused!.blocked![0]!.lines).toEqual([said]);
+});
+
+test('applied work in a folder in a rebase stops the commit and other launches', async () => {
+  const f = fixture();
+  mark(f.launch('one', { destination: NEW, job: 'Cart' }), 'mod.txt', 3, 'ONE');
+  const folder = f.folderOf();
+  await f.apply('one');
+  mark(f.repo, 'other.txt', 5, 'THEIRS');
+  git(f.repo, 'commit', '-q', '-a', '-m', 'theirs');
+  git(folder, 'stash', 'push', '-q');
+  git(folder, 'commit', '--allow-empty', '-q', '-m', 'empty');
+  expect(() => git(folder, 'rebase', '--keep-empty', '--exec', 'false', 'main')).toThrow();
+  git(folder, 'stash', 'apply', '-q');
+
+  const result = await f.engine.commit(SESSION);
+
+  expect(result).toMatchObject({ done: false, blocked: [{ cause: 'target' }] });
+  expect(JSON.stringify(result)).toContain('is in the middle of a rebase of feature/cart');
+  expect(() => f.launch('two', { destination: { name: 'feature/cart' }, job: 'Total' })).toThrow(
+    'which is in the middle of a rebase of feature/cart: finish or abort the rebase there, then commit',
+  );
+});
+
+test('a commit is refused while a rebase is under way, the folder back on the branch', async () => {
+  const f = fixture();
+  mark(f.launch('one'), 'mod.txt', 3, 'ONE');
+  const folder = f.folderOf();
+  await f.apply('one');
+  git(folder, 'stash', 'push', '-q');
+  git(folder, 'commit', '--allow-empty', '-q', '-m', 'empty');
+  expect(() => git(folder, 'rebase', '--force-rebase', '--exec', 'false', 'HEAD~1')).toThrow();
+  git(folder, 'checkout', '-q', '--ignore-other-worktrees', 'feature/cart');
+  git(folder, 'stash', 'apply', '-q');
+
+  const result = await f.engine.commit(SESSION);
+
+  expect(result).toMatchObject({ done: false, blocked: [{ cause: 'target' }] });
+  expect(JSON.stringify(result)).toContain('is in the middle of a rebase of feature/cart');
+});
