@@ -4,10 +4,11 @@ import {
   launchRequestOf,
   type MainContextDelivery,
   wakeLabel,
+  wakeNotice,
   type QueuedMessage as Row,
   type QueuedMessageKind,
 } from '@rucher/core';
-import { type QueuedMessage, type RunnerInput, type SendTiming, slashName } from '@rucher/protocol';
+import { type QueuedMessage, type RunnerInput, slashName } from '@rucher/protocol';
 import { imageCount, shownText } from './outbox.ts';
 import type { Emit } from './runner-events.ts';
 
@@ -38,7 +39,13 @@ const wakeLast = (rows: Row[]) =>
   rows.toSorted((a, b) => Number(a.kind === 'wake') - Number(b.kind === 'wake'));
 
 function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedMessage {
-  const shown = kind === 'wake' ? wakeLabel(text) : kind === 'server' ? label : null;
+  const notice = kind === 'wake' ? wakeNotice(text) : undefined;
+  const shown =
+    kind === 'wake'
+      ? (wakeLabel(text) ?? (notice && `${notice.title}: ${notice.what}`))
+      : kind === 'server'
+        ? label
+        : null;
   return {
     messageId: id,
     text: shownText({ text, ...(images ? { images } : {}) }),
@@ -57,7 +64,11 @@ export class SessionQueue {
   constructor(
     private readonly emit: Emit,
     private readonly unsent: (session: string, messageId: string) => void,
-    private readonly timing: (carnet: Carnet, row: Row) => SendTiming,
+    private readonly sending: (
+      carnet: Carnet,
+      row: Row,
+      behind: boolean,
+    ) => Pick<QueuedMessage, 'timing' | 'notice'>,
   ) {}
 
   views(carnet: Carnet, session: string): QueuedMessage[] {
@@ -118,14 +129,34 @@ export class SessionQueue {
 
   announce(carnet: Carnet, id: string): void {
     const row = carnet.queue.get(id);
-    if (row) this.emit('chat.queued', { session: row.session, ...this.view(carnet, row) });
+    if (!row) return;
+    this.emitQueued(carnet, row);
+    if (row.kind !== 'wake') this.announceWakes(carnet, row.session);
+  }
+
+  private emitQueued(carnet: Carnet, row: Row): void {
+    this.emit('chat.queued', { session: row.session, ...this.view(carnet, row) });
+  }
+
+  // What a wake says of its turn follows the messages ahead of it.
+  private announceWakes(carnet: Carnet, session: string): void {
+    for (const row of carnet.queue.list(session)) {
+      if (row.kind === 'wake' && this.openers.get(row.id) !== false) this.emitQueued(carnet, row);
+    }
   }
 
   // What can be chosen for a message follows what the session does.
   announceAll(carnet: Carnet, session: string, except?: string): void {
     for (const row of carnet.queue.list(session)) {
-      if (row.id !== except && this.openers.get(row.id) !== false) this.announce(carnet, row.id);
+      if (row.id !== except && this.openers.get(row.id) !== false) this.emitQueued(carnet, row);
     }
+  }
+
+  private behind(carnet: Carnet, row: Row): boolean {
+    const waiting = wakeLast(carnet.queue.list(row.session)).filter(
+      (each) => each.state === 'queued' && this.openers.get(each.id) !== false,
+    );
+    return waiting.findIndex((each) => each.id === row.id) > 0;
   }
 
   private view(carnet: Carnet, row: Row): QueuedMessage {
@@ -133,7 +164,7 @@ export class SessionQueue {
     return {
       ...shown,
       ...(this.openers.has(row.id) ? { state: 'queued' as const } : {}),
-      timing: this.timing(carnet, row),
+      ...this.sending(carnet, row, this.behind(carnet, row)),
     };
   }
 
@@ -179,6 +210,7 @@ export class SessionQueue {
     else this.openers.delete(id);
     if (shown) return true;
     this.show(session, rowInput(row), row.label ?? undefined, before);
+    this.announceWakes(carnet, session);
     return true;
   }
 
@@ -196,6 +228,7 @@ export class SessionQueue {
   remove(carnet: Carnet, row: Row, reason: 'withdrawn' | 'failed'): boolean {
     if (!carnet.queue.move(row.id, reason)) return false;
     this.withdrawn(row.session, row, reason);
+    this.announceWakes(carnet, row.session);
     const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
     if (carnet.launchProposals.open(row.session).some((open) => open.id === proposal)) {
       carnet.launchProposals.dismiss(row.session, proposal!);

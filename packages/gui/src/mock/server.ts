@@ -464,6 +464,40 @@ const SPEC_FOLDERS: SpecFolderView[] = [
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
+interface Wake {
+  label: string;
+  title: string;
+  what: string;
+  passed?: string;
+}
+
+const WAKES: Wake[] = [
+  {
+    label: 'Session woken up · job-branch passed your message on',
+    title: 'From job-branch',
+    what: 'You told it something that concerns this session.',
+    passed:
+      'job-branch relays, in its own words:\nThe release moves to Friday.\nYou told job-branch:\nShip on Friday, and tell the session.',
+  },
+  {
+    label: 'Session woken up · api-schema ended',
+    title: 'From api-schema',
+    what: 'It handed in its report.',
+  },
+];
+
+function wakeNotice({ title, what, passed }: Wake, waits: boolean) {
+  const when = waits
+    ? 'On hold: this session reads it after your next message, or now if you send it.'
+    : 'This session reads it when its turn ends.';
+  return {
+    title,
+    text: `${what} ${when} This message asks nothing of you.`,
+    ...(passed ? { details: { label: 'What was passed on', text: passed } } : {}),
+    removal: 'Removed, this session is never told.',
+  };
+}
+
 export function serveMock(
   transport: Transport,
   given?: Snapshot,
@@ -582,6 +616,8 @@ export function serveMock(
     forced?: boolean;
     now?: boolean;
     at?: string;
+    // A message the server wrote on its own.
+    wake?: Wake;
   };
   // By conversation: the last image number given.
   const lastImages = new Map<string, number>();
@@ -602,12 +638,25 @@ export function serveMock(
   const held = new Set<string>();
 
   function read(from: Record<string, string>, sent: Sent): void {
-    const { id: messageId, shown: text } = sent;
-    emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
+    const { id: messageId, shown: text, wake } = sent;
+    const said = wake ? { text: wake.label, kind: 'event' as const } : { text, ...pictures(sent) };
+    emit('chat.message', { ...from, messageId, role: 'user', ...said });
   }
 
   // Images do not join a running turn here, so that one moment shows as unavailable.
-  function timing(sent: Sent): SendTiming {
+  function timing(sent: Sent, waits: boolean): SendTiming {
+    if (sent.wake) {
+      const cut = waits ? {} : { unavailable: 'What an agent hands over never cuts a turn' };
+      return {
+        chosen: 'turn',
+        ...(waits ? { next: 'now' as const } : {}),
+        options: [
+          { moment: 'turn', label: 'After turn' },
+          { moment: 'call', label: 'After this call', unavailable: 'No turn takes it' },
+          { moment: 'now', label: 'Now', ...cut },
+        ],
+      };
+    }
     const chosen = sent.now ? 'now' : sent.forced ? 'call' : 'turn';
     const reason = sent.images ? 'This harness cannot add images to a running turn' : undefined;
     const call = chosen === 'turn' ? reason : undefined;
@@ -623,12 +672,27 @@ export function serveMock(
     };
   }
 
+  const told = ({ wake }: Sent, waits: boolean) =>
+    wake && { label: wake.label, notice: wakeNotice(wake, waits) };
+
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
     const at = (sent.at ??= new Date().toISOString());
     const { id: messageId, shown: text } = sent;
-    const choice = from.agent ? {} : { timing: timing(sent) };
-    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent), ...choice });
+    const key = `${from.session}/`;
+    const waits = held.has(key) || !playing.has(key);
+    const choice = from.agent ? {} : { timing: timing(sent, waits) };
+    const notice = told(sent, waits);
+    emit('chat.queued', {
+      ...from,
+      messageId,
+      text,
+      at,
+      state,
+      ...pictures(sent),
+      ...choice,
+      ...notice,
+    });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -647,6 +711,14 @@ export function serveMock(
     if (!agent) tellMain(session, sent.id);
     read(from, sent);
     play(session, agent, sent.text);
+  }
+
+  // The turn this opens gets two messages of the server behind it.
+  function wakeUp(session: string, sent: Sent): void {
+    say(session, null, sent);
+    for (const wake of WAKES) {
+      say(session, null, { id: crypto.randomUUID(), text: '', shown: wake.label, wake });
+    }
   }
 
   function readWaiting(session: string, agent: string | null): void {
@@ -707,7 +779,9 @@ export function serveMock(
     const waiting = unread.get(key) ?? [];
     const sent = waiting.find((item) => item.id === id);
     if (!sent) return { refused: 'That message no longer waits in the queue' };
-    const option = timing(sent).options.find((item) => item.moment === to)!;
+    const option = timing(sent, held.has(key) || !playing.has(key)).options.find(
+      (item) => item.moment === to,
+    )!;
     if (option.unavailable) return { refused: option.unavailable };
     if (to !== 'now') {
       sent.forced = to === 'call';
@@ -924,6 +998,7 @@ export function serveMock(
         const busy = playing.has(`${session}/${recipient}`);
         const state = !busy ? 'sent' : steer && !recipient ? 'forced' : 'queued';
         queueMicrotask(() => {
+          if (target.to === 'main' && text === 'wake me') return wakeUp(session, sent);
           if (target.to === 'agent') return say(session, target.name, sent);
           say(session, null, sent, steer);
           if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
@@ -1003,7 +1078,7 @@ export function serveMock(
           ...pictures(sent),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
-          ...(agent ? {} : { timing: timing(sent) }),
+          ...(agent ? {} : { timing: timing(sent, false), ...told(sent, false) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
         const jobs = played ? { jobs: [played] } : {};
@@ -1484,7 +1559,7 @@ export function serveMock(
         const waiting = unread.get(key) ?? [];
         if (waiting.length > 0 && target.to !== 'agent') {
           held.add(key);
-          for (const sent of waiting.filter((item) => item.forced)) {
+          for (const sent of waiting.filter((item) => item.forced || item.wake)) {
             sent.forced = false;
             announce({ session }, sent);
           }

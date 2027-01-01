@@ -376,6 +376,15 @@ export const QueuedMessageSchema = z.object({
   label: z.string().optional(),
   // The session's queue only.
   timing: SendTimingSchema.optional(),
+  // A message the server wrote on its own, told in words; a client without it shows `label`.
+  notice: z
+    .object({
+      title: z.string(),
+      text: z.string(),
+      details: z.object({ label: z.string(), text: z.string() }).optional(),
+      removal: z.string(),
+    })
+    .optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 

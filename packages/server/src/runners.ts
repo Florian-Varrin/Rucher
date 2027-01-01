@@ -121,7 +121,6 @@ import {
   type MethodResult,
   type ModelInfo,
   type SendMoment,
-  type SendTiming,
 } from '@rucher/protocol';
 import {
   AgentRunners,
@@ -162,7 +161,7 @@ import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
-import { timingOf } from './send-moment.ts';
+import { noticeOf, type TimingFacts, timingOf } from './send-moment.ts';
 import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
@@ -429,7 +428,7 @@ export class Runners {
     this.queue = new SessionQueue(
       options.emit,
       (session, id) => this.numbering.forget(conversationKey(session), id),
-      (carnet, row) => this.timing(carnet, row),
+      (carnet, row, behind) => this.sendingOf(carnet, row, behind),
     );
     this.wakes = new SessionWakes(options.wakeDelayMs ?? WAKE_DELAY_MS, (key) => {
       const lead = Leaders.keyed(key);
@@ -2624,7 +2623,7 @@ export class Runners {
     await (live ? live.reconciled : this.reconcile(carnet, session));
     const row = this.queue.waiting(carnet, session.id, id);
     if (!row) return gone();
-    const { chosen, options } = this.timing(carnet, row);
+    const { chosen, options } = timingOf(row, this.timingFacts(carnet, row));
     const unavailable = options.find((option) => option.moment === moment)?.unavailable;
     if (unavailable || chosen === moment) return unavailable;
     // Without a runner, `call` is unavailable and a message always waits for its turn.
@@ -2734,18 +2733,25 @@ export class Runners {
     return true;
   }
 
-  private timing(carnet: Carnet, row: QueuedRow): SendTiming {
+  private timingFacts(carnet: Carnet, row: QueuedRow): TimingFacts {
     const live = this.live.get(row.session);
     const harness = live?.harness ?? this.harnessFor(this.resolve(row.session).session);
     const { steer } = harness.capabilities;
-    return timingOf(row, {
+    return {
       open: !!live,
       running: !!live && live.activity !== 'idle',
       steer: live && !live.runner.steer ? 'none' : steer,
       withdraws: !live || !!live.runner.withdraw,
       forced: this.queue.forced(carnet, row.session).map((each) => each.id),
       now: live?.queue.now,
-    });
+    };
+  }
+
+  private sendingOf(carnet: Carnet, row: QueuedRow, behind: boolean) {
+    const facts = this.timingFacts(carnet, row);
+    const held = this.live.get(row.session)?.queue.held ?? sessionHeld(carnet, row.session);
+    const notice = noticeOf(row, facts, { held, behind });
+    return { timing: timingOf(row, facts), ...(notice ? { notice } : {}) };
   }
 
   /** The agents a message to all reaches besides the main. */

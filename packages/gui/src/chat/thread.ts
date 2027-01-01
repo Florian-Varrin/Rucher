@@ -165,6 +165,7 @@ export interface QueuedMessage {
   // The line of a text the server sent on its own.
   label?: string;
   timing?: EventPayload<'chat.queued'>['timing'];
+  notice?: EventPayload<'chat.queued'>['notice'];
 }
 
 // What the model has begun to write, since this client saw it begin.
@@ -351,12 +352,22 @@ function queuedOf({
   firstImage,
   at,
   timing,
+  notice,
 }: Pick<
   EventPayload<'chat.queued'>,
-  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage' | 'at' | 'timing'
+  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage' | 'at' | 'timing' | 'notice'
 >): QueuedMessage {
   // `imageCount` is always set: a rewritten message may have lost its images.
-  const row = { id: messageId, text, state, at, imageCount: images, firstImage, timing };
+  const row: QueuedMessage = {
+    id: messageId,
+    text,
+    state,
+    at,
+    imageCount: images,
+    firstImage,
+    timing,
+    notice,
+  };
   return label === undefined ? row : { ...row, label };
 }
 

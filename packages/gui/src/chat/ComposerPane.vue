@@ -724,8 +724,8 @@ async function steer(): Promise<void> {
     return;
   }
   if (picked.value) {
-    const { id, label } = picked.value;
-    if (ownQueue.value && label === undefined) await advance(shown, id);
+    const { id, label, timing } = picked.value;
+    if (ownQueue.value && (label === undefined || timing?.next)) await advance(shown, id);
   } else if (editing.value) {
     const id = await save();
     if (id) await advance(shown, id);

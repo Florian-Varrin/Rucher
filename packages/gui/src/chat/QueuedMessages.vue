@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SendMoment } from '@rucher/protocol';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { imageUrl } from './images.ts';
 import type { QueuedMessage } from './thread.ts';
 
@@ -31,7 +31,9 @@ const announced = computed(() => {
   const message = props.messages[at];
   if (!message) return '';
   const state = stateOf(message).toLowerCase();
-  return `${at + 1} of ${props.messages.length}, ${state}: ${message.label ?? message.text}`;
+  const place = `${at + 1} of ${props.messages.length}`;
+  if (message.notice) return `${place}, ${message.notice.title}. ${message.notice.text}`;
+  return `${place}, ${state}: ${message.label ?? message.text}`;
 });
 // The one Ctrl+Enter acts on.
 const next = computed(() => {
@@ -47,9 +49,31 @@ function enterDoes(message: QueuedMessage): string {
 const hint = computed(() => {
   const picked = props.messages.find((message) => message.id === props.picked);
   if (!picked) return null;
-  const sends = props.session ? ' · Ctrl+Enter changes when it is sent' : '';
-  return `j k to move${enterDoes(picked)} · Delete removes${sends} · Esc goes back`;
+  const changes = props.session && (picked.label === undefined || picked.timing?.next);
+  const sends = changes ? ' · Ctrl+Enter changes when it is sent' : '';
+  const loses = picked.notice ? ` · ${picked.notice.removal}` : '';
+  return `j k to move${enterDoes(picked)} · Delete removes${sends} · Esc goes back${loses}`;
 });
+
+function nameOf(message: QueuedMessage): string {
+  return message.notice?.title ?? message.label ?? (message.text || 'image');
+}
+
+// A message the server wrote offers only what would change it, and nothing without a choice.
+function choices(message: QueuedMessage) {
+  const options = message.timing?.options ?? [];
+  if (message.label === undefined) return options;
+  return options.filter(
+    (option) => !option.unavailable && option.moment !== message.timing?.chosen,
+  );
+}
+
+const list = useTemplateRef<HTMLElement>('list');
+watch(
+  () => props.picked,
+  () => list.value?.querySelector('.picked')?.scrollIntoView({ block: 'nearest' }),
+  { flush: 'post' },
+);
 
 // A choice made from the field is heard, as no button has the focus then.
 const moved = ref('');
@@ -61,7 +85,7 @@ watch(
       const message = props.messages.find((each) => each.id === id);
       if (!message?.timing || !chosen.get(id) || chosen.get(id) === moment) continue;
       const label = message.timing.options.find((option) => option.moment === moment)?.label;
-      moved.value = `${label}: ${message.label ?? message.text}`;
+      moved.value = `${label}: ${nameOf(message)}`;
     }
   },
 );
@@ -77,16 +101,26 @@ watch(
     <p v-if="onHold" class="note" data-testid="queued-title">
       On hold · your next message goes first, these follow
     </p>
-    <ul>
+    <ul ref="list">
       <li
         v-for="message in messages"
         :key="message.id"
-        :class="{ picked: message.id === picked }"
+        :class="{ picked: message.id === picked, server: message.notice }"
         :aria-current="message.id === picked ? 'true' : undefined"
         data-testid="queued-message"
       >
-        <span class="state" data-testid="queued-state">{{ stateOf(message) }}</span>
-        <span class="text">{{ message.label ?? message.text }}</span>
+        <div v-if="message.notice" class="notice" data-testid="queued-notice">
+          <strong data-testid="queued-from">{{ message.notice.title }}</strong>
+          <p data-testid="queued-said">{{ message.notice.text }}</p>
+          <details v-if="message.notice.details" data-testid="queued-details">
+            <summary>{{ message.notice.details.label }}</summary>
+            <pre tabindex="0">{{ message.notice.details.text }}</pre>
+          </details>
+        </div>
+        <template v-else>
+          <span class="state" data-testid="queued-state">{{ stateOf(message) }}</span>
+          <span class="text">{{ message.label ?? message.text }}</span>
+        </template>
         <img
           v-for="(image, index) in message.images ?? []"
           :key="index"
@@ -97,25 +131,31 @@ watch(
           type="button"
           class="remove"
           data-testid="queued-cancel"
-          :aria-label="`Remove: ${message.label ?? (message.text || 'image')}`"
-          title="Remove"
+          :aria-label="`Remove: ${nameOf(message)}`"
+          :aria-describedby="message.notice ? `loses-${message.id}` : undefined"
+          :title="message.notice?.removal ?? 'Remove'"
           @click="emit('withdraw', message.id)"
         >
           ×
         </button>
+        <span v-if="message.notice" :id="`loses-${message.id}`" class="why loses">{{
+          message.notice.removal
+        }}</span>
         <div
-          v-if="message.timing && message.id !== editing"
+          v-if="choices(message).length > 0 && message.id !== editing"
           class="when"
           role="group"
-          :aria-label="`When to send: ${message.label ?? (message.text || 'image')}`"
+          :aria-label="`When to send: ${nameOf(message)}`"
         >
-          <template v-for="option in message.timing.options" :key="option.moment">
+          <template v-for="option in choices(message)" :key="option.moment">
             <!-- A double click would reach the message that takes the place of one sent. -->
             <button
               type="button"
               class="moment"
               :data-testid="`queued-${option.moment}`"
-              :aria-pressed="option.moment === message.timing.chosen"
+              :aria-pressed="
+                message.label === undefined ? option.moment === message.timing?.chosen : undefined
+              "
               :aria-disabled="option.unavailable ? 'true' : undefined"
               :aria-describedby="
                 option.unavailable ? `why-${message.id}-${option.moment}` : undefined
@@ -135,7 +175,7 @@ watch(
               >{{ option.unavailable }}</span
             >
           </template>
-          <span v-if="message.id === next && message.timing.next" class="key">Ctrl+Enter</span>
+          <span v-if="message.id === next && message.timing?.next" class="key">Ctrl+Enter</span>
         </div>
       </li>
     </ul>
@@ -206,6 +246,47 @@ li.picked {
   overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+li.server {
+  border-left: 3px double var(--muted);
+}
+.notice {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.notice p {
+  margin: 2px 0 0;
+}
+summary {
+  width: fit-content;
+  font-size: var(--fs);
+  color: var(--muted);
+  cursor: pointer;
+}
+summary:focus-visible,
+pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+pre {
+  max-height: 7rem;
+  margin: 4px 0 0;
+  overflow: auto;
+  font: inherit;
+  font-size: var(--fs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Not on hover: the list would grow and move the button from under the pointer. */
+.remove:focus-visible + .loses {
+  position: static;
+  order: 3;
+  flex-basis: 100%;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  color: var(--muted);
 }
 .when {
   display: flex;
@@ -280,6 +361,7 @@ img {
   color: var(--muted);
   opacity: 0;
 }
+li.server .remove,
 li:hover .remove,
 .remove:focus-visible {
   opacity: 1;
