@@ -102,7 +102,7 @@ describe('the plan of ten steps and five loops', () => {
 
   test('a screen reader gets each step with what it follows and its loop', () => {
     expect(node(graph.nodes, 's3').label).toBe(
-      'Invalidation, implement, claude cold opus medium, load 2, waits for 2 steps, follows Schema review and Client review',
+      'Invalidation, implement, claude cold opus medium, load medium, waits for 2 steps, follows Schema review and Client review',
     );
     expect(node(graph.nodes, 'r2').label).toContain('loops back to Redis client, up to 3 rounds');
   });
@@ -127,7 +127,7 @@ describe('the plan of ten steps and five loops', () => {
     expect(html.match(/tabindex="-1"/g)).toHaveLength(9);
     expect(html).toContain('Do Invalidation');
     expect(html).toContain('Plan graph, 10 steps, 5 loops');
-    for (const shown of ['[im]', 'claude·cold·opus·medium', 'load 2', 'waits for 2 steps']) {
+    for (const shown of ['[im]', 'claude·cold·opus·medium', 'load medium', 'waits for 2 steps']) {
       expect(html).toContain(shown);
     }
   });

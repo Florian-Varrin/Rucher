@@ -842,6 +842,17 @@ describe('loads of a plan', () => {
     expect(content).not.toContain('level:');
   });
 
+  test.each(['load: huge', 'level: heavy'])(
+    'are given with none picked over %s, each then written',
+    (written) => {
+      const made = setup();
+      made.handIn(plan(step(`id: s1, kind: implement, ${written}, repos: [shop-0]`)));
+      const { load } = made.carnet.plans.stepChoices(made.session, 'csv', 's1', HOST);
+      expect(load!.value).toBeNull();
+      expect(setStep(made, 'medium').content).toContain('load: medium');
+    },
+  );
+
   test('are given with their four choices, that of the kind included', () => {
     const made = setup();
     made.handIn(plan(step('id: s1, kind: implement, repos: [shop-0]')));

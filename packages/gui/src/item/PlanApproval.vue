@@ -145,6 +145,7 @@ defineExpose({ focus, drawn: shown });
       :undrawn="state.plan?.undrawn"
       :selected="selected"
       :choices="choices"
+      :load="state.load"
       :locked="locked"
       :busy="state.saving"
       @select="selected = $event"

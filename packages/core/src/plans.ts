@@ -7,6 +7,7 @@ import {
 } from '@rucher/carnet';
 import {
   type JobStepView,
+  type Level,
   LEVEL_WORDS,
   type MethodResult,
   RucherError,
@@ -445,11 +446,11 @@ function approvedSteps(
   const frozen = new Map(held.map((one) => [one.step.id, one]));
   return carnet.steps.views(session, held[0]!.job).flatMap((view) => {
     const found = frozen.get(view.step.id);
-    return found ? [frozenView(view, found)] : [];
+    return found ? [frozenView(carnet, view, found)] : [];
   });
 }
 
-function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
+function frozenView(carnet: Carnet, view: JobStepView, held: PlanJobStep): JobStepView {
   const { step, kindDef } = held;
   const run = frozenStepRun(held);
   const context = step.continue === undefined ? run.mode : 'promote';
@@ -459,7 +460,13 @@ function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
     abbr: kindDef.abbr,
     runTag: plannedRunTag({ ...run, context }),
     level: step.level!,
+    load: loadShown(carnet, step.level!),
   };
+}
+
+function loadShown(carnet: Carnet, level: Level): JobStepView['load'] {
+  const found = configuredLevels(carnet.env).find((one) => one.level === level)!;
+  return { name: LOAD_LABEL, label: loadChoiceLabel(level), explanation: loadExplanation(found) };
 }
 
 /** Every step of a job, with where each stands. */
@@ -473,7 +480,7 @@ export function showJob(
   const frozen = new Map(carnet.steps.frozen(job.id).map((one) => [one.step.id, one]));
   const views = carnet.steps.views(session, job.id).map((view) => {
     const held = frozen.get(view.step.id);
-    return held ? frozenView(view, held) : view;
+    return held ? frozenView(carnet, view, held) : view;
   });
   return { title: job.title, steps: liveSteps(carnet, session, job.id, views, host) };
 }

@@ -281,6 +281,7 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       :undrawn="state.plan?.undrawn"
       :selected="selected"
       :choices="choices"
+      :load="state.load"
       :locked="state.plan?.stepEdit?.refused"
       :busy="state.saving"
       @select="selected = $event"

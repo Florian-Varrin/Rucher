@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
-import type { RunField, StepFields } from './plan.ts';
+import type { RunField, RunRow } from './plan.ts';
 
 const props = defineProps<{
   title: string;
-  fields: StepFields;
+  fields: readonly RunRow[];
   // A change is on its way: nothing is picked until it is read back.
   busy?: boolean | undefined;
 }>();
@@ -13,13 +13,16 @@ const emit = defineEmits<{ set: [field: RunField, value: string | null]; leave: 
 
 const root = ref<HTMLElement | null>(null);
 
-type Field = StepFields[number];
+type Field = RunRow;
 
 // A value the step writes that is not offered still shows as the one in place.
 const choicesOf = ({ value, choices }: Field): Field['choices'] =>
-  choices.some((choice) => choice.value === value)
+  value === null || choices.some((choice) => choice.value === value)
     ? choices
-    : [...choices, { value, label: value! }];
+    : [...choices, { value, label: value }];
+
+const explanationOf = (field: Field) =>
+  field.choices.find((choice) => choice.value === field.value)?.explanation;
 
 const refusedOf = (field: Field) => field.choices.filter((choice) => choice.unavailable);
 
@@ -81,7 +84,7 @@ defineExpose({
         :class="{ on: choice.value === field.value, refused: choice.unavailable }"
         :aria-pressed="choice.value === field.value"
         :aria-disabled="busy || choice.unavailable !== undefined"
-        :title="choice.unavailable"
+        :title="choice.unavailable ?? choice.explanation"
         @click="pick(field, choice)"
       >
         {{ choice.label }}
@@ -89,6 +92,7 @@ defineExpose({
       <span v-for="choice in refusedOf(field)" :key="choice.value!" class="why">
         no {{ choice.label }}: {{ choice.unavailable }}
       </span>
+      <span v-if="explanationOf(field)" class="why explanation">{{ explanationOf(field) }}</span>
     </div>
   </div>
 </template>
@@ -141,6 +145,9 @@ button.refused {
 .why {
   color: var(--muted);
   font-size: var(--fs-s);
+}
+.explanation {
+  flex-basis: 100%;
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

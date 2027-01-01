@@ -221,6 +221,7 @@ function continued(
   const { effects, agent: next } = promote(carnet, session, agent.name, {
     kind: step.kind,
     frozen: kindDef,
+    level: step.level,
     repo: repoOf(frozen),
     deliver: step.deliver ?? frozen.deliver,
     efforts: host.efforts as ((model: string) => readonly string[]) | undefined,

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onUpdated, ref, watch } from 'vue';
-import type { JobStepView, StepProblem, UndrawnStep } from '@rucher/protocol';
+import {
+  type JobStepView,
+  LEVEL_WORDS,
+  type StepProblem,
+  type UndrawnStep,
+} from '@rucher/protocol';
 import { direction, stepOf } from '../shell/commands.ts';
 import { dragToPan } from '../ui/pan.ts';
 import {
@@ -13,7 +18,7 @@ import {
   plural,
   problemText,
 } from './graph.ts';
-import type { RunField, StepFields } from './plan.ts';
+import type { RunField, RunRow, StepFields, StepLoad } from './plan.ts';
 import StepRun from './StepRun.vue';
 
 const props = defineProps<{
@@ -24,6 +29,7 @@ const props = defineProps<{
   selected: string | null;
   // What the current step may run on, when it can be changed.
   choices?: { step: string; fields: StepFields } | null | undefined;
+  load?: StepLoad | null | undefined;
   // Why no step can be changed.
   locked?: string | undefined;
   busy?: boolean | undefined;
@@ -42,6 +48,23 @@ const current = computed(
     graph.value.nodes.find((node) => node.id === props.selected) ?? firstNode(graph.value.nodes),
 );
 const live = computed(() => graph.value.nodes.some((node) => node.live));
+const load = computed(() => (props.load?.step === current.value?.id ? props.load : null));
+// The rows of the current step when it can be changed, its load last.
+const rows = computed((): RunRow[] | null => {
+  const id = current.value?.id;
+  if (props.locked || !id || props.choices?.step !== id) return null;
+  if (!load.value) return props.choices.fields;
+  const { label, value, choices } = load.value;
+  return [...props.choices.fields, { field: 'load', label, value, choices }];
+});
+// The load of a step that cannot be changed: as approved, else as its text gives it.
+const shownLoad = computed(() => {
+  if (current.value?.load) return current.value.load;
+  const level = current.value?.level;
+  const value = level ? LEVEL_WORDS[level] : load.value?.value;
+  const choice = load.value?.choices.find((one) => one.value === value);
+  return choice && { name: load.value!.label, ...choice };
+});
 const graphRoot = ref<HTMLElement | null>(null);
 const actions = ref<HTMLElement | null>(null);
 const root = ref<HTMLElement | null>(null);
@@ -226,7 +249,7 @@ defineExpose({ focus });
             <span v-if="node.change" class="change" data-testid="graph-change"
               >Δ {{ node.change }}</span
             >
-            <span v-else-if="node.level">load {{ node.level }}</span>
+            <span v-else-if="node.heavy">{{ node.heavy }}</span>
             <span v-if="node.marks" class="marks" data-testid="graph-marks"
               >⚠ {{ node.marks }}</span
             >
@@ -275,6 +298,12 @@ defineExpose({ focus });
           </button>
         </div>
       </template>
+      <div v-if="!rows && shownLoad" class="load" data-testid="step-load-read">
+        <p>
+          <span class="muted">{{ shownLoad.name }}</span> {{ shownLoad.label }}
+        </p>
+        <p class="muted">{{ shownLoad.explanation }}</p>
+      </div>
       <p>{{ current.goal }}</p>
       <p v-if="current.reads" class="muted" data-testid="graph-reads">Reads {{ current.reads }}</p>
       <p v-if="current.runTag" class="muted">{{ current.runTag }}</p>
@@ -289,11 +318,11 @@ defineExpose({ focus });
       </p>
       <p v-if="locked" class="muted" data-testid="graph-locked">{{ locked }}</p>
       <StepRun
-        v-else-if="choices?.step === current.id"
+        v-if="rows"
         ref="stepRun"
         :key="current.id"
         :title="current.title"
-        :fields="choices.fields"
+        :fields="rows"
         :busy="busy"
         @set="(field, value) => emit('set', current!.id, field, value)"
         @leave="focus"
@@ -548,6 +577,9 @@ h3 {
 }
 .muted {
   color: var(--muted);
+}
+.load {
+  margin: 6px 0;
 }
 @media (max-height: 700px) {
   .graph {

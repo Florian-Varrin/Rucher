@@ -309,6 +309,8 @@ export const JobStepViewSchema = z.object({
   abbr: z.string().optional(),
   runTag: z.string().optional(),
   level: LevelSchema.optional(),
+  // Only on approved steps: their load in words.
+  load: z.object({ name: z.string(), label: z.string(), explanation: z.string() }).optional(),
   // Only on approved steps, as `plan.show` and `job.show` give them.
   live: StepLiveSchema.optional(),
   // How an amendment that waits differs from the approved plan.

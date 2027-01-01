@@ -549,7 +549,7 @@ export function runChoices(
   });
 }
 
-/** The load a step of this text starts with. */
+/** The load a step of this text starts with; none while the one it writes cannot be read. */
 export function stepLoad(
   carnet: Carnet,
   session: string,
@@ -560,7 +560,12 @@ export function stepLoad(
   const drafts = readPlanSteps(content)?.drafts ?? [];
   const { byId, choose } = stepRuns(carnet, session, drafts, host, undefined);
   const draft = byId.get(id);
-  return draft && (choose(draft, draft.fields).level ?? draft.fields.level);
+  if (!draft) return undefined;
+  const written = draft.written as { load?: unknown; level?: unknown } | null;
+  // An empty key reads as null: written all the same.
+  const wrote = written?.load !== undefined || written?.level !== undefined;
+  const unread = wrote && draft.fields.level === undefined;
+  return unread ? undefined : (choose(draft, draft.fields).level ?? draft.fields.level);
 }
 
 /** The harness a step of this text would run on. */

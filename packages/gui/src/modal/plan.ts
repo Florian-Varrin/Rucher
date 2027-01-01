@@ -7,7 +7,16 @@ import { changed, type Modal, type PlanEdit, planKey } from './store.ts';
 
 export type Plan = MethodResult<'plan.show'>;
 export type StepFields = MethodResult<'plan.stepChoices'>['fields'];
-export type RunField = StepFields[number]['field'];
+export type Load = MethodResult<'plan.stepChoices'>['load'];
+export type StepLoad = Load & { step: string };
+export type RunField = StepFields[number]['field'] | 'load';
+// One choice of a step among those the server offers.
+export interface RunRow {
+  field: RunField;
+  label: string;
+  value: string | null;
+  choices: (StepFields[number]['choices'][number] & { explanation?: string })[];
+}
 
 // A supervisor's or the session's edit that the current version does not hold.
 export interface Dropped {
@@ -46,6 +55,7 @@ export function createPlanView(
     questions: [] as MethodResult<'questions.list'>['questions'],
     dropped: null as Dropped | null,
     choices: null as { step: string; fields: StepFields } | null,
+    load: null as StepLoad | null,
     // Lines the latest edit changed against the agent's own last version.
     edited: null as { author: Plan['author']; lines: LineDiff } | null,
     error: null as string | null,
@@ -105,16 +115,19 @@ export function createPlanView(
   async function choose(step: string | null): Promise<void> {
     const turn = ++asking;
     if (state.choices?.step !== step) state.choices = null;
+    if (state.load?.step !== step) state.load = null;
     const edits = state.plan?.stepEdit;
-    if (step === null || !edits || edits.refused !== undefined) {
-      state.choices = null;
-      return;
-    }
+    const editable = edits !== undefined && edits.refused === undefined;
+    if (!editable) state.choices = null;
+    if (step === null || !state.plan) return;
     try {
-      const { fields } = await desk.request('plan.stepChoices', { session, agent, step });
-      if (turn === asking) state.choices = { step, fields };
+      const { fields, load } = await desk.request('plan.stepChoices', { session, agent, step });
+      if (turn !== asking) return;
+      if (editable) state.choices = { step, fields };
+      state.load = load ? { step, ...load } : null;
     } catch (error) {
-      if (turn === asking) state.error = (error as Error).message;
+      // An amendment may hold no such step any more: one only read goes without its load.
+      if (turn === asking && editable) state.error = (error as Error).message;
     }
   }
 
