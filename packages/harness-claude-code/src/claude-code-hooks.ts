@@ -124,6 +124,8 @@ export const claudeCodeHooks: HarnessHooks = {
     'CLAUDE_CODE_SESSION_ID',
     'CLAUDE_CODE_ENTRYPOINT',
     'CLAUDE_CODE_SSE_PORT',
+    // Left on a command, it would pass for a hook.
+    'CLAUDE_PROJECT_DIR',
   ],
   configEnv(env) {
     return env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};

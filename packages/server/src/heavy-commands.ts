@@ -15,6 +15,9 @@ import {
   noteName,
   readAnswer,
   readRequest,
+  roomSettings,
+  SENSOR_LIMITS,
+  sensorLimits,
   shellQuote,
 } from '@rucher/core';
 import type { CommandChannel } from '@rucher/protocol';
@@ -184,7 +187,7 @@ export class HeavyCommands {
   open(owner: ProcessOwner): { commands: CommandChannel; env: Record<string, string> } {
     const { directory } = this.channel(owner);
     const { programs } = channelFolders(directory);
-    const { env, rucher } = this.options;
+    const { env, rucher, machine } = this.options;
     if (process.platform !== 'win32') {
       const program = join(programs, 'rucher');
       writeFileAtomic(program, `#!/bin/sh\nexec ${rucher.map(shellQuote).join(' ')} "$@"\n`);
@@ -194,6 +197,7 @@ export class HeavyCommands {
       commands: commandChannel(directory, rucher),
       env: {
         [COMMAND_CHANNEL]: directory,
+        [SENSOR_LIMITS]: sensorLimits(roomSettings(env, machine)),
         PATH: [programs, env.PATH].filter(Boolean).join(delimiter),
       },
     };

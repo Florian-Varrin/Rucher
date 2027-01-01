@@ -111,6 +111,8 @@ Every temperature sensor the computer offers, thermal zone or chip, is read. By 
 - `brake` must be above `close`, both given or one of them from the declared limit. Both given in the wrong order is a config error. When only the declared limit shows the wrong order, the error is logged and shown, and each limit is the lower of the given and the declared one.
 - A name no sensor has is said once in the server's log, as for `ignoredSensors`.
 
+A server started on a test home (`RUCHER_HOME`) by an agent takes `machine.sensors` and `machine.ignoredSensors` from the server that runs that agent ([`RUCHER_SENSOR_LIMITS`](reference/files-and-env.md#environment-variables)), each only when its own config does not give it; a config that gives `machine.sensors` takes no `ignoredSensors` either, which could cancel one of its limits. Settings shows only what the config files say.
+
 While the global config cannot be loaded, whatever is wrong in it, the server keeps the last valid `machine` settings, including after a restart, and shows the error until it is fixed. A server that starts on a broken config with no last valid copy runs on the defaults, applies no [learned limit](server/limits.md#sensors-that-read-high) and shows the error.
 
 ## Resolution

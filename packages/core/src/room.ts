@@ -5,6 +5,7 @@ import {
   type MachineSize,
   type MachineSettings,
   type MachineStage,
+  parseConfig,
   sensorLevel,
   type Source,
 } from '@rucher/config';
@@ -159,9 +160,32 @@ export function readSize(monitor: MachineMonitor): MachineSize | undefined {
   return reading && { processors: reading.processors, memory: reading.memory.total };
 }
 
+export const SENSOR_LIMITS = 'RUCHER_SENSOR_LIMITS';
+
+export function sensorLimits({ sensors, ignoredSensors }: MachineSettings): string {
+  return JSON.stringify({ sensors, ignoredSensors });
+}
+
+// A test home has no limits of its own. A real home never takes them from its environment.
+function withInheritedLimits(env: NodeJS.ProcessEnv, global: Source): Source {
+  const value = env[SENSOR_LIMITS];
+  if (!env.RUCHER_HOME || !value) return global;
+  try {
+    const given = parseConfig({ machine: JSON.parse(value) }, SENSOR_LIMITS);
+    // Ignoring a sensor would cancel a limit the home gives it, under its name or its id.
+    const taken = global.has('machine.sensors')
+      ? []
+      : ['machine.sensors', 'machine.ignoredSensors'];
+    const limits = [...given].filter(([key]) => taken.includes(key));
+    return new Map([...limits, ...global]);
+  } catch {
+    return global;
+  }
+}
+
 export function roomSettings(env: NodeJS.ProcessEnv, monitor: MachineMonitor): MachineSettings {
   const size = readSize(monitor) ?? { processors: 0, memory: 0 };
-  return machineSettings(machineConfig(env).global, size);
+  return machineSettings(withInheritedLimits(env, machineConfig(env).global), size);
 }
 
 /** What a sensor has reached with no shutdown, when that may stand for its declared limit. */

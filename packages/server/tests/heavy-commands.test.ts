@@ -17,6 +17,7 @@ import {
   createWorkspace,
   globalConfigPath,
   openCarnetStore,
+  SENSOR_LIMITS,
 } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, rucherPaths } from '@rucher/system';
@@ -216,6 +217,14 @@ test('an agent and a session are told that their command ended, where the harnes
     { owner: { session: session.id }, points: 3 },
   ]);
   expect(store.workspace(null).loadJournal.openCommands()).toEqual([]);
+});
+
+test('a conversation is given the sensor limits of its server', async () => {
+  const { runner } = await boot();
+  expect(JSON.parse(runner.opts.env![SENSOR_LIMITS]!)).toEqual({
+    sensors: {},
+    ignoredSensors: [],
+  });
 });
 
 test('a harness that tells it itself is left to do so', async () => {

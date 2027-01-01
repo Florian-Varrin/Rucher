@@ -31,6 +31,8 @@ function script(shell: string, { notes, rucher }: CommandChannel, prefix?: strin
   return `#!/bin/sh
 # Claude Code runs every command and hook through this file.
 if [ -n "$CLAUDE_PROJECT_DIR" ]; then exec ${alone('/bin/sh')}; fi
+# Nobody types into a command: one that reads its input would wait for ever.
+exec </dev/null
 for note in ${shellQuote(notes)}/*; do
   [ -e "$note" ] || break
   exec ${rucher.map(shellQuote).join(' ')} run --noted -- ${command}

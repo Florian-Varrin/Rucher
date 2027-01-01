@@ -1106,6 +1106,8 @@ test('its commands start through a file that only lets a noted one reserve', () 
   const options = start({});
   expect(options.sandbox?.filesystem?.allowWrite).toContain(commands.writable);
   expect(options.sandbox?.filesystem?.allowWrite).not.toContain(directory);
+  // On a command it would pass for a hook.
+  expect(start({ CLAUDE_PROJECT_DIR: '/p' }).env).not.toHaveProperty('CLAUDE_PROJECT_DIR');
   const prefix = options.env!.CLAUDE_CODE_SHELL_PREFIX!;
   expect(prefix.startsWith(commands.writable)).toBe(false);
   const through = (line: string, env: Record<string, string> = {}) => {
