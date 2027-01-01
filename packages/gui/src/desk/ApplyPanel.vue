@@ -10,7 +10,14 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { type ApplyRow, gestureKey, hasApplies, repoName, stackRows } from './applies.ts';
+import {
+  type ApplyRow,
+  gestureKey,
+  hasApplies,
+  repoLabel,
+  repoName,
+  stackRows,
+} from './applies.ts';
 import type { Hold } from './hold.ts';
 import type { Desk } from './store.ts';
 
@@ -136,6 +143,8 @@ async function ask(key: string | null, event: MouseEvent): Promise<void> {
   holder.querySelector<HTMLElement>(key ? '[data-cancel]' : '[data-unapply]')?.focus();
 }
 
+const nameOf = (repo: string) => repoLabel(repos.value, repo);
+
 // An entry with several repos is listed in each; its choices stand in one.
 function offersIn(entry: ApplyEntry, { repo }: ApplyRepo): boolean {
   return (entry.blocked?.[0]?.repo ?? entry.repos[0]?.repo) === repo;
@@ -200,11 +209,11 @@ onUpdated(() => {
         :key="repo.repo"
         class="repo"
         role="group"
-        :aria-label="`Applies in ${repoName(repo.repo)}`"
+        :aria-label="`Applies in ${nameOf(repo.repo)}`"
         :data-testid="`applies-${repoName(repo.repo)}`"
       >
         <div class="head">
-          <h3 :title="repo.repo">{{ repoName(repo.repo) }}</h3>
+          <h3 :title="repo.repo">{{ nameOf(repo.repo) }}</h3>
           <span class="muted" role="status" data-testid="apply-lock">{{
             lockOf(repo) ? GESTURES[lockOf(repo)!.operation] : ''
           }}</span>
@@ -227,7 +236,7 @@ onUpdated(() => {
                 }}</span>
               </p>
               <template v-for="block in entry.blocked" :key="`${block.repo} ${block.cause}`">
-                <p class="blocked">{{ CAUSES[block.cause] }} in {{ repoName(block.repo) }}</p>
+                <p class="blocked">{{ CAUSES[block.cause] }} in {{ nameOf(block.repo) }}</p>
                 <ul v-if="block.files.length > 0" class="files" aria-label="Files">
                   <li v-for="file in block.files" :key="file">{{ file }}</li>
                 </ul>
@@ -262,7 +271,7 @@ onUpdated(() => {
           <h4>Applied, not committed</h4>
           <ol>
             <li
-              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack)"
+              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack, nameOf)"
               :key="entry.id"
               :class="{ gone: !has('stack', entry.id) }"
               :data-testid="`stacked-${entry.id}`"
@@ -355,12 +364,16 @@ h2 {
 }
 h3,
 h4 {
-  overflow: hidden;
   margin: 0;
+}
+h4 {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-xl);
   font-weight: 500;
 }

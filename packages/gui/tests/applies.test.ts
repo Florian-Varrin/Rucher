@@ -544,3 +544,11 @@ test('an agent applied twice shows once, with the files of both and one Commit',
     { method: 'apply.unapply', params: { session: 'cache', agent: 'redis' } },
   ]);
 });
+
+test("a repo goes by the server's label, in its title and in what blocks an apply", async () => {
+  const { element, find } = await mount([
+    repo({ label: 'shop-api on feature/carts', queue: [blocked()] }),
+  ]);
+  expect(element.querySelector('h3')!.textContent).toBe('shop-api on feature/carts');
+  expect(find('queued-4')!.textContent).toContain('Conflict in shop-api on feature/carts');
+});

@@ -77,6 +77,7 @@ afterEach(() => {
 async function show(
   plan: Record<string, unknown>,
   extra: {
+    item?: Partial<PendingItem>;
     modal?: ReturnType<typeof createModal>;
     versions?: Record<number, Record<string, unknown>>;
   } = {},
@@ -132,7 +133,7 @@ async function show(
       reply: async () => {},
     },
     session: 's1',
-    item: item(),
+    item: item(extra.item),
     modal,
   });
   app.mount(host);
@@ -141,7 +142,8 @@ async function show(
     host.remove();
   });
   await viWait();
-  return { host, sent, modal };
+  const find = (testid: string) => host.querySelector(`[data-testid="${testid}"]`);
+  return { host, find, sent, modal };
 }
 
 function key(target: EventTarget, name: string): void {
@@ -288,4 +290,26 @@ test('the card says when the agent handed in without the user edit', async () =>
   expect(host.querySelector('[data-testid="plan-approval-dropped"]')?.textContent).toContain(
     'Ctrl+O to compare',
   );
+});
+
+test('the destination shows above the options, its note in view, and only when given', async () => {
+  const bare = await show({ steps: [step('m1', 'Store')] });
+  expect(bare.find('item-destination')).toBeNull();
+
+  const { find } = await show(
+    { steps: [step('m1', 'Store')] },
+    {
+      item: {
+        destination: { label: 'feature/carts', place: 'shop-api', note: 'Checked out elsewhere' },
+      },
+    },
+  );
+  const destination = find('item-destination')!;
+  expect(destination.textContent).toContain('feature/carts · shop-api');
+  expect(destination.textContent).toContain('Checked out elsewhere');
+  expect(
+    destination.compareDocumentPosition(find('option-approve:1')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(find('item-dock')!.getAttribute('aria-describedby')).toContain('item-destination');
 });

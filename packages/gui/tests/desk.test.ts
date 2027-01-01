@@ -14,6 +14,9 @@ import {
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
+import JobGraph from '../src/modal/JobGraph.vue';
+import PlanView from '../src/modal/PlanView.vue';
+import { createModal } from '../src/modal/store.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
 import { entriesOf, jobGroups, waitingLines, waitingRows } from '../src/desk/jobs.ts';
@@ -678,4 +681,42 @@ test('the session shown last is selected again, unless one was asked for', async
   await vi.waitFor(() => expect(gone.state.selected).not.toBeNull());
   expect(gone.state.selected!.session).not.toBe('gone');
   gone.stop();
+});
+
+test('a job says where it lands, only when the server does', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  expect(await renderPanel(desk)).not.toContain('job-destination');
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.jobs[0]!.destination = { label: 'feature/carts', note: 'Checked out elsewhere' };
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('job-destination');
+  expect(html).toContain('feature/carts');
+  expect(html).toContain('Checked out elsewhere');
+});
+
+test('the job and plan windows say where the job lands, over what starts work', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const job = session.jobs[0]!;
+  job.progress = { text: '0 of 2 steps', plan: 'cart' };
+  const windows = () =>
+    Promise.all([
+      renderToString(createSSRApp(JobGraph, { desk, session: session.id, job: job.id })),
+      renderToString(
+        createSSRApp(PlanView, {
+          desk,
+          modal: createModal(undefined, {}),
+          session: session.id,
+          agent: 'cart',
+          served: true,
+        }),
+      ),
+    ]);
+  for (const html of await windows()) expect(html).not.toContain('feature/carts');
+  job.destination = { label: 'feature/carts' };
+  for (const html of await windows()) expect(html).toContain('feature/carts');
+  desk.stop();
 });

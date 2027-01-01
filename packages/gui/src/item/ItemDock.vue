@@ -22,6 +22,7 @@ import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Modal } from '../modal/store.ts';
 import { isTyping } from '../shell/commands.ts';
+import Destination from '../ui/Destination.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { cardKey, isTextField } from './keys.ts';
 import OptionList from './OptionList.vue';
@@ -94,7 +95,11 @@ watchEffect(() => {
 });
 const position = computed(() => props.series.position());
 const locked = computed(() => state.busy || state.frozen !== null);
-const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
+const describedBy = computed(() =>
+  ['item-text', props.item.note && 'item-note', props.item.destination && 'item-destination']
+    .filter(Boolean)
+    .join(' '),
+);
 const written = computed({
   get: () =>
     walking.value
@@ -518,6 +523,13 @@ defineExpose({ focus });
         </button>
       </div>
     </div>
+
+    <Destination
+      v-if="item.destination"
+      id="item-destination"
+      :destination="item.destination"
+      data-testid="item-destination"
+    />
 
     <p
       v-if="overflows && !planAgent"

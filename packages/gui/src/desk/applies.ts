@@ -146,15 +146,19 @@ export function repoName(repo: string): string {
   );
 }
 
-export function applyFiles(entry: ApplyEntry): string[] {
+export function repoLabel(repos: readonly ApplyRepo[], repo: string): string {
+  return repos.find((one) => one.repo === repo)?.label ?? repoName(repo);
+}
+
+export function applyFiles(entry: ApplyEntry, nameOf = repoName): string[] {
   const many = entry.repos.length > 1;
   return entry.repos.flatMap(({ repo, files }) =>
-    files.map((file) => (many ? `${repoName(repo)}: ${file}` : file)),
+    files.map((file) => (many ? `${nameOf(repo)}: ${file}` : file)),
   );
 }
 
 /** One per agent of a stack, as its latest apply shows it, with what all of them hold. */
-export function stackRows(stack: readonly ApplyEntry[]): ApplyRow[] {
+export function stackRows(stack: readonly ApplyEntry[], nameOf = repoName): ApplyRow[] {
   const byAgent = new Map<string, ApplyEntry[]>();
   for (const entry of stack) {
     const key = `${entry.session} ${entry.owner ?? entry.agent}`;
@@ -167,7 +171,7 @@ export function stackRows(stack: readonly ApplyEntry[]): ApplyRow[] {
     return {
       entry: { ...last, ...(flags.length ? { flags } : {}), ...(byHand ? { byHand } : {}) },
       entries,
-      files: [...new Set(entries.flatMap(applyFiles))],
+      files: [...new Set(entries.flatMap((entry) => applyFiles(entry, nameOf)))],
       unwritten: [
         ...new Set(entries.flatMap((entry) => entry.repos.flatMap((one) => one.unwritten ?? []))),
       ],

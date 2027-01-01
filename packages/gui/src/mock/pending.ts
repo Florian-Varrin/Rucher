@@ -125,7 +125,13 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
           null,
           `Launch ${proposal.label}`,
         );
-        return { ...listed, options: [option('edit', 'Edit', 'edit'), ...listed.options] };
+        const options = [
+          { ...option('launch', 'Launch'), recommended: true },
+          option('edit', 'Edit', 'edit'),
+          option('dismiss', 'Dismiss', 'close'),
+          option('later', 'Later', 'later'),
+        ];
+        return { ...listed, options };
       }),
   ];
   const agents = view.agents.map((agent) => agent.name);

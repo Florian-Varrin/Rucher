@@ -13,6 +13,7 @@ import {
   runnerOf,
 } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
+import Destination from '../ui/Destination.vue';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
 import { type TreeSession, unreadHint } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
@@ -510,6 +511,11 @@ function move(event: KeyboardEvent): void {
           tabindex="-1"
         >
           <h3 :title="job.title">{{ job.title }}</h3>
+          <Destination
+            v-if="job.view?.destination"
+            :destination="job.view.destination"
+            data-testid="job-destination"
+          />
           <button
             v-if="job.progress?.plan || job.progress?.graph"
             type="button"

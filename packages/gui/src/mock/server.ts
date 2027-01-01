@@ -36,6 +36,7 @@ import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with {
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
+import { DESTINATION_APPLIES, PROPOSAL_DESTINATION, withDestinations } from './destinations.ts';
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { createSettingsMock } from './settings.ts';
 import { mockLiveJob } from './live-job.ts';
@@ -468,7 +469,7 @@ export function serveMock(
   given?: Snapshot,
   stepMs = 150,
   // Plays a job whose steps go through their states.
-  { liveJob = false, second = 'ready' as MockSecond } = {},
+  { liveJob = false, second = 'ready' as MockSecond, destinations = false } = {},
 ): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
@@ -823,7 +824,8 @@ export function serveMock(
               // A state a caller gives is served as it is.
               if (given) return shown;
               const pended = withPending(shown, state.runners);
-              const listed = job ? job.listed(pended) : pended;
+              const played = job ? job.listed(pended) : pended;
+              const listed = destinations ? withDestinations(played) : played;
               const pending = listed.pending.filter((item) => !replied.has(item.id));
               return {
                 ...listed,
@@ -850,7 +852,8 @@ export function serveMock(
         return { seq: state.seq, resync: false };
       case 'pending.list': {
         const view = sessionView(params.session);
-        const listed = withPending(view, state.runners).pending.filter(
+        const pended = withPending(view, state.runners);
+        const listed = (destinations ? withDestinations(pended) : pended).pending.filter(
           (item) => !replied.has(item.id),
         );
         return { items: listed, entries: entriesOf(listed, view.agents) };
@@ -1339,6 +1342,7 @@ export function serveMock(
             mode: prepared.mode,
             ...(request.target ? { target: request.target } : {}),
             ...(prepared.mission ? { mission: prepared.mission } : {}),
+            ...(destinations ? { destination: PROPOSAL_DESTINATION } : {}),
             why: 'The supervisor decides from the findings whether the change is worth making.',
             done: 'A report names each place to change, with the file and the reason.',
             budget: { tokens: 600_000, timeout: 7200 },
@@ -1410,6 +1414,10 @@ export function serveMock(
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
+      case 'apply.status':
+        if (!destinations || params.session !== DESTINATION_APPLIES.repos[0]!.stack[0]!.session)
+          break;
+        return DESTINATION_APPLIES;
       case 'spec.list':
         return { folders: structuredClone(specFolders) };
       case 'spec.attach':

@@ -9,6 +9,7 @@ import TextEditor from '../ui/TextEditor.vue';
 import { vimStore } from '../ui/vim.ts';
 import { notesOf } from './graph.ts';
 import PlanGraph from './PlanGraph.vue';
+import Destination from '../ui/Destination.vue';
 import { movingOf } from './moving.ts';
 import { createPlanView } from './plan.ts';
 import { changed, type Modal } from './store.ts';
@@ -172,6 +173,12 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 
 <template>
   <div class="view" data-testid="plan-view">
+    <Destination
+      v-if="job?.destination"
+      class="lands"
+      :destination="job.destination"
+      data-testid="plan-destination"
+    />
     <!-- On a running job its room is kept, so that what it says moves nothing. -->
     <div class="news" :class="{ kept: live && !edit }" data-testid="plan-news">
       <p v-if="state.saveError ?? state.error" class="error" role="alert" data-testid="plan-error">
@@ -313,6 +320,9 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 
 <style scoped src="./view.css"></style>
 <style scoped>
+.lands {
+  flex: none;
+}
 .notes {
   flex: none;
   max-height: 20%;

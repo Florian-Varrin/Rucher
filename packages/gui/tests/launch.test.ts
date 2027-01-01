@@ -296,3 +296,18 @@ test('the model is chosen from the list, keeping one the list lacks', () => {
   expect(modelChoices(suggestion, 'custom-x')[0]).toEqual({ id: 'custom-x', label: 'custom-x' });
   expect(modelChoices(null, '')).toEqual([]);
 });
+
+test("a proposal's destination is sent on with the launch", () => {
+  const destination = { name: 'feature/carts', from: 'develop' };
+  const form = formFromProposal({
+    id: 7,
+    status: 'ready',
+    request: { instruction: 'Add carts' },
+    label: 'Add carts',
+    fields: { name: 'carts', task: 'Add carts', destination },
+    problem: null,
+    createdAt: '2026-01-01T00:00:00Z',
+  });
+  expect(createParams(SESSION, form, suggestion, 7)).toMatchObject({ destination });
+  expect(createParams(SESSION, emptyForm(), suggestion)).not.toHaveProperty('destination');
+});

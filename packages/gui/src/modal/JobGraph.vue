@@ -6,6 +6,7 @@ import { treeOf } from '../tree/tree.ts';
 import { createJobView } from './job.ts';
 import { movingOf } from './moving.ts';
 import PlanGraph from './PlanGraph.vue';
+import Destination from '../ui/Destination.vue';
 
 const props = defineProps<{
   desk: Desk;
@@ -57,6 +58,12 @@ defineExpose({ focus, head: { wide: true } });
 
 <template>
   <div class="view" data-testid="job-graph">
+    <Destination
+      v-if="view?.destination"
+      class="lands"
+      :destination="view.destination"
+      data-testid="job-graph-destination"
+    />
     <div class="news">
       <p v-if="state.replyError ?? state.error" class="error" role="alert">
         {{ state.replyError ?? state.error }}
@@ -92,6 +99,9 @@ defineExpose({ focus, head: { wide: true } });
 
 <style scoped src="./view.css"></style>
 <style scoped>
+.lands {
+  flex: none;
+}
 /* Its room is kept, so that what it says moves nothing. */
 .news {
   flex: none;

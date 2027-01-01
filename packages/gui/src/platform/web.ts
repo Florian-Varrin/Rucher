@@ -21,6 +21,7 @@ export function webPlatform(options: WebOptions): Platform {
         const [client, server] = memoryTransportPair();
         serveMock(server, undefined, undefined, {
           liveJob: true,
+          destinations: true,
           ...(options.second ? { second: options.second as MockSecond } : {}),
         });
         return client;

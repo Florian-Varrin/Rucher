@@ -8,6 +8,7 @@ import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
+import Destination from '../ui/Destination.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
@@ -51,6 +52,14 @@ const thenIndex = computed(() =>
   chains.value.findIndex((chain) => sameChain(chain.then, form.then)),
 );
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
+const destination = computed(() => {
+  if (!form.destination) return null;
+  const { name, from, repos } = form.destination;
+  const place = [from && `from ${from}`, repos && `in ${repos.join(', ')}`]
+    .filter(Boolean)
+    .join(' · ');
+  return { label: name, ...(place ? { place } : {}) };
+});
 const sources = computed(() => (suggestion.value ? sourcesLine(suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
@@ -376,6 +385,11 @@ function key(event: KeyboardEvent): void {
             </option>
           </select>
         </label>
+        <Destination
+          v-if="destination"
+          :destination="destination"
+          data-testid="launch-destination"
+        />
         <p v-if="summary" class="summary" data-testid="launch-summary">
           <code>{{ summary }}</code>
         </p>
