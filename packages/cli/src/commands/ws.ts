@@ -167,7 +167,8 @@ function openEditorFor(io: Io): (file: string) => number {
 
 function invalidWorkspaceFile(name: string, io: Io): string | null {
   try {
-    loadWorkspace(name, io.env);
+    const loaded = loadWorkspace(name, io.env);
+    if (loaded.configHeld) return loaded.configProblem ?? `${WORKSPACE_FILE} is broken`;
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

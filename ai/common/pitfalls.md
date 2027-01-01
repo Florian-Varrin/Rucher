@@ -8,6 +8,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`harnesses` in `workspace.json` is not the on/off switch.** That key already holds per-harness workspace settings. The switch is `harness.<id>.enabled` in the global config.
 - **`harness` is a partial map.** A config that names only one harness is valid: `z.record` with an enum key would require every id.
 - **A broken `workspace.json` used to hide the workspace.** Readers now keep the last valid copy in the state folder. A workspace that has never loaded still disappears from the list.
+- **On Linux, Node's recursive `fs.watch` goes silent for a file replaced by a rename.** Settings saves that way (`writeFileAtomic`). The server watches the config folder, `workspaces`, each workspace folder, and the `profiles`, `kinds` and `presets` folders without recursive, and adds a folder that appears later. A folder deleted and made again can reuse its inode number: the watcher is closed and opened again when the inode or birth time changes, and a workspace no longer listed loses its watchers.
 - **`lenientSetting` used to fall back to defaults in silence** when a file was broken. It now takes the state folder and uses the last valid copy.
 
 ## SQLite and migrations

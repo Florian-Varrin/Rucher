@@ -7,10 +7,11 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   watch,
 } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type AgentEffect,
@@ -2972,55 +2973,163 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   let settling: NodeJS.Timeout | undefined;
   const { config } = rucherPaths(env);
-  let settings: ReturnType<typeof watch> | undefined;
-  const linked: ReturnType<typeof watch>[] = [];
+  type FolderStamp = { ino: number; birthtimeMs: number };
+  type HeldWatch = FolderStamp & {
+    watcher: ReturnType<typeof watch>;
+    directory: string;
+  };
+  const folders = new Map<string, HeldWatch>();
+  const linked = new Map<string, HeldWatch>();
   const touched = new Set<string | null>();
+  const definitionFolders = ['profiles', 'kinds', 'presets'] as const;
   const unwatched = (error: Error) => log.write(`settings not watched: ${error.message}`);
-  const note = (filename: string) => {
-    if (!filename || filename === 'config.json' || filename.endsWith('/config.json')) {
-      touched.add(null);
+  const arm = () => {
+    clearTimeout(settling);
+    settling = setTimeout(announce, 100);
+    settling.unref();
+  };
+  const dropWatch = (held: Map<string, HeldWatch>, key: string) => {
+    const current = held.get(key);
+    if (!current) return;
+    current.watcher.close();
+    held.delete(key);
+  };
+  const sameFolder = (held: HeldWatch, stamp: FolderStamp, directory: string) =>
+    held.ino === stamp.ino &&
+    held.birthtimeMs === stamp.birthtimeMs &&
+    held.directory === directory;
+  const folderStamp = (directory: string): FolderStamp | undefined => {
+    try {
+      const stat = statSync(directory);
+      return stat.isDirectory() ? { ino: stat.ino, birthtimeMs: stat.birthtimeMs } : undefined;
+    } catch {
+      return undefined;
     }
-    const workspace = /(?:^|\/)workspaces\/([^/]+)\/workspace\.json$/.exec(filename)?.[1];
-    if (workspace) touched.add(workspace);
+  };
+  // Watch the folder, not the tree: on Linux a recursive watch goes silent after a rename.
+  const watchFolder = (directory: string, onChange: (filename: string) => void) => {
+    const stamp = folderStamp(directory);
+    if (!stamp) {
+      dropWatch(folders, directory);
+      return;
+    }
+    const current = folders.get(directory);
+    if (current && sameFolder(current, stamp, directory)) return;
+    dropWatch(folders, directory);
+    try {
+      const watcher = watch(directory, { persistent: false }, (_event, filename) => {
+        onChange(filename ? String(filename) : '');
+        arm();
+      });
+      watcher.on('error', (error) => {
+        unwatched(error);
+        dropWatch(folders, directory);
+      });
+      folders.set(directory, { watcher, directory, ...stamp });
+    } catch (error) {
+      unwatched(error as Error);
+    }
+  };
+  const watchLinked = (path: string, workspace: string | null) => {
+    const key = `${workspace ?? ''}\n${path}`;
+    try {
+      if (!lstatSync(path).isSymbolicLink()) {
+        dropWatch(linked, key);
+        return;
+      }
+      const directory = dirname(realpathSync(path));
+      const stamp = folderStamp(directory);
+      if (!stamp) {
+        dropWatch(linked, key);
+        return;
+      }
+      const current = linked.get(key);
+      if (current && sameFolder(current, stamp, directory)) return;
+      dropWatch(linked, key);
+      const watcher = watch(directory, { persistent: false }, () => {
+        touched.add(workspace);
+        arm();
+      });
+      watcher.on('error', (error) => {
+        unwatched(error);
+        dropWatch(linked, key);
+      });
+      linked.set(key, { watcher, directory, ...stamp });
+    } catch {
+      // A dangling or unreadable link is left to the next write.
+      dropWatch(linked, key);
+    }
+  };
+  const watchDefinitions = (root: string, workspace: string | null) => {
+    for (const name of definitionFolders) {
+      watchFolder(join(root, name), () => touched.add(workspace));
+    }
+  };
+  const workspaces = join(config, 'workspaces');
+  const watchWorkspace = (name: string) => {
+    const directory = join(workspaces, name);
+    watchFolder(directory, (filename) => {
+      if (!filename || filename === 'workspace.json') touched.add(name);
+      if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
+        watchDefinitions(directory, name);
+      }
+    });
+    watchDefinitions(directory, name);
+    watchLinked(join(directory, 'workspace.json'), name);
+  };
+  const workspaceNameOf = (path: string): string | undefined => {
+    const rest = relative(workspaces, path);
+    if (!rest || rest.startsWith(`..${sep}`) || rest === '..') return undefined;
+    return rest.split(sep)[0];
+  };
+  const dropMissingWorkspaces = (listed: Set<string>) => {
+    for (const path of folders.keys()) {
+      const name = workspaceNameOf(path);
+      if (name && !listed.has(name)) dropWatch(folders, path);
+    }
+    for (const key of linked.keys()) {
+      const name = key.split('\n')[0];
+      if (name && !listed.has(name)) dropWatch(linked, key);
+    }
+  };
+  const watchListedWorkspaces = () => {
+    try {
+      if (!existsSync(workspaces)) {
+        dropMissingWorkspaces(new Set());
+        return;
+      }
+      const listed = readdirSync(workspaces);
+      dropMissingWorkspaces(new Set(listed));
+      for (const name of listed) watchWorkspace(name);
+    } catch (error) {
+      unwatched(error as Error);
+    }
+  };
+  const watchWorkspaces = () => {
+    watchFolder(workspaces, () => watchListedWorkspaces());
+    watchListedWorkspaces();
   };
   const announce = () => {
+    watchDefinitions(config, null);
+    watchWorkspaces();
+    watchLinked(join(config, 'config.json'), null);
     settingsChanged();
     const pages = touched.size ? [...touched] : [null];
     touched.clear();
     for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
   };
-  const watchLinked = (path: string, workspace: string | null) => {
-    try {
-      if (!lstatSync(path).isSymbolicLink()) return;
-      const real = realpathSync(path);
-      const watcher = watch(dirname(real), { persistent: false }, () => {
-        touched.add(workspace);
-        clearTimeout(settling);
-        settling = setTimeout(announce, 100);
-        settling.unref();
-      });
-      watcher.on('error', unwatched);
-      linked.push(watcher);
-    } catch {
-      // A dangling or unreadable link is left to the next write.
-    }
-  };
   try {
     mkdirSync(config, { recursive: true });
-    settings = watch(config, { recursive: true, persistent: false }, (_event, filename) => {
-      note(filename ? String(filename) : '');
-      clearTimeout(settling);
-      settling = setTimeout(announce, 100);
-      settling.unref();
-    });
-    settings.on('error', unwatched);
-    watchLinked(join(config, 'config.json'), null);
-    const workspaces = join(config, 'workspaces');
-    if (existsSync(workspaces)) {
-      for (const name of readdirSync(workspaces)) {
-        watchLinked(join(workspaces, name, 'workspace.json'), name);
+    watchFolder(config, (filename) => {
+      if (!filename || filename === 'config.json') touched.add(null);
+      if (!filename || filename === 'workspaces') watchWorkspaces();
+      if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
+        watchDefinitions(config, null);
       }
-    }
+    });
+    watchDefinitions(config, null);
+    watchLinked(join(config, 'config.json'), null);
+    watchWorkspaces();
   } catch (error) {
     unwatched(error as Error);
   }
@@ -3253,8 +3362,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       readChanges('settleAll');
       clearInterval(presetPoll);
       clearInterval(applyPoll);
-      settings?.close();
-      for (const watcher of linked) watcher.close();
+      for (const held of folders.values()) held.watcher.close();
+      for (const held of linked.values()) held.watcher.close();
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);
