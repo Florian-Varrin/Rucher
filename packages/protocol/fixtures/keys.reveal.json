@@ -1,0 +1,21 @@
+{
+  "method": "keys.reveal",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 96,
+    "method": "keys.reveal",
+    "params": {
+      "id": "typesafe"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 96,
+    "result": {
+      "id": "typesafe",
+      "set": true,
+      "value": "example-key-not-real",
+      "variable": null
+    }
+  }
+}

@@ -180,6 +180,7 @@ export type HeavyEntry = z.output<typeof heavySchema>;
 
 export const MACHINE_ELSEWHERE =
   'machine is a setting of this computer: set it in the global config';
+export const HARNESS_ELSEWHERE = 'harness is a setting of the global config';
 
 const harnessModel = z
   .string()
@@ -191,6 +192,8 @@ export const configSchema = z.strictObject({
       default: pairSchema.optional(),
       // The effort of an agent whose pair names none.
       effort: EffortSchema.optional(),
+      // Models the job owner may pick when nothing else names a run.
+      allowed: z.array(pairSchema).optional(),
       kinds: z.record(z.string(), pairSchema).optional(),
     })
     .catchall(pairSchema)
@@ -217,6 +220,22 @@ export const configSchema = z.strictObject({
       compactAbove: z.number().int().min(1).max(100).optional(),
       // Claude Code refuses an auto-compact window under 100k.
       compactAt: CountSchema.pipe(z.number().min(100_000)).optional(),
+      // Off when Rucher launches the agent, unless this is true.
+      harnessMemory: z.boolean().optional(),
+    })
+    .optional(),
+  harness: z
+    .partialRecord(
+      z.enum(HARNESS_IDS),
+      z.strictObject({
+        enabled: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  systemOne: z
+    .strictObject({
+      light: z.union([z.literal('none'), z.literal('harness-small'), providerModel]).optional(),
+      dictation: z.union([z.literal('none'), z.literal('whisper.cpp'), providerModel]).optional(),
     })
     .optional(),
   machine: machineSchema.optional(),
@@ -246,7 +265,12 @@ type PairInput = z.input<typeof pairSchema>;
 // The schema's catchall would make kinds clash with the kind shorthand index signature.
 export type ConfigFile = Omit<z.input<typeof configSchema>, 'run'> & {
   run?:
-    | ({ default?: PairInput; kinds?: Record<string, PairInput> } & Record<string, unknown>)
+    | ({
+        default?: PairInput;
+        effort?: z.input<typeof EffortSchema>;
+        allowed?: PairInput[];
+        kinds?: Record<string, PairInput>;
+      } & Record<string, unknown>)
     | undefined;
 };
 
@@ -323,13 +347,14 @@ export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
+    key === 'run.allowed' ||
     // A sensor's name may hold dots, as a model's may.
     key === 'machine.sensors' ||
     key === 'tokens.equivalents' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 &&
       path[0] === 'run' &&
-      !['default', 'effort', 'kinds'].includes(path[1]!)) ||
+      !['default', 'effort', 'kinds', 'allowed'].includes(path[1]!)) ||
     (path.length === 3 && key.startsWith('deliver.kinds.'))
   );
 }
@@ -364,9 +389,10 @@ function flatten(file: z.output<typeof configSchema>): Source {
   const source: Source = new Map();
   if (deliver !== undefined) flattenDeliver(deliver, source);
   if (run) {
-    const { default: fallbackPair, effort, kinds, ...shorthand } = run;
+    const { default: fallbackPair, effort, allowed, kinds, ...shorthand } = run;
     walk(effort, ['run', 'effort'], source);
     walk(fallbackPair, ['run', 'default'], source);
+    walk(allowed, ['run', 'allowed'], source);
     for (const [kind, pair] of Object.entries({ ...shorthand, ...kinds })) {
       walk(pair, ['run', 'kinds', kind], source);
     }

@@ -155,6 +155,26 @@ test("a step's fork names only the session's own run", () => {
   ]);
 });
 
+test('run.allowed does not change the run a kind takes', () => {
+  const withAllowed = {
+    global: parseConfig(
+      {
+        run: {
+          default: 'claude-code/opus',
+          allowed: ['grok-build/grok-4.7'],
+          kinds: { review: { harness: 'claude-code', model: 'haiku', effort: 'low' } },
+        },
+      },
+      'test',
+    ),
+  };
+  expect(cold({ config: withAllowed })).toMatchObject({
+    harness: 'claude-code',
+    model: 'haiku',
+    effort: 'low',
+  });
+});
+
 test('a model said as harness/model is read as its two parts', () => {
   expect(cold({ said: { model: 'claude-code/opus' } })).toMatchObject({
     harness: 'claude-code',

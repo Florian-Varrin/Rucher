@@ -9,7 +9,9 @@ import {
   KindDraftDefinitionSchema,
   KindTargetSchema,
 } from './kinds.ts';
+import { LevelSchema } from './level.ts';
 import { PresetRunObjectSchema } from './preset.ts';
+import { OriginalChoiceSchema, RunChoicesSchema } from './settings.ts';
 
 // The kinds a workspace resolves, as `rucher kinds` lists them.
 // Without a workspace, the built-in and user layers only.
@@ -80,6 +82,16 @@ export const KindsShowResultSchema = z.object({
   // The file as written, so an unparsable definition can still be read.
   raw: z.string().nullable().optional(),
   valid: z.boolean().optional(),
+  originalChanged: z.boolean().optional(),
+  differences: z
+    .object({
+      before: z.string(),
+      after: z.string(),
+    })
+    .nullable()
+    .optional(),
+  warnings: z.array(z.string()).optional(),
+  choices: RunChoicesSchema.optional(),
 });
 
 // The editors write the user or the workspace layer; built-ins are read-only.
@@ -121,6 +133,9 @@ export const KindsCheckResultSchema = z.object({
   problems: z.array(DefinitionProblemSchema),
   resolved: KindDraftDefinitionSchema.nullable(),
   sources: KindSourcesSchema.nullable(),
+  preview: z.string().optional(),
+  warnings: z.array(z.string()).optional(),
+  choices: RunChoicesSchema.optional(),
 });
 // Refused with the problems when the draft does not check. `raw` writes the file as typed, so an
 // unparsable definition can be fixed in the editor.
@@ -160,6 +175,8 @@ export const PresetRowSchema = z.object({
   kind: z.string().nullable(),
   mode: AgentModeSchema.nullable(),
   run: PresetRunObjectSchema.nullable(),
+  // An older server omits it.
+  level: LevelSchema.nullable().optional(),
   text: z.string(),
 });
 const PresetProblemSchema = z.object({
@@ -177,3 +194,58 @@ export const PresetsListResultSchema = z.object({
 
 // What presets.list would now answer differs, for a workspace a client has listed.
 export const PresetsChangedEventSchema = z.object({ workspace });
+
+const PRESET_FIELDS = ['kind', 'run', 'mode', 'level', 'text'] as const;
+const PresetSourcesSchema = z.record(z.enum(PRESET_FIELDS), z.string().nullable());
+
+export const PresetsShowResultSchema = z.object({
+  preset: PresetRowSchema.nullable(),
+  path,
+  chain: z.array(ChainLinkSchema),
+  sources: PresetSourcesSchema,
+  file: DefinitionFileSchema,
+  raw: z.string().nullable().optional(),
+  valid: z.boolean().optional(),
+  originalChanged: z.boolean().optional(),
+  differences: z
+    .object({
+      before: z.string(),
+      after: z.string(),
+    })
+    .nullable()
+    .optional(),
+  warnings: z.array(z.string()),
+  choices: RunChoicesSchema,
+});
+
+export const PresetDraftSchema = DefinitionDraftSchema;
+
+export const PresetsCheckParamsSchema = z.object({
+  workspace,
+  draft: PresetDraftSchema.optional(),
+});
+export const PresetsCheckResultSchema = z.object({
+  problems: z.array(DefinitionProblemSchema),
+  resolved: PresetRowSchema.nullable(),
+  sources: PresetSourcesSchema.nullable(),
+  preview: z.string(),
+  warnings: z.array(z.string()),
+  choices: RunChoicesSchema,
+});
+export const PresetsSaveParamsSchema = PresetDraftSchema.extend({
+  workspace,
+  raw: z.string().optional(),
+});
+
+export const DefinitionRenameParamsSchema = z.object({
+  workspace,
+  name,
+  to: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes'),
+  layer: EditableLayerSchema,
+});
+
+export const OriginalChoiceParamsSchema = z.object({
+  workspace,
+  name,
+  choice: OriginalChoiceSchema,
+});

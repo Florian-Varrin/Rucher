@@ -11,6 +11,7 @@ import { loadGlobalConfig } from './load.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
 import { deliverProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
 import {
+  HARNESS_ELSEWHERE,
   MACHINE_ELSEWHERE,
   obsoleteKeys,
   obsoleteMessage,
@@ -47,6 +48,7 @@ export function profileValues(meta: Record<string, unknown>): Source {
     throw new Error('autonomy.profile: a profile cannot choose another profile, use extends');
   }
   if ('machine' in rest) throw new Error(MACHINE_ELSEWHERE);
+  if ('harness' in rest) throw new Error(HARNESS_ELSEWHERE);
   const file = Object.keys(lifted).length ? { ...rest, autonomy: lifted } : rest;
   try {
     return parseConfig(file, 'profile');

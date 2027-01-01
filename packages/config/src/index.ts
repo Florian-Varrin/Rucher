@@ -15,6 +15,7 @@ export {
   DECIDER_PROVIDERS,
   DECISION_USAGES,
   GESTURES,
+  HARNESS_ELSEWHERE,
   isLeaf,
   obsoleteKeys,
   parseConfig,

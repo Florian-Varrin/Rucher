@@ -2,6 +2,12 @@
 
 Traps met while building Rucher. Each one says what goes wrong and what to do.
 
+## Configuration
+
+- **`run.allowed` is not a kind.** `run` uses a catchall of run pairs, and flatten maps every other `run.<name>` to `run.kinds.<name>`. `allowed` is listed with `default`, `effort` and `kinds` so it stays `run.allowed`.
+- **`harnesses` in `workspace.json` is not the on/off switch.** That key already holds per-harness workspace settings. The switch is `harness.<id>.enabled` in the global config.
+- **`harness` is a partial map.** A config that names only one harness is valid: `z.record` with an enum key would require every id.
+
 ## SQLite and migrations
 
 - **CHECK constraints need a rebuild.** `agents.status`, `agents.context` and `review_findings.severity` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value there needs a table-rebuild migration. Kinds, finding decisions and event types are checked in code only.

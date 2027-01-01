@@ -1,0 +1,101 @@
+{
+  "method": "presets.show",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 84,
+    "method": "presets.show",
+    "params": {
+      "workspace": "shop",
+      "name": "feature"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 84,
+    "result": {
+      "preset": {
+        "name": "feature",
+        "layer": "built-in",
+        "path": null,
+        "valid": true,
+        "kind": "plan",
+        "mode": "fork",
+        "run": null,
+        "level": null,
+        "text": "How to work from the plan on."
+      },
+      "path": null,
+      "chain": [
+        {
+          "name": "feature",
+          "layer": "built-in",
+          "path": null
+        }
+      ],
+      "sources": {
+        "kind": "feature",
+        "run": null,
+        "mode": "feature",
+        "level": null,
+        "text": "feature"
+      },
+      "file": null,
+      "raw": null,
+      "valid": true,
+      "originalChanged": false,
+      "differences": null,
+      "warnings": [],
+      "choices": {
+        "empty": {
+          "harness": "Same as default",
+          "model": "Default",
+          "effort": "Default effort",
+          "start": "From the type"
+        },
+        "harnesses": [
+          {
+            "id": "claude-code",
+            "label": "Claude Code",
+            "off": false,
+            "models": [
+              {
+                "id": "opus",
+                "label": "opus",
+                "default": true,
+                "efforts": ["low", "medium", "high", "xhigh", "max"]
+              },
+              {
+                "id": "sonnet",
+                "label": "sonnet",
+                "efforts": ["low", "medium", "high"]
+              }
+            ]
+          },
+          {
+            "id": "grok-build",
+            "label": "Grok Build",
+            "off": true,
+            "models": [
+              {
+                "id": "grok-4.7",
+                "label": "grok-4.7",
+                "default": true,
+                "efforts": ["low", "medium", "high"]
+              }
+            ]
+          }
+        ],
+        "starts": [
+          {
+            "value": "fork",
+            "label": "Fork"
+          },
+          {
+            "value": "cold",
+            "label": "Cold"
+          }
+        ]
+      }
+    }
+  }
+}

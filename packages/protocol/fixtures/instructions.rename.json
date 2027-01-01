@@ -1,0 +1,26 @@
+{
+  "method": "instructions.rename",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 101,
+    "method": "instructions.rename",
+    "params": {
+      "id": "rules/review.md",
+      "to": "rules/check.md"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 101,
+    "result": {
+      "id": "rules/check.md",
+      "path": "/home/dev/.config/rucher/rules/check.md",
+      "label": "check",
+      "editable": true,
+      "group": "Rules for every agent",
+      "note": null,
+      "exists": true,
+      "revision": "1"
+    }
+  }
+}

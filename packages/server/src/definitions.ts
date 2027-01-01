@@ -7,6 +7,7 @@ import {
   loadWorkspace,
   saveDefinition,
 } from '@rucher/core';
+import { notYet } from './not-yet.ts';
 
 type DraftParams = DefinitionDraft & { workspace?: string };
 
@@ -27,5 +28,7 @@ export function definitionHandlers(env: NodeJS.ProcessEnv) {
     }) => customizeDefinition(env, owner(params.workspace), params),
     'kinds.delete': (params: { workspace?: string; name: string }) =>
       deleteDefinition(env, owner(params.workspace), params.name),
+    'kinds.rename': () => notYet('kinds.rename'),
+    'kinds.original': () => notYet('kinds.original'),
   };
 }

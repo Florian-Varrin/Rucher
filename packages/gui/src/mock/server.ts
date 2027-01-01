@@ -37,6 +37,7 @@ import sessionList from '@rucher/protocol/fixtures/session.list.json' with { typ
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
+import { createSettingsMock } from './settings.ts';
 import { mockLiveJob } from './live-job.ts';
 import { mockRooms } from './room.ts';
 import { entriesOf, withPending } from './pending.ts';
@@ -529,6 +530,7 @@ export function serveMock(
   }
 
   const gestures = mockGestures(state, changed);
+  const settings = createSettingsMock();
   const job = liveJob
     ? mockLiveJob(state.workspaces[0]!.sessions[0]!, changed, stepMs * 20, (line) =>
         emit('job.changed', { session: sessions[0]!.id, line }),
@@ -1485,6 +1487,8 @@ export function serveMock(
     }
     const handled = gestures(method, params);
     if (handled !== NOT_HANDLED) return handled;
+    const setting = settings(method, params);
+    if (setting !== NOT_HANDLED) return setting;
     if (method in CANNED) return CANNED[method as MethodName];
     throw new Error(`${method} is not mocked`);
   }

@@ -1,6 +1,7 @@
 import {
   globalConfigPath,
   loadGlobalConfig,
+  workspaceConfig,
   obsoleteKeys,
   parseConfig,
   resolveConfig,
@@ -477,6 +478,29 @@ test('the effort said at launch wins over the step, and both over the config', (
       effort: 'low',
     });
   }
+});
+
+test('new settings keys flatten, and run.allowed is not a kind', () => {
+  const source = parse({
+    run: { allowed: ['claude-code/opus', { harness: 'grok-build', model: 'grok-4.7' }] },
+    harness: { 'grok-build': { enabled: false } },
+    context: { harnessMemory: true },
+    systemOne: { light: 'harness-small', dictation: 'whisper.cpp' },
+  });
+  expect(source.get('run.allowed')).toEqual([
+    { harness: 'claude-code', model: 'opus' },
+    { harness: 'grok-build', model: 'grok-4.7' },
+  ]);
+  expect(source.has('run.kinds.allowed')).toBe(false);
+  expect(source.get('harness.grok-build.enabled')).toBe(false);
+  expect(source.get('context.harnessMemory')).toBe(true);
+  expect(source.get('systemOne.light')).toBe('harness-small');
+  expect(source.get('systemOne.dictation')).toBe('whisper.cpp');
+  expect(source.has('harness.claude-code.enabled')).toBe(false);
+  expect(codeOf(() => parse({ run: { allowed: 'claude-code/opus' } }))).toBe('CONFIG_INVALID');
+  expect(() =>
+    workspaceConfig({ name: 'shop', harness: { 'claude-code': { enabled: false } } }, 'shop'),
+  ).toThrow('harness is a setting of the global config');
 });
 
 test('heavy lists the commands that reserve points, each with its own if set', () => {

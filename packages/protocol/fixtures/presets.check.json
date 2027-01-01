@@ -1,0 +1,73 @@
+{
+  "method": "presets.check",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 85,
+    "method": "presets.check",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 85,
+    "result": {
+      "problems": [],
+      "resolved": null,
+      "sources": null,
+      "preview": "",
+      "warnings": [],
+      "choices": {
+        "empty": {
+          "harness": "Same as default",
+          "model": "Default",
+          "effort": "Default effort",
+          "start": "From the type"
+        },
+        "harnesses": [
+          {
+            "id": "claude-code",
+            "label": "Claude Code",
+            "off": false,
+            "models": [
+              {
+                "id": "opus",
+                "label": "opus",
+                "default": true,
+                "efforts": ["low", "medium", "high", "xhigh", "max"]
+              },
+              {
+                "id": "sonnet",
+                "label": "sonnet",
+                "efforts": ["low", "medium", "high"]
+              }
+            ]
+          },
+          {
+            "id": "grok-build",
+            "label": "Grok Build",
+            "off": true,
+            "models": [
+              {
+                "id": "grok-4.7",
+                "label": "grok-4.7",
+                "default": true,
+                "efforts": ["low", "medium", "high"]
+              }
+            ]
+          }
+        ],
+        "starts": [
+          {
+            "value": "fork",
+            "label": "Fork"
+          },
+          {
+            "value": "cold",
+            "label": "Cold"
+          }
+        ]
+      }
+    }
+  }
+}

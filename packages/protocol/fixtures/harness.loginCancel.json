@@ -1,0 +1,28 @@
+{
+  "method": "harness.loginCancel",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 94,
+    "method": "harness.loginCancel",
+    "params": {
+      "harness": "grok-build"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 94,
+    "result": {
+      "harness": "grok-build",
+      "state": "out",
+      "variable": null,
+      "installed": true,
+      "version": "1.4.0",
+      "error": null,
+      "status": "Not signed in",
+      "action": {
+        "id": "login",
+        "label": "Sign in"
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { machineProblems } from './machine.ts';
 import {
+  HARNESS_ELSEWHERE,
   MACHINE_ELSEWHERE,
   obsoleteKeys,
   obsoleteMessage,
@@ -47,6 +48,9 @@ export function workspaceConfig(file: Record<string, unknown>, origin: string): 
   );
   if ('machine' in picked) {
     throw new RucherError('CONFIG_INVALID', `${origin}: ${MACHINE_ELSEWHERE}`);
+  }
+  if ('harness' in picked) {
+    throw new RucherError('CONFIG_INVALID', `${origin}: ${HARNESS_ELSEWHERE}`);
   }
   return parseConfig(picked, origin);
 }

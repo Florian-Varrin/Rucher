@@ -1,0 +1,22 @@
+{
+  "method": "presets.customize",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 87,
+    "method": "presets.customize",
+    "params": {
+      "name": "feature",
+      "layer": "user"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 87,
+    "result": {
+      "name": "feature",
+      "layer": "user",
+      "path": "/home/dev/.config/rucher/presets/feature.md",
+      "created": true
+    }
+  }
+}

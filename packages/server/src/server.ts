@@ -184,7 +184,12 @@ import {
   takeServerLock,
   versionWarning,
 } from '@rucher/system';
+import { apiKeyHandlers } from './api-keys.ts';
 import { definitionHandlers } from './definitions.ts';
+import { harnessLoginHandlers } from './harness-login.ts';
+import { instructionHandlers } from './instructions.ts';
+import { presetHandlers } from './presets.ts';
+import { settingsHandlers } from './settings.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
@@ -2515,6 +2520,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     ...definitionHandlers(env),
+    ...settingsHandlers(),
+    ...presetHandlers(),
+    ...instructionHandlers(),
+    ...harnessLoginHandlers(),
+    ...apiKeyHandlers(),
   };
 
   // What an orchestrator passed up and still waits, by item id.

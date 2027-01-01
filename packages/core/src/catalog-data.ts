@@ -83,6 +83,7 @@ export function presetsListData(registry: PresetRegistry): z.infer<typeof Preset
         kind: resolved?.value.kind ?? null,
         mode: resolved?.value.mode ?? null,
         run: typeof resolved?.value.run === 'object' ? resolved.value.run : null,
+        level: resolved?.value.level ?? null,
         text: resolved ? presetText(resolved) : '',
       };
     }),
