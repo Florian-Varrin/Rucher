@@ -1488,7 +1488,14 @@ export function serveMock(
     const handled = gestures(method, params);
     if (handled !== NOT_HANDLED) return handled;
     const setting = settings(method, params);
-    if (setting !== NOT_HANDLED) return setting;
+    if (setting !== NOT_HANDLED) {
+      if (method !== 'settings.list' && method.startsWith('settings.')) {
+        emit('settings.changed', {
+          workspace: typeof params.workspace === 'string' ? params.workspace : null,
+        });
+      }
+      return setting;
+    }
     if (method in CANNED) return CANNED[method as MethodName];
     throw new Error(`${method} is not mocked`);
   }

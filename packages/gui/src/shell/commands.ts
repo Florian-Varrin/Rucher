@@ -78,6 +78,7 @@ const SYMBOLS: Record<string, string> = {
   ArrowLeft: '←',
   ArrowRight: '→',
   Slash: '/',
+  Comma: ',',
 };
 
 export function formatChord(chord: Chord): string {
@@ -238,6 +239,7 @@ export interface CommandHost {
   readonly canTakeOver: boolean;
   takeOver(): void;
   togglePalette(): void;
+  toggleSettings(): void;
   cycleWorkspace(delta: 1 | -1): void;
   // `[type] [instruction]`.
   launch(args: string): Ran;
@@ -305,6 +307,13 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     // Under the open modal the palette could take no key.
     when: (host) => !host.modalOpen,
     run: (host) => host.togglePalette(),
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    keys: [{ code: 'Comma', mod: true }],
+    modal: true,
+    run: (host) => host.toggleSettings(),
   },
   {
     id: 'workspaces',

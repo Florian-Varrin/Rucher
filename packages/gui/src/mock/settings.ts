@@ -8,8 +8,6 @@ import instructionsListGlobal from '@rucher/protocol/fixtures/instructions.list.
 import instructionsRename from '@rucher/protocol/fixtures/instructions.rename.json' with { type: 'json' };
 import instructionsSave from '@rucher/protocol/fixtures/instructions.save.json' with { type: 'json' };
 import instructionsShow from '@rucher/protocol/fixtures/instructions.show.json' with { type: 'json' };
-import keysReveal from '@rucher/protocol/fixtures/keys.reveal.json' with { type: 'json' };
-import keysSet from '@rucher/protocol/fixtures/keys.set.json' with { type: 'json' };
 import kindsOriginal from '@rucher/protocol/fixtures/kinds.original.json' with { type: 'json' };
 import kindsRename from '@rucher/protocol/fixtures/kinds.rename.json' with { type: 'json' };
 import presetsCheck from '@rucher/protocol/fixtures/presets.check.json' with { type: 'json' };
@@ -59,7 +57,11 @@ export function createSettingsMock() {
   const pages = new Map<string, Page>([['shop', workspacePage('shop')]]);
   const resets = new Map<string, Map<string, ResetView>>();
   const undos = new Map<string, SettingRow>();
+  const keys = new Map<string, string>([['typesafe', 'example-key-not-real']]);
   let undoSeq = 0;
+  let login: MethodResult<'harness.loginStatus'> = clone(
+    harnessLoginStatus.response.result as MethodResult<'harness.loginStatus'>,
+  );
 
   const typedOf = (page: Page, key: string) =>
     page.settings.find((row) => row.key === key)?.typed ??
@@ -115,8 +117,17 @@ export function createSettingsMock() {
 
   return (method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
-      case 'settings.list':
-        return clone(pageOf(params.workspace).page);
+      case 'settings.list': {
+        const page = clone(pageOf(params.workspace).page);
+        for (const row of page.settings) {
+          if (row.control === 'key' && row.value && typeof row.value === 'object') {
+            const id = (row.value as { id: string }).id;
+            row.value = { ...(row.value as object), set: keys.has(id) && keys.get(id) !== '' };
+          }
+          if (row.control === 'login') row.value = clone(login);
+        }
+        return page;
+      }
       case 'settings.set': {
         const { id, setting, workspace } = find(params.workspace, String(params.key));
         const token = `${id}:${setting.key}:${++undoSeq}`;
@@ -184,15 +195,25 @@ export function createSettingsMock() {
       case 'kinds.original':
         return kindsOriginal.response.result;
       case 'harness.loginStatus':
-        return harnessLoginStatus.response.result;
+        return clone(login);
       case 'harness.login':
-        return harnessLogin.response.result;
+        login = clone(harnessLogin.response.result as MethodResult<'harness.login'>);
+        return clone(login);
       case 'harness.loginCancel':
-        return harnessLoginCancel.response.result;
-      case 'keys.set':
-        return keysSet.response.result;
-      case 'keys.reveal':
-        return keysReveal.response.result;
+        login = clone(harnessLoginCancel.response.result as MethodResult<'harness.loginCancel'>);
+        return clone(login);
+      case 'keys.set': {
+        const id = String(params.id);
+        const value = typeof params.value === 'string' ? params.value : '';
+        if (value) keys.set(id, value);
+        else keys.delete(id);
+        return { id, set: value.length > 0 };
+      }
+      case 'keys.reveal': {
+        const id = String(params.id);
+        const value = keys.get(id) ?? null;
+        return { id, set: value !== null, value, variable: null };
+      }
       default:
         return NOT_HANDLED;
     }

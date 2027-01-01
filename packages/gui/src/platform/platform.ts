@@ -79,6 +79,8 @@ export interface Platform {
   pickFolder?(): Promise<string | null>;
   // Opens the HTML file of a listed spec entry in the browser.
   openPage?(path: string): Promise<void>;
+  // Opens a file of Rucher's config folder. The host refuses any other path.
+  openFile?(path: string, line?: number): Promise<void>;
   // Only a path that was dropped or picked can be read; the web host reads files in the page.
   readImage?(path: string): Promise<NativeImage>;
   // The system clipboard's image, for a webview whose paste event leaves it out.

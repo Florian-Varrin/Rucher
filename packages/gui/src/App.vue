@@ -8,6 +8,10 @@ import { createChat, threadKey } from './chat/store.ts';
 import LaunchProposal from './launch/LaunchProposal.vue';
 import { createLauncher } from './launch/store.ts';
 import Palette from './palette/Palette.vue';
+import Settings from './settings/Settings.vue';
+import { createSettings } from './settings/store.ts';
+import { times } from './chat/times.ts';
+import { vimStore } from './ui/vim.ts';
 import { type GotoRow, gotoRows } from './palette/goto.ts';
 import { agentRecent, createRecents, recording, sessionRecent } from './palette/recents.ts';
 import { foundSessions } from './palette/search.ts';
@@ -49,6 +53,11 @@ const launcher = createLauncher();
 const references = createReferences();
 const presets = createPresets();
 const specs = createSpecs();
+const layout = createLayout();
+const settings = createSettings(
+  { vim: vimStore, layout, times },
+  currentPlatform().openFile?.bind(currentPlatform()),
+);
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
@@ -56,6 +65,7 @@ const desk = createDesk(currentPlatform(), {
     references.attach(client);
     presets.attach(client);
     specs.attach(client);
+    settings.attach(client);
   },
 });
 const modal = createModal();
@@ -71,7 +81,6 @@ const series = createSeries({
   aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],
 });
-const layout = createLayout();
 const state = desk.state;
 const saveUnsent = createSaveUnsent({
   chat,
@@ -91,6 +100,7 @@ provide(
     paletteOpen,
     launcher,
     () => chatView.value?.referencesOpen === true || specs.state.shown !== null,
+    () => settings.state.open,
     (at) => specs.state.shown !== null || specsView.value?.takesDrop(at) === true,
   ),
 );
@@ -206,6 +216,12 @@ const { host, open } = createHost({
     toggle() {
       if (paletteOpen.value) paletteOpen.value = false;
       else openPalette();
+    },
+  },
+  settings: {
+    isOpen: () => settings.state.open,
+    toggle() {
+      void settings.toggle();
     },
   },
   chatView: () => chatView.value,
@@ -556,6 +572,7 @@ onUnmounted(() => {
       @item="open"
     />
     <JobDoneDialog :desk="desk" @returned="returnFromJobDone" />
+    <Settings :settings="settings" :pages="workspaces.opened.value" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"
       :registry="registry"

@@ -1,0 +1,703 @@
+// @vitest-environment happy-dom
+import type { Client, MethodResult } from '@rucher/protocol';
+import settingsListGlobal from '@rucher/protocol/fixtures/settings.list.global.json' with { type: 'json' };
+import { createApp, nextTick } from 'vue';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { createTimes } from '../src/chat/times.ts';
+import { createLayout } from '../src/layout/layout.ts';
+import Settings from '../src/settings/Settings.vue';
+import { settingsKey } from '../src/settings/keys.ts';
+import { matches, visibleRows } from '../src/settings/search.ts';
+import { createSettings } from '../src/settings/store.ts';
+import { createVim } from '../src/ui/vim.ts';
+
+type Page = MethodResult<'settings.list'>;
+
+function memory(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, value),
+  };
+}
+
+function pageOf(broken = false): Page {
+  const page = structuredClone(settingsListGlobal.response.result as Page);
+  if (broken) {
+    page.file.broken = { message: 'missing comma after "sonnet"', line: 14 };
+    page.writable = false;
+  }
+  return page;
+}
+
+function fakeClient(page: Page, wait?: Promise<void>): Client {
+  let current = structuredClone(page);
+  const undos = new Map<string, Page['settings'][number]>();
+  const listeners: ((event: { workspace: string | null }) => void)[] = [];
+  let seq = 0;
+  const changed = () => {
+    for (const listener of listeners) listener({ workspace: null });
+  };
+  return {
+    isClosed: false,
+    close() {},
+    onClose() {},
+    on(event: string, listener: (payload: { workspace: string | null }) => void) {
+      if (event === 'settings.changed') listeners.push(listener);
+      return () => {};
+    },
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') {
+        if (wait) await wait;
+        return structuredClone(current);
+      }
+      if (method === 'kinds.list') {
+        return { defaults: {}, kinds: [{ name: 'review', layer: 'built-in' }] };
+      }
+      if (method === 'presets.list') {
+        return { presets: [{ name: 'feature', layer: 'built-in' }], problems: [], warnings: [] };
+      }
+      if (method === 'instructions.list') {
+        return { files: [{ id: 'rules/plan.md', label: 'plan', group: 'Rules' }] };
+      }
+      if (method === 'settings.set') {
+        const key = (params as { key: string }).key;
+        const row = current.settings.find((item) => item.key === key)!;
+        const token = `t${++seq}`;
+        undos.set(token, structuredClone(row));
+        row.value = (params as { value: unknown }).value;
+        if (typeof row.value === 'string') row.typed = row.value;
+        row.changed = true;
+        row.reset = 'Back to default';
+        row.sourceText = 'Set here.';
+        changed();
+        return { setting: structuredClone(row), undo: token, message: 'Saved to config.json.' };
+      }
+      if (method === 'settings.reset') {
+        const key = (params as { key: string }).key;
+        const row = current.settings.find((item) => item.key === key)!;
+        const token = `t${++seq}`;
+        undos.set(token, structuredClone(row));
+        row.value = structuredClone(row.inherited);
+        row.changed = false;
+        row.reset = null;
+        row.sourceText = 'Default.';
+        changed();
+        return { setting: structuredClone(row), undo: token, message: 'Back to default.' };
+      }
+      if (method === 'settings.undo') {
+        const token = (params as { token: string }).token;
+        const previous = undos.get(token)!;
+        const index = current.settings.findIndex((row) => row.key === previous.key);
+        current.settings[index] = structuredClone(previous);
+        undos.delete(token);
+        changed();
+        return { setting: structuredClone(previous), undo: null, message: 'Undone.' };
+      }
+      if (method === 'keys.reveal') {
+        return { id: 'typesafe', set: true, value: 'example-key-not-real', variable: null };
+      }
+      if (method === 'keys.set') {
+        const id = String(params.id);
+        const value = typeof params.value === 'string' ? params.value : '';
+        const row = current.settings.find(
+          (item) =>
+            item.control === 'key' &&
+            item.value &&
+            typeof item.value === 'object' &&
+            (item.value as { id?: string }).id === id,
+        );
+        if (row) row.value = { ...(row.value as object), set: value !== '' };
+        changed();
+        return { id, set: value !== '' };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as Client;
+}
+
+function refusing(base: Client): Client {
+  return {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set' || method === 'keys.set') {
+        throw new Error('The server refused.');
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+}
+
+function refusingIncomplete(base: Client): Client {
+  return {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set' && params.key === 'heavy') {
+        const rows = params.value as { command?: unknown; points?: unknown }[];
+        const blank = (value: unknown) => value == null || value === '';
+        if (rows.some((row) => blank(row.command) || blank(row.points))) {
+          throw new Error('Each heavy command needs a command and points.');
+        }
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+}
+
+function device() {
+  const storage = memory();
+  return {
+    vim: createVim(storage),
+    layout: createLayout(storage),
+    times: createTimes(storage),
+  };
+}
+
+const idle = {
+  query: '',
+  inSearch: false,
+  inCategories: true,
+  inSettings: false,
+  inField: false,
+  inText: false,
+};
+
+const press = (key: string, over: Partial<KeyboardEvent> = {}) =>
+  ({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...over,
+  }) as KeyboardEvent;
+
+async function flush(): Promise<void> {
+  await nextTick();
+  await Promise.resolve();
+  await nextTick();
+}
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+test('Esc clears the search before it closes, and Ctrl+F asks for the search', () => {
+  expect(settingsKey(press('Escape'), idle)).toEqual({ type: 'close' });
+  expect(settingsKey(press('Escape'), { ...idle, query: 'vim' })).toEqual({ type: 'clear-search' });
+  expect(settingsKey(press('f', { ctrlKey: true }), idle)).toEqual({ type: 'search' });
+  expect(settingsKey(press('ArrowDown'), idle)).toEqual({ type: 'category', delta: 1 });
+  expect(settingsKey(press('ArrowRight'), idle)).toEqual({ type: 'enter-settings' });
+  expect(settingsKey(press('Tab'), idle)).toBeNull();
+  expect(
+    settingsKey(press('ArrowLeft'), { ...idle, inCategories: false, inSettings: true }),
+  ).toEqual({ type: 'leave-settings' });
+});
+
+test('a text field keeps h, arrows and Ctrl+Z', () => {
+  const field = { ...idle, inCategories: false, inSettings: true, inField: true, inText: true };
+  expect(settingsKey(press('h'), field)).toBeNull();
+  expect(settingsKey(press('ArrowLeft'), field)).toBeNull();
+  expect(settingsKey(press('z', { ctrlKey: true }), field)).toBeNull();
+  expect(settingsKey(press('z', { ctrlKey: true }), { ...idle, inText: false })).toEqual({
+    type: 'undo',
+  });
+});
+
+test('search matches a row by its label, and a category keeps its own rows', () => {
+  const rows = pageOf().settings;
+  expect(matches(rows[0]!, 'check')).toBe(true);
+  expect(visibleRows(rows, 'general', '').every((row) => row.category === 'general')).toBe(true);
+  expect(visibleRows(rows, 'general', 'memory').map((row) => row.key)).toEqual([
+    'context.harnessMemory',
+  ]);
+});
+
+test('a change can be undone, and a broken file locks the page', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  await settings.change('apply.check', 'pnpm test');
+  expect(settings.rows().find((row) => row.key === 'apply.check')?.value).toBe('pnpm test');
+  expect(settings.state.undo).toBeTruthy();
+  expect(settings.state.loading).toBe(false);
+  await settings.undo();
+  expect(settings.rows().find((row) => row.key === 'apply.check')?.value).toBe('pnpm typecheck');
+  expect(settings.state.message).toBe('Undone.');
+
+  const broken = createSettings(device());
+  broken.attach(fakeClient(pageOf(true)));
+  await broken.show();
+  expect(broken.broken()?.line).toBe(14);
+  expect(broken.locked()).toBe(true);
+  await broken.change('apply.check', 'nope');
+  expect(broken.rows().find((row) => row.key === 'apply.check')?.value).toBe('pnpm typecheck');
+});
+
+test('changing page drops Undo, and choosing a category clears the search', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  await settings.change('apply.check', 'pnpm test');
+  await settings.setPage('shop');
+  expect(settings.state.undo).toBeNull();
+  settings.setQuery('memory');
+  settings.setCategory('machine');
+  expect(settings.state.query).toBe('');
+  expect(settings.state.category).toBe('machine');
+});
+
+test('the Interface switch stays in step with the vim store', async () => {
+  const local = device();
+  const settings = createSettings(local);
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  expect(local.vim.on).toBe(false);
+  await settings.change('gui.vim', true);
+  expect(local.vim.on).toBe(true);
+  local.vim.toggle();
+  expect(settings.rows().find((row) => row.key === 'gui.vim')?.value).toBe(false);
+});
+
+test('the window lists Interface, searches, undoes and shows the broken banner', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: ['shop'] });
+  app.mount(host);
+  await nextTick();
+  await settings.show();
+  await flush();
+  expect(host.querySelector('[data-testid="settings"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="setting-gui.vim"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="settings-cat-interface"]')).toBeTruthy();
+
+  settings.setCategory('general');
+  await nextTick();
+  expect(host.querySelector('[data-testid="setting-apply.check"]')).toBeTruthy();
+  await settings.change('apply.check', 'pnpm test');
+  await flush();
+  expect(host.querySelector('[data-testid="settings-undo"]')).toBeTruthy();
+  expect(host.textContent).not.toContain('Loading…');
+  host.querySelector<HTMLButtonElement>('[data-testid="settings-undo"]')!.click();
+  await flush();
+  expect(settings.rows().find((row) => row.key === 'apply.check')?.value).toBe('pnpm typecheck');
+
+  settings.setQuery('memory');
+  await nextTick();
+  expect(host.querySelector('[data-testid="setting-context.harnessMemory"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="setting-apply.check"]')).toBeNull();
+  settings.setCategory('machine');
+  await nextTick();
+  expect(settings.state.query).toBe('');
+  settings.setQuery('memory');
+  await nextTick();
+
+  const dialog = host.querySelector('dialog')!;
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await nextTick();
+  expect(settings.state.open).toBe(true);
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await nextTick();
+  expect(settings.state.open).toBe(false);
+  app.unmount();
+
+  const broken = createSettings(device());
+  broken.attach(fakeClient(pageOf(true)));
+  await broken.show();
+  const host2 = document.createElement('div');
+  document.body.append(host2);
+  const app2 = createApp(Settings, { settings: broken, pages: [] });
+  app2.mount(host2);
+  await flush();
+  const banner = host2.querySelector('[data-testid="settings-banner"]');
+  expect(banner?.textContent).toContain('line 14');
+  expect(banner?.textContent).toContain('missing comma');
+  app2.unmount();
+});
+
+test('focus lands on the category, stays in a field, and comes back after Undo', async () => {
+  let release: () => void = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf(), wait));
+  const opener = document.createElement('button');
+  opener.textContent = 'composer';
+  document.body.append(opener);
+  opener.focus();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: ['shop'] });
+  app.mount(host);
+  await nextTick();
+  const opening = settings.show();
+  await nextTick();
+  expect(host.querySelector('[data-testid="settings-cat-interface"]')).toBeNull();
+  release();
+  await opening;
+  await flush();
+  expect(document.activeElement?.getAttribute('data-testid')).toBe('settings-cat-interface');
+
+  settings.setCategory('general');
+  await flush();
+  host.querySelector<HTMLElement>('[data-testid="settings-cat-general"]')!.focus();
+  const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  field.focus();
+  const typed = new KeyboardEvent('keydown', { key: 'h', bubbles: true, cancelable: true });
+  field.dispatchEvent(typed);
+  expect(typed.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(field);
+
+  await settings.change('apply.check', 'pnpm test');
+  await flush();
+  const undo = host.querySelector<HTMLButtonElement>('[data-testid="settings-undo"]')!;
+  undo.focus();
+  undo.click();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(host.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
+
+  settings.hide();
+  await flush();
+  expect(document.activeElement).toBe(opener);
+  app.unmount();
+});
+
+test('Tab is left alone on an empty or broken page, and a lost opener asks to return', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  const host = document.createElement('div');
+  document.body.append(host);
+  let returned = 0;
+  const app = createApp(Settings, {
+    settings,
+    pages: [],
+    onReturned: () => {
+      returned += 1;
+    },
+  });
+  app.mount(host);
+  await flush();
+  settings.setCategory('autonomy');
+  await flush();
+  const cat = host.querySelector<HTMLElement>('[data-testid="settings-cat-autonomy"]')!;
+  cat.focus();
+  const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  cat.dispatchEvent(tab);
+  expect(tab.defaultPrevented).toBe(false);
+  app.unmount();
+
+  const broken = createSettings(device());
+  broken.attach(fakeClient(pageOf(true)));
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const host2 = document.createElement('div');
+  document.body.append(host2);
+  const app2 = createApp(Settings, {
+    settings: broken,
+    pages: [],
+    onReturned: () => {
+      returned += 1;
+    },
+  });
+  app2.mount(host2);
+  await broken.show();
+  await flush();
+  const brokenCat = host2.querySelector<HTMLElement>('[data-testid="settings-cat-interface"]')!;
+  brokenCat.focus();
+  const tab2 = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  brokenCat.dispatchEvent(tab2);
+  expect(tab2.defaultPrevented).toBe(false);
+  brokenCat.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+  );
+  await flush();
+  expect(document.activeElement?.getAttribute('data-testid')).toBe('settings-open-broken');
+  opener.remove();
+  broken.hide();
+  await flush();
+  expect(returned).toBe(1);
+  app2.unmount();
+});
+
+test('an empty key field does not remove the key, and a typed draft survives a reload', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  settings.setCategory('systemOne');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const key = host.querySelector<HTMLInputElement>('[data-testid="key-providers.typesafe"] input')!;
+  key.focus();
+  key.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+  await flush();
+  expect(settings.state.message).not.toBe('Key removed.');
+
+  settings.setCategory('general');
+  await flush();
+  const field = host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  field.value = 'pnpm typing';
+  field.dispatchEvent(new Event('input'));
+  await settings.load();
+  await flush();
+  expect(host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!.value).toBe(
+    'pnpm typing',
+  );
+  app.unmount();
+});
+
+test('saving or removing a key drops the previous Undo', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  await settings.change('apply.check', 'pnpm test');
+  expect(settings.state.undo).toBeTruthy();
+  await settings.saveKey('typesafe', '');
+  expect(settings.state.message).toBe('Key removed.');
+  expect(settings.state.undo).toBeNull();
+});
+
+test('a refused write keeps the key draft and puts a list back', async () => {
+  const settings = createSettings(device());
+  settings.attach(refusing(fakeClient(pageOf())));
+  await settings.show();
+  settings.setCategory('systemOne');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  const key = host.querySelector<HTMLInputElement>('[data-testid="key-providers.typesafe"] input')!;
+  key.value = 'typed-key';
+  key.dispatchEvent(new Event('input'));
+  key.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+  await flush();
+  expect(
+    host.querySelector<HTMLInputElement>('[data-testid="key-providers.typesafe"] input')!.value,
+  ).toBe('typed-key');
+  expect(settings.state.error).toBe('The server refused.');
+
+  const list = host.querySelector<HTMLSelectElement>('[data-testid="list-systemOne.light"]')!;
+  const shown = list.value;
+  list.value = '1';
+  list.dispatchEvent(new Event('change'));
+  await flush();
+  expect(list.value).toBe(shown);
+  expect(settings.rows().find((row) => row.key === 'systemOne.light')?.value).toBe('none');
+  app.unmount();
+});
+
+test('focus stays in the dialog after Remove, the last record, and Check again', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  settings.setCategory('systemOne');
+  await flush();
+  const remove = host.querySelector<HTMLButtonElement>('[data-testid="key-remove"]')!;
+  remove.focus();
+  remove.click();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
+  expect(host.querySelector('[data-testid="key-remove"]')).toBeNull();
+  expect(host.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
+
+  settings.setCategory('general');
+  await flush();
+  const last = host.querySelector<HTMLButtonElement>(
+    '[data-testid="records-heavy"] tbody button.ghost',
+  )!;
+  last.focus();
+  last.click();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
+  expect(host.querySelector('[data-testid="records-heavy"] tbody button.ghost')).toBeNull();
+  expect(host.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
+  app.unmount();
+
+  let broken = true;
+  const base = fakeClient(pageOf());
+  const healing = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') return pageOf(broken);
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const locked = createSettings(device());
+  locked.attach(healing);
+  const host2 = document.createElement('div');
+  document.body.append(host2);
+  const app2 = createApp(Settings, { settings: locked, pages: [] });
+  app2.mount(host2);
+  await locked.show();
+  await flush();
+  const check = host2.querySelector<HTMLButtonElement>('[data-testid="settings-check"]')!;
+  check.focus();
+  broken = false;
+  check.click();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
+  expect(host2.querySelector('[data-testid="settings-banner"]')).toBeNull();
+  expect(host2.querySelector('dialog')?.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
+  app2.unmount();
+});
+
+test('Add keeps a heavy row until every cell is filled, even if incomplete rows are refused', async () => {
+  const settings = createSettings(device());
+  settings.attach(refusingIncomplete(fakeClient(pageOf())));
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+
+  host.querySelector<HTMLButtonElement>('[data-testid="records-heavy"] > button.ghost')!.click();
+  await flush();
+  const added = host.querySelectorAll('[data-testid="records-heavy"] tbody tr');
+  expect(added.length).toBe(2);
+  const command = added[1]!.querySelector<HTMLInputElement>('input')!;
+  command.value = 'pnpm lint';
+  command.dispatchEvent(new Event('input'));
+  command.dispatchEvent(new Event('change'));
+  await flush();
+  expect(host.querySelectorAll('[data-testid="records-heavy"] tbody tr').length).toBe(2);
+  expect(
+    host
+      .querySelectorAll<HTMLInputElement>('[data-testid="records-heavy"] tbody tr')[1]!
+      .querySelector('input')!.value,
+  ).toBe('pnpm lint');
+  expect(settings.state.error).toBeNull();
+
+  const points = host
+    .querySelectorAll('[data-testid="records-heavy"] tbody tr')[1]!
+    .querySelectorAll('input')[1]!;
+  points.value = '2';
+  points.dispatchEvent(new Event('input'));
+  points.dispatchEvent(new Event('change'));
+  await flush();
+  expect(settings.rows().find((row) => row.key === 'heavy')?.value).toEqual([
+    { command: 'pnpm test', points: '4' },
+    { command: 'pnpm lint', points: '2' },
+  ]);
+  app.unmount();
+});
+
+test('a refused records text write keeps the typed cells', async () => {
+  const settings = createSettings(device());
+  settings.attach(refusing(fakeClient(pageOf())));
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const command = host.querySelector<HTMLInputElement>(
+    '[data-testid="records-heavy"] tbody input',
+  )!;
+  command.value = 'pnpm lint';
+  command.dispatchEvent(new Event('input'));
+  command.dispatchEvent(new Event('change'));
+  await flush();
+  expect(
+    host.querySelector<HTMLInputElement>('[data-testid="records-heavy"] tbody input')!.value,
+  ).toBe('pnpm lint');
+  expect(settings.state.error).toBe('The server refused.');
+  app.unmount();
+});
+
+test('an unfinished record does not hold back the saved ones', async () => {
+  const settings = createSettings(device());
+  settings.attach(fakeClient(pageOf()));
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const table = () => host.querySelector('[data-testid="records-heavy"]')!;
+  const inputs = () => [...table().querySelectorAll<HTMLInputElement>('tbody input')];
+  const saved = () => settings.rows().find((row) => row.key === 'heavy')?.value;
+  const type = async (at: number, value: string) => {
+    const input = inputs()[at]!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('change'));
+    await flush();
+  };
+
+  table().querySelector<HTMLButtonElement>(':scope > button')!.click();
+  await flush();
+  await type(2, 'pnpm lint');
+  expect(saved()).toEqual([{ command: 'pnpm test', points: 4 }]);
+
+  await type(1, '');
+  expect(saved()).toEqual([{ command: 'pnpm test', points: '' }]);
+  expect(inputs().map((input) => input.value)).toEqual(['pnpm test', '', 'pnpm lint', '']);
+
+  table().querySelector<HTMLButtonElement>('tbody button')!.click();
+  await flush();
+  expect(saved()).toEqual([]);
+  expect(inputs().map((input) => input.value)).toEqual(['pnpm lint', '']);
+
+  await type(1, '2');
+  expect(saved()).toEqual([{ command: 'pnpm lint', points: '2' }]);
+  expect(inputs()).toHaveLength(2);
+  app.unmount();
+});
+
+test('a refused removal puts the saved record back beside the unfinished one', async () => {
+  const settings = createSettings(device());
+  settings.attach(refusing(fakeClient(pageOf())));
+  await settings.show();
+  settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const table = host.querySelector('[data-testid="records-heavy"]')!;
+  table.querySelector<HTMLButtonElement>(':scope > button')!.click();
+  await flush();
+  table.querySelector<HTMLButtonElement>('tbody button')!.click();
+  await flush();
+  expect(settings.state.error).toBe('The server refused.');
+  const values = [...table.querySelectorAll<HTMLInputElement>('tbody input')];
+  expect(values.map((input) => input.value)).toEqual(['pnpm test', '4', '', '']);
+  app.unmount();
+});

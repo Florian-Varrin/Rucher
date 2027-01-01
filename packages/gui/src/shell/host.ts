@@ -55,6 +55,7 @@ export interface HostContext {
   openedItem: () => PendingItem | undefined;
   readable: () => Parameters<Modal['open']>[0] | undefined;
   palette: { isOpen: () => boolean; toggle: () => void };
+  settings: { isOpen: () => boolean; toggle: () => void };
   chatView: () => {
     readonly referencesOpen: boolean;
     readonly canPickImages: boolean;
@@ -194,7 +195,8 @@ export function createHost(context: HostContext) {
         modal.state.view !== null ||
         desk.state.jobDone.open !== null ||
         context.chatView()?.referencesOpen === true ||
-        context.specs()?.reading === true
+        context.specs()?.reading === true ||
+        context.settings.isOpen()
       );
     },
     get hasThread() {
@@ -302,6 +304,7 @@ export function createHost(context: HostContext) {
       return context.session()?.can.rename === true && connected();
     },
     togglePalette: () => context.palette.toggle(),
+    toggleSettings: () => context.settings.toggle(),
     cycleWorkspace: (delta) => workspaces.cycle(delta),
     async launch(args) {
       const target = served();

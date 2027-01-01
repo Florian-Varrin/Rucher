@@ -74,6 +74,7 @@ test('chords read as keys in the palette', () => {
 test('every key of the scheme runs its command', () => {
   const cases: [string, Partial<KeyboardEvent>, string][] = [
     ['KeyK', { ctrlKey: true }, 'palette'],
+    ['Comma', { ctrlKey: true }, 'settings'],
     ['Tab', { ctrlKey: true }, 'cycle1'],
     ['Tab', { ctrlKey: true, shiftKey: true }, 'cycle-1'],
     ['KeyL', { altKey: true }, 'launch'],
@@ -156,7 +157,7 @@ test('the palette lists the available commands with their keys', () => {
   const ids = rows.map((command) => command.id);
   expect(ids).not.toContain('palette');
   expect(ids).not.toContain('workspaces');
-  expect(ids).toEqual(expect.arrayContaining(['agent-launch', 'session-compact']));
+  expect(ids).toEqual(expect.arrayContaining(['agent-launch', 'session-compact', 'settings']));
   const keys = Object.fromEntries(rows.map((command) => [command.id, keysOf(command)]));
   expect(keys['agent-launch']).toBe('Alt+L');
   expect(keys['session-compact']).toBeUndefined();
