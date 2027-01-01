@@ -18,6 +18,7 @@ import {
   endMarked,
   mkdir,
   PROCESS_MARK,
+  processHeld,
   removeFolderIn,
   strictlyInside,
   temporaryFolder,
@@ -28,7 +29,15 @@ import { type Conversations, type HeldInput, Recorder, userEntry } from './conve
 import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
 import { passes } from './failure.ts';
 import { landing, owns, refusal, subagentRefusal } from './gate.ts';
-import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing, Update } from './ipc.ts';
+import type {
+  Failure,
+  FromWorker,
+  HookCall,
+  HookVerdict,
+  Outgoing,
+  ToWorker,
+  Update,
+} from './ipc.ts';
 import { grokBuildDialect } from './dialect.ts';
 import { proof, steeredText } from './proof.ts';
 import { describeTool } from './tool-line.ts';
@@ -45,7 +54,21 @@ export interface RunnerHost extends WorkerHost {
   hookScript?: string;
   // How long the hook command waits for a verdict.
   hookAnswerMs?: number;
+  waits?: Partial<Waits>;
 }
+
+// How long a worker that no longer answers is waited for.
+interface Waits {
+  // From the model's end of a turn to the end of its run.
+  settleMs: number;
+  // From an interrupt to the end of its turn.
+  interruptMs: number;
+  // Between two pings of a turn at work, MISSED_PINGS of them unanswered in a row.
+  pingMs: number;
+}
+
+const WAITS: Waits = { settleMs: 300_000, interruptMs: 10_000, pingMs: 30_000 };
+const MISSED_PINGS = 10;
 
 type Verdict = { decision: 'deny'; reason: string } | undefined;
 
@@ -129,6 +152,11 @@ export function failureReason(failure: Failure, env: NodeJS.ProcessEnv): string 
   }
 }
 
+const hookSocket = (): string =>
+  process.platform === 'win32'
+    ? `\\\\.\\pipe\\rucher-${randomUUID()}`
+    : join(temporaryFolder('rucher-hook-'), 's');
+
 export function workerEnv(host: RunnerHost, added?: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...withoutSessionEnv(host.env),
@@ -146,6 +174,7 @@ interface Appended {
 }
 
 interface Pending {
+  message: Extract<ToWorker, { seq: number }>;
   input?: RunnerInput;
   // Grok has the message.
   started?: boolean;
@@ -190,7 +219,8 @@ export class GrokBuildRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
   private readonly output = new AsyncQueue<RunnerEvent>();
-  private readonly worker: Worker;
+  private worker: Worker;
+  private readonly waits: Waits;
   private readonly translator = new Translator();
   private readonly recorder: Recorder;
   // What was sent and has no end yet, in order.
@@ -214,6 +244,15 @@ export class GrokBuildRunner implements Runner {
   private cut: boolean;
   // The turn an interrupt stops.
   private interrupted: number | undefined;
+  // Set while an interrupted turn, or one the model has ended, has yet to end.
+  private interrupting: NodeJS.Timeout | undefined;
+  private settling: NodeJS.Timeout | undefined;
+  private readonly pinging: NodeJS.Timeout;
+  private missed = 0;
+  // Whether Grok has the conversation.
+  private known: boolean;
+  // A stuck worker is being replaced: nothing reaches one, nor comes from one.
+  private replacing = false;
   private closing = false;
   // Nothing is sent any more.
   private over = false;
@@ -227,7 +266,7 @@ export class GrokBuildRunner implements Runner {
   private readonly runDirectory: string;
   // Rucher's id: a resumed main's own is Grok's.
   private readonly session: string;
-  private readonly socket: string;
+  private socket: string;
   private readonly sandbox: boolean;
   private readonly mark = randomUUID();
   // The permissions asked and not answered, by the id of their event.
@@ -271,11 +310,17 @@ export class GrokBuildRunner implements Runner {
     this.repos = opts.access === 'main' ? opts.dirs.map((dir) => landing(dir) ?? dir) : [];
     this.runDirectory = landing(opts.cwd) ?? opts.cwd;
     this.folder = startFolder(this.folders, opts.agent, this.session);
-    this.socket =
-      process.platform === 'win32'
-        ? `\\\\.\\pipe\\rucher-${randomUUID()}`
-        : join(temporaryFolder('rucher-hook-'), 's');
+    this.socket = hookSocket();
     this.sandbox = opts.agent !== undefined && opts.access !== 'main';
+    this.waits = { ...WAITS, ...host.waits };
+    this.known = resume !== undefined;
+    this.worker = this.startProcess();
+    this.pinging = setInterval(() => this.ping(), this.waits.pingMs);
+    this.pinging.unref();
+  }
+
+  private startProcess(): Worker {
+    const { host, opts } = this;
     // Before the process: a folder that cannot be made must leave none behind.
     this.writeFolder();
     const env = workerEnv(host, opts.env);
@@ -283,18 +328,18 @@ export class GrokBuildRunner implements Runner {
     env.GIT_CEILING_DIRECTORIES = [this.folders, env.GIT_CEILING_DIRECTORIES]
       .filter(Boolean)
       .join(delimiter);
-    this.worker = startWorker(
+    const worker = startWorker(
       host,
       { ...env, [PROCESS_MARK]: this.mark },
       { message: (message) => this.receive(message), exit: (reason) => this.exited(reason) },
     );
-    if (this.worker.pid !== undefined) {
-      host.hooks.processStarted?.(this.session, opts.agent?.id, this.worker.pid, this.mark);
+    if (worker.pid !== undefined) {
+      host.hooks.processStarted?.(this.session, opts.agent?.id, worker.pid, this.mark);
     }
-    this.worker.send({
+    worker.send({
       type: 'open',
       agentId: this.agentId,
-      resume: resume !== undefined,
+      resume: this.known,
       held: this.held.map(outgoing),
       config: {
         ...(opts.model ? { model: opts.model } : {}),
@@ -309,6 +354,12 @@ export class GrokBuildRunner implements Runner {
         store: join(host.directory, 'store', this.agentId),
       },
     });
+    return worker;
+  }
+
+  private sendPending(seq: number, pending: Pending): void {
+    this.pending.set(seq, pending);
+    if (!this.replacing) this.worker.send(pending.message);
   }
 
   events(): AsyncIterable<RunnerEvent> {
@@ -355,6 +406,7 @@ export class GrokBuildRunner implements Runner {
   private joins(input: RunnerInput): boolean {
     const [running, ...behind] = this.pending;
     return (
+      !this.replacing &&
       !input.images?.length &&
       running?.[1].started === true &&
       running[0] !== this.interrupted &&
@@ -370,12 +422,17 @@ export class GrokBuildRunner implements Runner {
     const seq = ++this.seq;
     const held = new Set(this.held.map(({ text }) => text));
     const lost = this.cut ? this.conversations.unfinished(this.agentId, held) : undefined;
-    this.pending.set(seq, { input, cut: this.cut, ...(lost === undefined ? {} : { lost }) });
-    this.worker.send({
+    const message: Pending['message'] = {
       type: 'send',
       seq,
       ...outgoing(input),
       ...(this.effort ? { effort: this.effort } : {}),
+      cut: this.cut,
+      ...(lost === undefined ? {} : { lost }),
+    };
+    this.sendPending(seq, {
+      message,
+      input,
       cut: this.cut,
       ...(lost === undefined ? {} : { lost }),
     });
@@ -385,7 +442,7 @@ export class GrokBuildRunner implements Runner {
   steer(input: RunnerInput, handedBack?: () => void): Promise<'delivered' | 'requeue'> {
     // Grok steers text only, and only a turn under way.
     const running = [...this.pending.values()].some((pending) => pending.input);
-    if (input.images?.length || !running || this.output.isClosed) {
+    if (input.images?.length || !running || this.replacing || this.output.isClosed) {
       return Promise.resolve('requeue');
     }
     const seq = ++this.seq;
@@ -411,10 +468,12 @@ export class GrokBuildRunner implements Runner {
     const seq = ++this.seq;
     // Behind a turn, it shows once it runs.
     const shown = this.pending.size === 0;
-    this.pending.set(seq, { compaction: { shown, done: false } });
     this.output.push({ type: 'activity', activity: 'working' });
     if (shown) this.output.push({ type: 'compacting', active: true });
-    this.worker.send({ type: 'compact', seq });
+    this.sendPending(seq, {
+      message: { type: 'compact', seq },
+      compaction: { shown, done: false },
+    });
     return Promise.resolve();
   }
 
@@ -422,9 +481,98 @@ export class GrokBuildRunner implements Runner {
     const [running] = this.pending.keys();
     if (running !== undefined) {
       this.interrupted = running;
-      this.worker.send({ type: 'cancel', seq: running });
+      if (!this.replacing) this.stop(running);
     }
     return Promise.resolve();
+  }
+
+  private stop(seq: number): void {
+    this.worker.send({ type: 'cancel', seq });
+    // Asked again, it does not wait longer.
+    this.interrupting ??= this.unlessHeld(this.waits.interruptMs, (timer) => {
+      this.interrupting = timer;
+      if (!timer) void this.replace(seq);
+    });
+  }
+
+  // A worker the machine's brake holds answers nothing and is not stuck: it gets the time again.
+  // `then` is given the next timer, none when the time is up.
+  private unlessHeld(ms: number, then: (timer?: NodeJS.Timeout) => void): NodeJS.Timeout {
+    return setTimeout(
+      () => then(this.isHeld() ? this.unlessHeld(ms, then) : undefined),
+      ms,
+    ).unref();
+  }
+
+  private isHeld(): boolean {
+    return this.worker.pid !== undefined && processHeld(this.worker.pid);
+  }
+
+  private settle(): void {
+    const [running] = this.pending.keys();
+    if (running === undefined) return;
+    this.settling ??= this.unlessHeld(this.waits.settleMs, (timer) => {
+      if (timer) this.settling = timer;
+      else void this.replace(running);
+    });
+  }
+
+  private unsettle(): void {
+    clearTimeout(this.settling);
+    this.settling = undefined;
+  }
+
+  // A long command or thought leaves the worker free to answer: one that does not is blocked, and
+  // ends as a process that died.
+  private ping(): void {
+    if (this.replacing || this.closing) return;
+    if (this.pending.size === 0 || (this.missed > 0 && this.isHeld())) this.missed = 0;
+    if (this.pending.size === 0) return;
+    if (this.missed >= MISSED_PINGS) return void this.worker.close();
+    this.missed++;
+    this.worker.send({ type: 'ping' });
+  }
+
+  private clearWaits(): void {
+    clearTimeout(this.interrupting);
+    this.interrupting = undefined;
+    this.unsettle();
+  }
+
+  // The turn ends now, and the conversation goes on in another process.
+  private async replace(seq: number): Promise<void> {
+    const pending = this.pending.get(seq);
+    if (this.replacing || this.closing || this.output.isClosed || !pending) return;
+    this.replacing = true;
+    const stuck = this.worker;
+    const over = this.settling !== undefined;
+    const { message, started } = pending;
+    this.requeueSteers();
+    // Only the turn taken up before it is over: the message still has its own to open.
+    if (over && message.type === 'send' && !started && this.interrupted !== seq) {
+      pending.message = { ...message, cut: false };
+      this.clearWaits();
+    } else {
+      const ended = over && (started || message.type === 'compact');
+      this.finished(seq, ended ? 'finished' : 'cancelled', undefined);
+    }
+    try {
+      await stuck.close();
+      // What a cut turn was running must not go on.
+      if (!over) await endMarked(this.mark);
+      if (this.closing) return;
+      await this.removeSocket();
+      if (this.closing) return;
+      this.socket = hookSocket();
+      this.worker = this.startProcess();
+    } catch (error) {
+      this.replacing = false;
+      return this.exited((error as Error).message);
+    }
+    this.replacing = false;
+    this.missed = 0;
+    for (const { message } of this.pending.values()) this.worker.send(message);
+    if (this.interrupted !== undefined) this.stop(this.interrupted);
   }
 
   setEffort(effort: Effort): Promise<void> {
@@ -460,6 +608,8 @@ export class GrokBuildRunner implements Runner {
   async close({ keepProcesses = false } = {}): Promise<void> {
     const working = !keepProcesses && [...this.pending.values()].some((pending) => pending.input);
     this.closing = true;
+    clearInterval(this.pinging);
+    this.clearWaits();
     this.settleSteers();
     this.cancelAsked();
     await this.worker.close();
@@ -541,9 +691,8 @@ export class GrokBuildRunner implements Runner {
   }
 
   private answer(id: number, call: HookCall): void {
-    void this.checked(call).then((verdict) =>
-      this.worker.send({ type: 'verdict', id, ...verdict }),
-    );
+    const { worker } = this;
+    void this.checked(call).then((verdict) => worker.send({ type: 'verdict', id, ...verdict }));
   }
 
   private refuse(id: number, reason: string): void {
@@ -556,11 +705,13 @@ export class GrokBuildRunner implements Runner {
     // The hook comes before the request: without it the guard is not running.
     if (!shell && !this.hooked.has(request.toolCallId ?? '')) return this.unguarded();
     this.judging.add(id);
+    const { worker } = this;
     const call: HookCall = shell
       ? { tool: 'Shell', input: { command: request.command, cwd: request.workingDirectory } }
       : { tool: request.kind === 'write' ? 'Write' : 'Delete', input: { file_path: request.path } };
     void this.checked({ ...call, event: 'preToolUse' }).then(({ deny }) => {
-      if (!this.judging.delete(id)) return;
+      // Another worker numbers its own from the start.
+      if (this.worker !== worker || !this.judging.delete(id)) return;
       if (deny !== undefined) return this.refuse(id, deny);
       if (!shell && this.own(request.path)) {
         this.worker.send({ type: 'approval', id, allow: true });
@@ -753,10 +904,12 @@ export class GrokBuildRunner implements Runner {
 
   private receive(message: FromWorker): void {
     // What a closing worker still says must not end the turn it leaves cut.
-    if (this.closing) return;
+    if (this.closing || this.replacing) return;
+    this.missed = 0;
     switch (message.type) {
       case 'opened':
         this.agentId = message.agentId;
+        this.known = true;
         this.window = message.window;
         this.resolveRef?.(message.agentId);
         this.output.push({
@@ -790,6 +943,7 @@ export class GrokBuildRunner implements Runner {
         const pending = this.pending.get(message.seq);
         if (!pending?.input) return;
         pending.started = true;
+        this.unsettle();
         pending.unproven = proof();
         pending.carried = this.held;
         this.write({ turn: 'open' });
@@ -799,6 +953,10 @@ export class GrokBuildRunner implements Runner {
       }
       case 'update': {
         const { update } = message;
+        if (update.type === 'turn-ended') this.settle();
+        else if (update.type === 'step-started' || update.type === 'tool-call-started') {
+          this.unsettle();
+        }
         if (update.type === 'user-message-appended') {
           const input = this.steered.find(
             (one) => !this.appended.has(one) && steeredText(one.text) === update.userMessage?.text,
@@ -817,7 +975,10 @@ export class GrokBuildRunner implements Runner {
       }
       case 'summary':
         if (message.status === 'running') this.compacting();
-        else this.compacted('manual', message.status === 'error');
+        else {
+          this.compacted('manual', message.status === 'error');
+          this.settle();
+        }
         return;
       case 'steered':
         this.steering.get(message.seq)?.(message.outcome);
@@ -881,6 +1042,8 @@ export class GrokBuildRunner implements Runner {
     this.pending.clear();
     this.settleSteers();
     this.closing = true;
+    clearInterval(this.pinging);
+    this.clearWaits();
     this.output.close();
     void this.worker.close().then(() => this.removeSocket());
   }
@@ -927,6 +1090,7 @@ export class GrokBuildRunner implements Runner {
     const pending = this.pending.get(seq);
     if (!pending) return;
     this.pending.delete(seq);
+    this.clearWaits();
     this.cancelAsked();
     // A call with no end by now gets none.
     this.shown.clear();
@@ -1010,11 +1174,18 @@ export class GrokBuildRunner implements Runner {
 
   private settleSteers(): void {
     this.over = true;
+    this.requeueSteers();
+  }
+
+  private requeueSteers(): void {
     for (const settle of this.steering.values()) settle('requeue');
     this.steering.clear();
   }
 
   private exited(reason: string): void {
+    if (this.replacing) return;
+    clearInterval(this.pinging);
+    this.clearWaits();
     this.settleSteers();
     if (this.closing) return;
     this.cancelAsked();

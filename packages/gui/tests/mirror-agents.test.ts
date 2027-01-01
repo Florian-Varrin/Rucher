@@ -36,6 +36,8 @@ story('agents', 'an agent from its launch to its close', {}, async (h, step) => 
   await step('agent.resume', () => call(h, 'agent.resume', { agents: ['six'] }));
   await call(h, 'chat.interrupt', { target: { to: 'agent', name: 'six' } });
   await h.check('interrupted by the user');
+  await call(h, 'agent.resume', { agents: ['six'] });
+  await step('agent.pause', () => call(h, 'agent.pause', { agents: ['six'] }));
   await step('agent_resume', () => h.tool('agent_resume', { names: ['six'] }));
   await step('pass_to_session', () =>
     h.tool('pass_to_session', { name: 'six', text: 'Seen' }, 'six'),

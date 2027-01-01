@@ -38,7 +38,8 @@ const args = computed(() => shortArgs(props.tool));
     <span v-if="args" class="args" :title="visible(tool.args!)">{{ args }}</span>
     <span v-if="state === 'failed'" class="failed">✗ {{ failure ?? 'failed' }}</span>
     <span v-else-if="state === 'waiting'" class="waiting"
-      >⏸ waiting for your {{ ask?.question ? 'answer' : 'permission' }}</span
+      >{{ ask?.question ? '❓' : '🔐' }} waiting for your
+      {{ ask?.question ? 'answer' : 'permission' }}</span
     >
     <span v-else-if="state === 'running'">…</span>
     <span v-else-if="state === 'cut'">not finished</span>

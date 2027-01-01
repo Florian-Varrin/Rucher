@@ -7,7 +7,8 @@ import { proof } from '../src/proof.ts';
 export interface FakeRun {
   // Updates given to onDelta; `$steer` waits for a steer, `$cancel` for a cancel, `$sleep` a while, `$kill` kills
   // the process. `$hook` runs the start folder's hook on its `payload`, `$ask` asks the approval
-  // handler about its `request`; `$damage` deletes the hooks file.
+  // handler about its `request`; `$damage` deletes the hooks file. `$hang` never ends, whatever is asked;
+  // `$block` blocks the whole process.
   steps?: Record<string, unknown>[];
   status?: 'finished' | 'error' | 'cancelled';
   error?: { message: string; code?: string };
@@ -142,6 +143,11 @@ function play(
         await new Promise(() => {});
       } else if (step.type === '$sleep') {
         await new Promise((resolve) => setTimeout(resolve, 500));
+      } else if (step.type === '$hang') {
+        await new Promise(() => {});
+      } else if (step.type === '$block') {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       } else if (step.type === '$cancel') {
         await new Promise<void>((resolve) => (release = resolve));
       } else if (step.type === '$hook') {

@@ -193,7 +193,7 @@ test('a stopped agent gives back what its command held', async () => {
   await vi.waitFor(() => expect(left).toEqual([key]), LONG);
 });
 
-test('Stop drops the command that waits, and the end of one that runs wakes nobody', async () => {
+test('a pause gives back the commands that wait and run, and their end wakes nobody', async () => {
   const { runner, asked, left, shares, client, session } = await boot();
   const running = asking(runner, 'pnpm test');
   await vi.waitFor(() => expect(asked).toHaveLength(1), LONG);
@@ -205,13 +205,12 @@ test('Stop drops the command that waits, and the end of one that runs wakes nobo
     session: session.id,
     target: { to: 'agent', name: 'look' },
   });
-  expect(left).toEqual([waiting.key]);
+  expect(left).toEqual([waiting.key, running.key]);
   const { writable } = runner.opts.commands!;
   // Still told so by its file, it is not asked for again.
   waiting.say({});
   const before = runner.sent.length;
   running.say({ state: 'ended', exitCode: 0 });
-  await vi.waitFor(() => expect(left).toEqual([waiting.key, running.key]), LONG);
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(asked).toHaveLength(2);
   expect(runner.sent).toHaveLength(before);

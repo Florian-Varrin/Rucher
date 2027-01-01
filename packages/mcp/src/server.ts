@@ -226,7 +226,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             if (out.effects?.length && options.runtime) {
               // The write is done: an error here would tell the model it was not.
               try {
-                await applyEffects(options.runtime, out.effects, noting.interrupted);
+                const unpauses =
+                  caller === undefined || carnet.agents.byId(caller)?.role === 'orchestrator';
+                await applyEffects(options.runtime, out.effects, noting.interrupted, {
+                  unpauses,
+                });
                 text = out.applied?.() ?? text;
               } catch (error) {
                 const { message } = error as Error;

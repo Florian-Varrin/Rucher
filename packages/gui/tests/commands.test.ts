@@ -349,21 +349,21 @@ test('one entry added to the registry shows in the palette and after `/`, and ru
 test('a name is found without its namespace, and a launch by the kind alone', async () => {
   expect((await rowsOf('vim'))[0]).toBe('gui:vim');
   expect(await popupOf('/vim', everything())).toContain('/gui:vim');
-  expect((await rowsOf('stop')).slice(0, 3)).toEqual(['session:stop', 'agent:stop', 'job:stop']);
+  expect((await rowsOf('stop')).slice(0, 3)).toEqual(['session:stop', 'session:close']);
   expect(await rowsOf('review')).toContain('agent:launch review');
   expect(await rowsOf('')).toEqual(['gui:', 'session:', 'agent:', 'job:', 'ref:']);
   expect((await rowsOf('gui')).slice(0, 2)).toEqual(['gui:vim', 'gui:stream']);
 });
 
 test('what is not possible now is in neither list', async () => {
-  const target = host({ stoppableJobs: () => [], doableJobs: () => [], canStream: false });
+  const target = host({ pausableJobs: () => [], doableJobs: () => [], canStream: false });
   expect(await rowsOf('job ', target)).toEqual(['job:rename']);
   expect(await rowsOf('gui ', target)).not.toContain('gui:stream');
   expect(paletteOf('job ', target).labels()).toEqual(['job:rename']);
   expect(paletteOf('gui ', target).labels()).not.toContain('gui:stream');
-  expect(actionCall('/job:stop 7', COMMANDS, target)).toEqual({
+  expect(actionCall('/job:pause 7', COMMANDS, target)).toEqual({
     type: 'notice',
-    text: 'No job has an agent at work.',
+    text: 'No job has an agent to pause.',
   });
 });
 
@@ -383,9 +383,9 @@ test('an action named whole that is not possible gives its reason, never another
 });
 
 test('a line is an action, a namespace alone, or nothing', () => {
-  expect(parseAction('/agent:stop cache', COMMANDS)).toMatchObject({
+  expect(parseAction('/agent:pause cache', COMMANDS)).toMatchObject({
     type: 'action',
-    action: { id: 'agent-stop' },
+    action: { id: 'agent-pause' },
     args: 'cache',
   });
   expect(parseAction('compact the cache', COMMANDS)).toMatchObject({
@@ -420,7 +420,7 @@ test('a call runs, asks for what misses, or says why not', () => {
     '/agent:launch, /agent:next, /agent:modify',
   );
   expect(call('/gui:vim on')).toEqual({ type: 'notice', text: '/gui:vim takes no argument.' });
-  expect(call('/agent:stop')).toMatchObject({ type: 'missing', param: { name: 'agent' } });
+  expect(call('/agent:pause')).toMatchObject({ type: 'missing', param: { name: 'agent' } });
   expect(call('/agent:modify cache')).toMatchObject({
     type: 'missing',
     param: { name: 'changes' },
@@ -433,8 +433,8 @@ test('a call runs, asks for what misses, or says why not', () => {
 
 test('arguments are completed from what is possible', async () => {
   const target = everything();
-  expect(await matchActions('agent:stop ', COMMANDS, target)).toMatchObject([
-    { label: 'redis', text: 'agent:stop redis', value: 'redis', word: 'redis' },
+  expect(await matchActions('agent:pause ', COMMANDS, target)).toMatchObject([
+    { label: 'redis', text: 'agent:pause redis', value: 'redis', word: 'redis' },
   ]);
   expect(await matchActions('agent:next @c', COMMANDS, target)).toMatchObject([
     { label: '@cache', word: '@cache ', text: 'agent:next @cache ' },
@@ -444,7 +444,7 @@ test('arguments are completed from what is possible', async () => {
   expect(await rowsOf('ref:remove ', target)).toEqual(['spec']);
   expect(await rowsOf('agent:launch review fix', target)).toEqual([]);
   // Only what has to be read comes later.
-  expect(Array.isArray(matchActions('agent:stop ', COMMANDS, target))).toBe(true);
+  expect(Array.isArray(matchActions('agent:pause ', COMMANDS, target))).toBe(true);
   expect(Array.isArray(matchActions('review', COMMANDS, target))).toBe(true);
 });
 
@@ -486,10 +486,10 @@ test('every function of before is an action, a place or a key', () => {
 
 test('the palette names a job by its title and sends its number', () => {
   const target = everything();
-  const palette = paletteOf('job:stop ', target);
-  expect(palette.labels()).toEqual(['job:stop cache layer']);
+  const palette = paletteOf('job:pause ', target);
+  expect(palette.labels()).toEqual(['job:pause cache layer']);
   palette.enter();
-  expect(target.calls).toEqual(['stop-job7']);
+  expect(target.calls).toEqual(['pause-job7']);
 });
 
 test('the spaced form, sent, only gives the new one, and typed still finds the row', async () => {

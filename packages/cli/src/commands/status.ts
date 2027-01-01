@@ -41,6 +41,7 @@ const ASK_WAIT_MS = 1_000;
 
 // A permission, or a question asked during a turn: only the server that runs the session holds it.
 interface Asked {
+  permission: boolean;
   agent: string | null;
   title: string;
 }
@@ -91,7 +92,9 @@ function colorizeLine(line: string, io: Io): string {
   const main = MAIN_RUN_TAG.exec(cut);
   if (main) return `${colors.bold(MAIN_HEADER)} ${colors.dim(main[1]!)}`;
   if (line.startsWith('  ⚠')) return colors.red(cut);
-  if (line.startsWith('  ⚙️') || line.startsWith('  ⏸')) return colors.yellow(cut);
+  const marked = ['  ⚙️', '  ❓', '  🔐'].some((mark) => line.startsWith(mark));
+  // An agent with a question starts like a main that asks one.
+  if (marked && !AGENT_LINE.test(line)) return colors.yellow(cut);
   if (line === '  nothing' || line === `  ${MAIN_IDLE}`) return colors.dim(cut);
   // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
   if (!AGENT_LINE.test(cut)) return cut;
@@ -132,7 +135,14 @@ function sessionLines(
     ({ agent }) => !kind || view.agents.some((shown) => shown.name === agent),
   );
   const waiting = [...asked.map(({ title }) => title), ...waitingRows(carnet, view, kind)];
-  return renderSections(view, { runTags: true, contextHints: true, waiting, room: told.room })
+  return renderSections(view, {
+    runTags: true,
+    contextHints: true,
+    waiting,
+    room: told.room,
+    // The main's own, not an agent's.
+    permission: asked.some((ask) => ask.permission && ask.agent === null),
+  })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }
@@ -240,7 +250,7 @@ async function toldBy(client: Client, sessions: readonly string[]): Promise<Told
       const { items } = await client.request('pending.list', { session });
       const asked = items
         .filter((item) => item.type === 'permission' || item.type === 'session-question')
-        .map(({ agent, title }) => ({ agent, title }));
+        .map(({ type, agent, title }) => ({ permission: type === 'permission', agent, title }));
       return [session, asked] as const;
     }),
   );

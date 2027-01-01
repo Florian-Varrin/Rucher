@@ -637,22 +637,20 @@ linux('one stopped by hand is woken by a message, not by the computer', async ()
   report(one.runner, 'started');
   await settle();
   await client.request('chat.interrupt', { session, target: { to: 'agent', name: 'one' } });
-  await settle();
-  machine.state.temperature = 83;
-  machine.state.nearFor = 60_000;
-  machine.read();
-  await until(() => lines('agent.paused').length === 1, 'the pause');
-  expect(paused(lines('agent.paused'))[0]).toMatchObject({ resumes: false });
+  await until(() => !processMatches(devServer.ref.pid, devServer.ref.start), 'its server ended');
+  machine.used.clear();
+  machine.hot();
   machine.cool();
   await settle();
   expect(one.runners()).toHaveLength(1);
+  expect(lines('agent.paused')).toEqual([]);
   await client.request('chat.send', {
     session,
     target: { to: 'agent', name: 'one' },
     text: 'go on',
   });
   await until(() => (one.runners()[1]?.sent.length ?? 0) > 0, 'the message');
-  expect(one.runners()[1]!.sent[0]!.text).toContain('What you had left running was ended');
+  expect(one.runners()[1]!.sent[0]!.text).toContain('You were paused');
   await until(() => !agent('one').stopped, 'the mark cleared');
 });
 
@@ -1356,20 +1354,12 @@ async function again({ root, env }: ReturnType<typeof home>) {
 
 linux('one stopped by hand is not set back to work by a pause, nor by a restart', async () => {
   const where = home();
-  const { server, client, session, machine, launch, agent, lines } = await serve({}, where);
+  const { server, client, session, machine, launch, agent } = await serve({}, where);
   const one = await launch('one');
   report(one.runner, 'started');
   await settle();
   await client.request('chat.interrupt', { session, target: { to: 'agent', name: 'one' } });
-  await settle();
-  const suites = await program(IDLE);
-  machine.used.set(one.id, { cpu: 3, memory: 0, processes: [suites.ref] });
-  machine.state.temperature = 83;
-  machine.state.nearFor = 60_000;
-  machine.read();
-  await until(() => lines('agent.paused').length === 1, 'the session told');
-  expect(lines('agent.paused')[0]!.data).toMatchObject({ resumes: false, halted: true });
-  machine.used.clear();
+  machine.hot();
   machine.cool();
   await settle();
   expect(one.runners()).toHaveLength(1);
@@ -1378,7 +1368,7 @@ linux('one stopped by hand is not set back to work by a pause, nor by a restart'
   const { runners } = await again(where);
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(runners(one.id)).toHaveLength(0);
-  expect(agent('one').stopped?.kind).toBe('down');
+  expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
 });
 
 linux('one an older server left paused with no place goes on after a restart', async () => {
@@ -1452,10 +1442,7 @@ for (const how of ['the agent', 'its job', 'everything', 'agent_interrupt'] as c
     machine.cool();
     await settle();
     expect(one.runners()).toHaveLength(1);
-    expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'board 83 °C for 60 s' });
-    // No limit that comes later takes it over.
-    const holds = () => inCarnet(where.env, (carnet) => carnet.tokenLimits.holds());
-    expect(holds()).toMatchObject([{ choice: 'nothing', limit: 0 }]);
+    expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
 
     await server.stop();
     const { runners, client: second } = await again(where);
@@ -1467,12 +1454,11 @@ for (const how of ['the agent', 'its job', 'everything', 'agent_interrupt'] as c
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(runners(one.id)).toHaveLength(0);
     expect(agent('one').stopped?.kind).toBe('paused');
-    expect(await offered()).toContain('to protect this computer: board 83 °C for 60 s');
+    expect(await offered()).toBeUndefined();
 
     await second.request('agent.resume', { session, agents: ['one'] });
     await until(() => (runners(one.id)[0]?.sent.length ?? 0) > 0, 'the resume');
     expect(runners(one.id)[0]!.sent[0]!.text).toContain('You were paused');
-    expect(holds()).toEqual([]);
   });
 }
 
@@ -1500,14 +1486,12 @@ for (const how of ['the agent', 'its job', 'everything', 'agent_interrupt'] as c
         how === 'the agent' ? ({ to: 'agent', name: 'one' } as const) : ({ to: 'all' } as const);
       await client.request('chat.interrupt', { session, target });
     }
-    machine.state.temperature = 83;
-    machine.state.nearFor = 60_000;
-    machine.read();
-    await until(() => lines('agent.paused').length === 1, 'the pause');
-    expect(lines('agent.paused')[0]!.data).toMatchObject({ resumes: false, halted: true });
+    expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
     machine.used.clear();
+    machine.hot();
     machine.cool();
     await settle();
+    expect(lines('agent.paused')).toEqual([]);
     expect(one.runners()).toHaveLength(1);
   });
 }
@@ -1695,4 +1679,219 @@ linux('a light agent is frozen once, whatever the turns of a session command', a
   machine.used.set(light.id, { cpu: 3, memory: 0, processes: [own.ref] });
   machine.read();
   expect(held()).toEqual([true, true]);
+});
+
+linux('one queued for room leaves the queue when paused, until a person resumes it', async () => {
+  const { client, session, harness, machine, agent } = await serve();
+  machine.hot();
+  const { agent: created } = await client.request('agent.create', {
+    session,
+    name: 'one',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runners = () => harness.runners.filter((one) => one.opts.agent?.id === created.id);
+  await until(() => !!agent('one').waitingForRoomSince, 'queued');
+  const target = { to: 'agent', name: 'one' } as const;
+  await client.request('chat.interrupt', { session, target });
+  expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
+  expect(agent('one').waitingForRoomSince).toBeNull();
+  // Twice is once.
+  await client.request('chat.interrupt', { session, target });
+  expect((await client.request('server.status', {})).sessions).toEqual([]);
+
+  machine.cool();
+  await settle();
+  expect(runners()).toHaveLength(0);
+
+  await client.request('agent.resume', { session, agents: ['one'] });
+  await until(() => (runners()[0]?.sent.length ?? 0) > 0, 'its brief');
+  expect(agent('one').stopped).toBeNull();
+});
+
+linux('a restart starts no paused one, nor does what was queued when it was paused', async () => {
+  const where = home();
+  const { server, client, session, launch, agent } = await serve({}, where);
+  const one = await launch('one');
+  report(one.runner, 'started');
+  await settle();
+  one.runner.holding = true;
+  const target = { to: 'agent', name: 'one' } as const;
+  await client.request('chat.send', { session, target, text: 'then the tests' });
+  await client.request('chat.interrupt', { session, target });
+  await settle();
+  await server.stop();
+
+  const { client: second, runners } = await again(where);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(runners(one.id)).toHaveLength(0);
+  expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
+
+  await second.request('agent.resume', { session, agents: ['one'] });
+  await until(() => (runners(one.id)[0]?.sent.length ?? 0) > 1, 'what it had not read');
+  expect(runners(one.id)[0]!.resumed).toBe(one.runner.id);
+  expect(runners(one.id)[0]!.sent.map((input) => input.text)).toEqual([
+    expect.stringContaining('You were paused'),
+    'then the tests',
+  ]);
+});
+
+// Still up for the seconds a server gives a process to end.
+const STUBBORN = `process.on('SIGTERM', () => {}); ${IDLE}`;
+
+async function ending() {
+  const served = await serve();
+  const { client, session, machine, launch, agent } = served;
+  const one = await launch('one');
+  report(one.runner, 'started');
+  report(one.runner, 'done');
+  await settle();
+  const stubborn = await program(STUBBORN);
+  machine.used.set(one.id, { cpu: 1, memory: 1, processes: [stubborn.ref] });
+  machine.read();
+  const target = { to: 'agent', name: 'one' } as const;
+  const pause = client.request('chat.interrupt', { session, target });
+  await until(() => agent('one').stopped?.cause === 'on request', 'shown paused');
+  return { ...served, one, target, pause };
+}
+
+linux('a resume while a pause still ends the processes waits for it', async () => {
+  const { client, session, agent, one, target, pause } = await ending();
+  await client.request('agent.resume', { session, agents: ['one'] });
+  await pause;
+  await settle();
+  expect(agent('one').stopped).toBeNull();
+  await client.request('chat.send', { session, target, text: 'then the tests' });
+  await until(
+    () => one.runners()[1]!.sent.some(({ text }) => text.includes('then the tests')),
+    'told',
+  );
+});
+
+linux('a message while a pause still ends the processes starts it once over', async () => {
+  const { client, session, agent, one, target, pause } = await ending();
+  await client.request('chat.send', { session, target, text: 'then the tests' });
+  await pause;
+  await until(
+    () => !!one.runners()[1]?.sent.some(({ text }) => text.includes('then the tests')),
+    'told',
+  );
+  expect(agent('one').stopped).toBeNull();
+});
+
+test.each(['chat.interrupt', 'agent.pause'] as const)(
+  'with a full room, %s of all starts none of those that wait',
+  async (how) => {
+    const { client, session, harness, agent } = await serve();
+    const names = Array.from({ length: 12 }, (_, index) => `a${index}`);
+    for (const name of names) {
+      await client.request('agent.create', {
+        session,
+        name,
+        task: 't',
+        kind: 'research',
+        mode: 'cold',
+        mission: 'Look.',
+      });
+    }
+    await settle();
+    const started = harness.runners.length;
+    expect(names.filter((name) => agent(name).waitingForRoomSince).length).toBeGreaterThan(1);
+    if (how === 'agent.pause') await client.request(how, { session, agents: names });
+    else await client.request(how, { session, target: { to: 'all' } });
+    await settle();
+    expect(harness.runners).toHaveLength(started);
+    expect(names.map((name) => agent(name).stopped?.cause)).toEqual(names.map(() => 'on request'));
+  },
+);
+
+test("stopping all starts no fork that waits for the main's turn", async () => {
+  const { client, session, harness, agent } = await serve();
+  for (const text of ['hello', 'open']) {
+    await client.request('chat.send', { session, target: { to: 'main' }, text });
+    await settle();
+  }
+  await client.request('agent.create', {
+    session,
+    name: 'one',
+    task: 't',
+    kind: 'research',
+    mode: 'fork',
+    mission: 'Look.',
+  });
+  expect(agent('one').deferred).toBe(true);
+  const made = harness.runners.length;
+  await client.request('chat.interrupt', { session, target: { to: 'all' } });
+  await settle();
+  expect(harness.runners).toHaveLength(made);
+  expect(agent('one').stopped?.cause).toBe('on request');
+  await client.request('agent.resume', { session, agents: ['one'] });
+  await until(() => harness.runners.length === made + 1, 'resumed');
+});
+
+linux('a pause that joins one for heat waits for no call', async () => {
+  const { client, session, machine, launch, agent } = await serve();
+  const one = await launch('one');
+  report(one.runner, 'started');
+  machine.hot();
+  await settle();
+  await client.request('chat.interrupt', { session, target: { to: 'agent', name: 'one' } });
+  expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
+  machine.cool();
+  await settle();
+  expect(one.runners()).toHaveLength(1);
+});
+
+linux('a forced resume refused by an emergency leaves it paused', async () => {
+  const { client, session, machine, launch, agent } = await serve();
+  const one = await launch('one');
+  report(one.runner, 'started');
+  report(one.runner, 'done');
+  await client.request('chat.interrupt', { session, target: { to: 'agent', name: 'one' } });
+  machine.state.temperature = 95;
+  machine.state.nearFor = 60_000;
+  machine.read();
+  await settle();
+  const forced = await client.request('agent.resume', { session, agents: ['one'], force: true });
+  expect(forced.agents[0]).toMatchObject({ started: false });
+  expect(agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'on request' });
+  machine.cool();
+  await client.request('agent.resume', { session, agents: ['one'] });
+  await until(() => one.runners().length === 2, 'resumed');
+});
+
+linux('a message to one paused in a thread waits for the thread answer', async () => {
+  const { env, client, session, harness, launch, agent } = await serve();
+  const one = await launch('one');
+  inCarnet(env, (carnet) =>
+    carnet.questions.add(session, 'one', [{ text: 'Which store?', recommendation: 'redis' }]),
+  );
+  const { thread } = await client.request('discussion.open', {
+    session,
+    agent: 'one',
+    item: 'question',
+    n: 1,
+  });
+  await settle();
+  one.runner.holding = true;
+  await client.request('chat.send', {
+    session,
+    target: { to: 'thread', id: thread.id },
+    text: 'why',
+  });
+  const target = { to: 'agent', name: 'one' } as const;
+  await client.request('chat.interrupt', { session, target });
+  // Its resumed turn lasts until said otherwise.
+  harness.holdAgents = true;
+  await client.request('chat.send', { session, target, text: 'then the tests' });
+  await until(() => (one.runners()[1]?.sent.length ?? 0) > 0, 'resumed');
+  const resumed = one.runners()[1]!;
+  await settle();
+  const told = () => resumed.sent.some(({ text }) => text.includes('then the tests'));
+  expect(told()).toBe(false);
+  await resumed.read('prompt');
+  await until(told, 'told after the thread');
+  expect(agent('one').stopped).toBeNull();
 });

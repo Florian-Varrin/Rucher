@@ -369,11 +369,14 @@ test('chat routes @agent, @all and /interrupt @agent, and prints agent lines wit
   ]);
   expect(await serverChat(io, { session: 'cart' }, input)).toBe(0);
   await until(() => main.sent.length === 2);
-  expect(
-    look()
-      .sent.map((sent) => sent.text)
-      .slice(1),
-  ).toEqual(['hello', 'status?', expect.stringContaining('call agent_done')]);
+  const texts = harness.runners
+    .filter((runner) => runner.opts.agent?.id === agent.id)
+    .map((runner) => runner.sent.map((sent) => sent.text));
+  // The interrupt pauses the agent: the next message starts it in another process.
+  expect(texts).toEqual([
+    [expect.any(String), 'hello', 'status?'],
+    [expect.stringContaining('You were paused'), expect.stringContaining('call agent_done')],
+  ]);
   // The main is told of the launch it did not make, ahead of the human's message.
   expect(main.sent.map((sent) => sent.text)).toEqual([
     expect.stringMatching(

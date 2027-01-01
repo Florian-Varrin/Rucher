@@ -482,7 +482,7 @@ test('the activity line reads the runner: its permission, its running call, its 
       raw: { command: 'rm -rf dist' },
       toolCallId: 'p1',
     }),
-  ).toBe('⏸ waits for your permission: runs rm -rf dist');
+  ).toBe('🔐 waits for your permission: runs rm -rf dist');
 });
 
 test('the working row closes the thread while the runner works, or waits on a permission', () => {
@@ -698,7 +698,7 @@ test('a stretch says what was done, one segment per many, a key counting once', 
 
 test('a call not done never reads as done', () => {
   for (const [state, text] of [
-    ['waiting', '⏸ Waiting for your permission: running a command'],
+    ['waiting', '🔐 Waiting for your permission: running a command'],
     ['failed', '✗ Failed: running a command · Denied from a Rucher client'],
     ['running', 'Running a command…'],
     ['cut', 'Not finished: running a command'],
@@ -712,7 +712,7 @@ test('a call not done never reads as done', () => {
   expect(toolSummary([summed('1', 'done', read('a.ts')), summed('2', 'waiting', ran)])).toEqual({
     first: 'Read a.ts',
     rest: '',
-    statuses: [{ state: 'waiting', text: '⏸ waiting for your permission: running a command' }],
+    statuses: [{ state: 'waiting', text: '🔐 waiting for your permission: running a command' }],
   });
   const [started] = [summed('1', 'running', ran).tool];
   expect(toolState(started!, true, true)).toBe('waiting');
@@ -723,7 +723,7 @@ test('a call not done never reads as done', () => {
 test('a held call says what is asked, a question waits for an answer', () => {
   const asked = summed('1', 'waiting', ran, { line: 'runs `pnpm add ioredis`' });
   expect(toolSummary([asked]).statuses[0]!.text).toBe(
-    '⏸ Waiting for your permission: runs pnpm add ioredis',
+    '🔐 Waiting for your permission: runs pnpm add ioredis',
   );
   const question = {
     line: 'uses AskUserQuestion',
@@ -732,7 +732,7 @@ test('a held call says what is asked, a question waits for an answer', () => {
     },
   };
   expect(toolSummary([summed('1', 'waiting', ran, question)]).statuses[0]!.text).toBe(
-    '⏸ Waiting for your answer: Which store?',
+    '❓ Waiting for your answer: Which store?',
   );
   expect(workingRow(true, question as never)!.text).toBe('Waiting for your answer: Which store?');
 });

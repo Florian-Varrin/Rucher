@@ -48,7 +48,7 @@ export function activityLine(
   permission: PendingPermission | undefined,
   compacting = false,
 ): string | null {
-  if (permission) return `⏸ waits for your permission: ${permissionLine(permission)}`;
+  if (permission) return `🔐 waits for your permission: ${permissionLine(permission)}`;
   if (compacting) return `⏳ ${COMPACTING}`;
   if (!running) return null;
   const text = currentStep(thread)?.text;

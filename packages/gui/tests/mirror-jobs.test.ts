@@ -33,6 +33,8 @@ story('jobs', 'plans and jobs', {}, async (h, step) => {
   await step('job_rename', () => h.tool('job_rename', { job, title: 'Expiry again' }));
   await step('job.stop', () => call(h, 'job.stop', { job }));
   await step('job.resume', () => call(h, 'job.resume', { job }));
+  // The stop paused them: each is resumed by name.
+  await step('agent.resume', () => call(h, 'agent.resume', { agents: ['alpha', 'bravo'] }));
   await call(h, 'agent.close', { agent: 'bravo' });
   await h.check('a step left without its agent');
   await step('unblock', () => h.tool('unblock', { job, step: 's2', choice: 'start' }));

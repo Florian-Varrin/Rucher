@@ -15,7 +15,7 @@ No job
 
 shop
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
@@ -33,7 +33,7 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --all snapshot > all kind 1`] = `
@@ -51,7 +51,7 @@ No job
 
 shop
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1. 👀 [rs] auth cc  inject
@@ -60,7 +60,7 @@ No job
   👀 [rs] auth cc  inject
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --watch first frame snapshot 1`] = `
@@ -69,7 +69,7 @@ exports[`rucher status --watch first frame snapshot 1`] = `
   "[H[2JHH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
@@ -104,7 +104,7 @@ No job
 
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer
 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
   "[?25h",
 ]
@@ -114,7 +114,7 @@ exports[`rucher status snapshot, once > color 1`] = `
 "[2mHH:MM[22m - [36mshop · test-workspace[39m
 
 [1mMain[22m [2mcc[22m
-[33m  ⏸ Step 1 — applying (waiting on you)[39m
+[33m  ❓ Step 1 — applying (waiting on you)[39m
 
 [1mWaiting on you[22m
   1.📌 ❓ [pl] cache cc            validate · 1 question
@@ -132,14 +132,14 @@ exports[`rucher status snapshot, once > color 1`] = `
   ❓ [2m[pl][22m cache [2mcc[22m  validate · 1 question
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
-[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
+[2m⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
 `;
 
 exports[`rucher status snapshot, once > default 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
@@ -157,14 +157,14 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > kind 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1.📌 ❓ [pl] cache cc  validate · 1 question
@@ -176,14 +176,14 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [pl] plan
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > narrow 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waitin…
+  ❓ Step 1 — applying (waitin…
 
 Waiting on you
   1.📌 ❓ [pl] cache cc        …
@@ -201,7 +201,7 @@ No job
   ❓ [pl] cache cc  validate ·…
 
 [im] implement · [pl] plan · …
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > other 1`] = `
@@ -217,14 +217,14 @@ No job
   ⏳ [rs] docs cc
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > rows 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on you)
+  ❓ Step 1 — applying (waiting on you)
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
@@ -234,5 +234,5 @@ Waiting on you
   … 6 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · 🔐 permission · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;

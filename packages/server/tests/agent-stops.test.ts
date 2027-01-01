@@ -24,7 +24,6 @@ import {
 } from '@rucher/system';
 import { agentResumer } from '../src/agent-stops.ts';
 import { startServer } from '../src/index.ts';
-import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
 import { until } from './until.ts';
@@ -828,8 +827,7 @@ for (const [how, mark, cause] of [
     const closed = left(env, ['three'], 'closed');
     inCarnet(env, (carnet) => {
       const two = carnet.agents.require(session, 'two');
-      carnet.agents.update(session, 'two', { status: 'running', note: INTERRUPTED_NOTE });
-      if (mark.clean) carnet.agents.markStopped(two.id, { kind: 'down', cause });
+      carnet.agents.markStopped(two.id, { kind: 'paused', cause: 'on request' });
       for (const agent of carnet.agents.list(session)) {
         if (mark.clean && agent.name === 'one') {
           carnet.agents.markStopped(agent.id, { kind: 'down', cause });
@@ -843,7 +841,7 @@ for (const [how, mark, cause] of [
     await until(() => running(harness).length > 0, 'the resume');
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(running(harness)).toEqual(['ref-one']);
-    expect(agentsOf(env, session)[1]!.stopped?.cause).toBe(cause);
+    expect(agentsOf(env, session)[1]!.stopped?.cause).toBe('on request');
     expect(agentsOf(env, closed)[0]!.stopped?.cause).toBe('session closed');
   });
 }

@@ -92,7 +92,14 @@ export {
   thawProcesses,
 } from './process-stop.ts';
 export type { MachineUse, ProcessRef, TreeUsage } from './process-usage.ts';
-export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
+export {
+  processAlive,
+  processHeld,
+  processMatches,
+  processParent,
+  processStart,
+  sameStart,
+} from './process.ts';
 export {
   git,
   runAsync,

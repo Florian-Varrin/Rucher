@@ -286,8 +286,8 @@ test("the session's own tools interrupt, compact, dismiss, keep documents and se
   const { client, id, say, launch, tool, host } = await boot();
   await say('hello carts');
   await launch('look');
-  expect(await tool('agent_interrupt', { name: 'look' })).toContain('look: its running turn');
   expect(await tool('agent_compact', { name: 'look' })).toContain('look: compaction asked');
+  expect(await tool('agent_interrupt', { name: 'look' })).toContain('look: paused');
   await tool('launch_propose', { name: 'ttl', task: 'Plan the ttl', kind: 'research' });
   expect(await tool('launch_dismiss', { proposal: 1 })).toContain('proposal 1 dismissed');
   const path = host.write('notes', '# Cart notes\n');
@@ -299,36 +299,26 @@ test("the session's own tools interrupt, compact, dismiss, keep documents and se
   expect(await tool('session_find', { question: 'look' })).not.toContain('failed');
 });
 
-test('agent_interrupt without a name stops the running turns only, and names them', async () => {
+test('agent_interrupt without a name pauses the agents at work, and names them', async () => {
   const { say, launch, tool, host } = await boot();
   await say('hello carts');
   await launch('look');
   await launch('map');
   await launch('rest');
-  expect(await tool('agent_interrupt', {})).toContain('No agent is running a turn');
   const runnerOf = (name: string) =>
     host.harness.runners.find((runner) =>
       runner.sent[0]?.text.startsWith(`You are agent \`${name}\``),
     )!;
   await say('ask ls', 'look');
   await say('ask ls', 'map');
-  const stopped = ['look', 'map', 'rest'].map((name) => vi.spyOn(runnerOf(name), 'interrupt'));
-  // Held by the harness until the turn ends, as a message queued behind it.
   runnerOf('look').holding = true;
   await say('then the tests', 'look');
 
   const answer = await tool('agent_interrupt', {});
-  expect(answer).toContain('Interrupted: look, map\nlook goes on with a queued message');
-  expect(answer).not.toContain('map goes on');
-  await expect.poll(() => stopped.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 0]);
-  expect(runnerOf('look').unread.map((input) => input.text)).toEqual(['then the tests']);
-  // The queued message still goes, as after a Stop: its agent is at work again.
-  expect(await tool('agent_interrupt', {})).toMatch(
-    /Interrupted: look\nlook goes on with a queued message$/,
-  );
+  expect(answer).toContain('Paused: look, map, rest');
 });
 
-test('agent_interrupt names the forks that only start when the turn ends', async () => {
+test('agent_interrupt pauses the forks that only start when the turn ends', async () => {
   const { say, call, messages, host } = await boot();
   await say('hello carts');
   const fork = { name: 'ttl', task: 't', kind: 'plan', fork: true };
@@ -339,16 +329,12 @@ test('agent_interrupt names the forks that only start when the turn ends', async
       call('agent_interrupt', { name: 'ttl' }),
     ].join('\n'),
   );
-  const notStarted = 'Not started yet, starts when your turn ends: ttl; agent_drop cancels it';
   const texts = () => messages.map((message) => ('text' in message ? message.text : ''));
   await expect
     .poll(texts)
-    .toContainEqual(
-      expect.stringContaining(
-        `No agent is running a turn\n${notStarted}\nttl: its running turn is interrupted, if it has one\n${notStarted}`,
-      ),
-    );
-  expect(host.harness.runners.length).toBeGreaterThan(1);
+    .toContainEqual(expect.stringContaining('Paused: ttl\nttl is not at work: nothing to pause'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(host.harness.runners).toHaveLength(1);
 });
 
 test('an agent the server runs says how much context it holds', async () => {
@@ -609,7 +595,7 @@ test('job_rename and agent_interrupt take a job by number or name', async () => 
   expect(await tool('job_rename', { job: 'look', title: 'Carts' })).toContain('is now "Carts"');
   await say('ask ls', 'look');
   await say('ask ls', 'map');
-  expect(await tool('agent_interrupt', { job: 'carts' })).toContain('Interrupted: look');
+  expect(await tool('agent_interrupt', { job: 'carts' })).toContain('Paused: look');
   expect(await tool('agent_interrupt', { name: 'map', job: 'carts' })).toContain('not both');
   expect(await tool('agent_interrupt', { job: 'nowhere' })).toContain('No open job named');
   // The main's own rename is not told back to it.
@@ -618,7 +604,7 @@ test('job_rename and agent_interrupt take a job by number or name', async () => 
   expect(JSON.stringify(history.jobs)).toContain('Carts');
 });
 
-test('job.stop names the forks still to start and the agents a queued message sends on', async () => {
+test('job.stop pauses the forks still to start and the agents with a queued message', async () => {
   const { client, id, say, launch, host } = await boot();
   await say('hello carts');
   await launch('look');
@@ -639,9 +625,9 @@ test('job.stop names the forks still to start and the agents a queued message se
   });
   const [view] = (await client.request('state.snapshot', {})).workspaces[0]!.sessions;
   expect(await client.request('job.stop', { session: id, job: view!.jobs[0]!.id })).toEqual({
-    interrupted: ['look'],
-    waiting: ['ttl'],
-    goesOn: ['look'],
+    interrupted: ['look', 'ttl'],
+    waiting: [],
+    goesOn: [],
   });
 });
 

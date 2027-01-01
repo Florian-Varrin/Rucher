@@ -50,6 +50,7 @@ import {
   stillAppliedSuffix,
   permissionGiven,
   PAUSED_NOTE,
+  pausedOnRequest,
 } from '@rucher/render';
 import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
@@ -1578,8 +1579,7 @@ const agentInterrupt = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description:
-    'Main only, when asked to stop or pause agent, job or all. They stay open; agent_modify resumes.',
+  description: 'Main only, when asked: pause agent, job or all. agent_resume starts them.',
   schema: z.object({ name: agentName.optional(), job: jobRef.optional() }),
   run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     if (args.name !== undefined && args.job !== undefined) {
@@ -1595,13 +1595,19 @@ const agentInterrupt = defineTool({
     const isLead = (agent: (typeof asked)[number]) => agent.role === 'orchestrator';
     // An orchestrator stops first and at rest too: the end of a turn cut here must not wake it.
     const leads = named ? [] : asked.filter((one) => isLead(one) && leadState(one) !== 'stopped');
-    const running = [
-      ...leads,
-      ...asked.filter((agent) => !isLead(agent) && (runtime?.inTurn?.(agent.id) ?? false)),
-    ];
-    const waiting = asked.filter(
-      (agent) => !isLead(agent) && agent.status === 'running' && agent.deferred,
+    const members = asked.filter((agent) => !isLead(agent));
+    const atTask = members.filter(
+      (agent) =>
+        agent.status === 'running' &&
+        !agent.pendingStatus &&
+        agent.stopped?.kind !== 'down' &&
+        !pausedOnRequest(agent),
     );
+    // Handed in, it may still answer a message: only that turn is cut.
+    const answering = members.filter(
+      (agent) => !atTask.includes(agent) && (runtime?.inTurn?.(agent.id) ?? false),
+    );
+    const running = [...leads, ...atTask, ...answering];
     // In no turn, yet a limit or the calm could set it going again.
     const resting = asked.filter(
       (agent) => !isLead(agent) && !running.includes(agent) && agent.status !== 'closed',
@@ -1625,25 +1631,22 @@ const agentInterrupt = defineTool({
     }
     const lines = [
       named
-        ? `${named.name}: its running turn is interrupted, if it has one`
-        : running.length
-          ? `Interrupted: ${names(running)}`
-          : `No agent ${job === undefined ? '' : `of job ${job} `}is running a turn`,
-      ...running
-        .filter((agent) => runtime?.goesOn?.(agent.id))
-        .map((agent) => `${agent.name} goes on with a queued message`),
+        ? atTask.length || isLead(named)
+          ? `${named.name}: paused`
+          : answering.length
+            ? `${named.name}: its running turn is interrupted`
+            : `${named.name} is not at work: nothing to pause`
+        : leads.length || atTask.length
+          ? `Paused: ${names([...leads, ...atTask])}`
+          : `No agent ${job === undefined ? '' : `of job ${job} `}is at work`,
     ];
+    if (!named && answering.length) lines.push(`Turn interrupted: ${names(answering)}`);
     if (stopped.length) {
       const who = own ? 'you or the supervisor let' : 'the supervisor lets';
       lines.push(`No step of job ${stopped.join(', ')} starts until ${who} it go on`);
     }
     if (paused.length) {
       lines.push(`Paused until started by hand: ${names(paused)}`);
-    }
-    if (waiting.length) {
-      lines.push(
-        `Not started yet, starts when your turn ends: ${names(waiting)}; agent_drop cancels it`,
-      );
     }
     return {
       text: lines.join('\n'),
@@ -1666,7 +1669,7 @@ const agentResume = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: 'Default: all',
+  description: 'Resume paused or down. Default: all',
   schema: z.object({ names: z.array(z.string()).optional() }),
   run: (_carnet, sessionId, args, _currentId, runtime) => {
     if (!runtime?.resume) {

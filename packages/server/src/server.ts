@@ -1179,7 +1179,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
-    const carried = carryOut(outcome.effects);
+    const carried = carryOut(outcome.effects, { unpauses: true });
     // An approval's effect starts the orchestrator, which lasts until its process shows a sign of life.
     if (!input.option?.startsWith(APPROVE_OPTION)) await carried;
     try {
@@ -1231,7 +1231,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   // After a write: clients see it at once, then the agents move. A runtime failure never undoes
   // the write: the agent's note says why it does not run.
-  async function carryOut(effects: readonly AgentEffect[]): Promise<void> {
+  async function carryOut(
+    effects: readonly AgentEffect[],
+    options?: { unpauses?: boolean },
+  ): Promise<void> {
     try {
       relay.poll((event, payload) => broadcast(event, payload, false));
     } catch (error) {
@@ -1239,7 +1242,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log.write(`changes not read: ${(error as Error).message}`);
     }
     try {
-      await applyEffects(runners.runtime, effects);
+      await applyEffects(runners.runtime, effects, undefined, options);
     } catch (error) {
       log.write(`agent effects failed: ${(error as Error).message}`);
     }
@@ -1377,7 +1380,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...jobAnsweredContexts(carnet, result, contexts),
       ...discussionContexts(result.discussing),
     ]);
-    await carryOut(result.effects);
+    await carryOut(result.effects, { unpauses: true });
     return answerResultData(carnet, result);
   }
 
@@ -1407,7 +1410,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...discussionContexts(result.discussing),
       ...fixes.contexts,
     ]);
-    await carryOut([...result.effects, ...fixes.effects]);
+    await carryOut([...result.effects, ...fixes.effects], { unpauses: true });
     if (fixes.inMain) {
       await runners.sendServerText(params.session, fixes.inMain, fixes.inMainLabel!);
     }
@@ -2133,7 +2136,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tellMain(connection, carnet, session.id, [
         { ...modifiedContext(result.agent, params.text), line },
       ]);
-      await carryOut(result.effects);
+      await carryOut(result.effects, { unpauses: true });
       return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
     },
     'agent.close': async (
@@ -2148,6 +2151,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
+    },
+    'agent.pause': async (params: MethodParams<'agent.pause'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const stopped: string[] = [];
+      try {
+        const paused = await runners.pauseAgents(
+          params.session,
+          params.agents,
+          (name) => stopped.push(name),
+          (name, error) => noteUser(carnet, session.id, 'stop', [name], error.message, true),
+        );
+        return { paused };
+      } finally {
+        noteUser(carnet, session.id, 'stop', stopped);
+      }
     },
     'agent.resume': async (params: MethodParams<'agent.resume'>, connection) => {
       const resume = () =>
@@ -2211,7 +2229,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         else gestureLine(carnet, session.id, params.agent, done);
       }
       tellMain(connection, carnet, session.id, result.contexts);
-      await carryOut(result.effects);
+      await carryOut(result.effects, { unpauses: true });
       if (result.toMain) {
         await runners.sendServerText(params.session, result.toMain, result.toMainLabel!);
       }
@@ -2826,7 +2844,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       {
         ...toolRuntime(),
         resume: (session, agents) =>
-          resumeAgents({ session, agents }, { within: RESUME_ANSWER_MS }),
+          resumeAgents({ session, agents }, { within: RESUME_ANSWER_MS, paused: true }),
       },
       () => {
         relay.poll((event, payload) => broadcast(event, payload, false));

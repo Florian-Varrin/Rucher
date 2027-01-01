@@ -1093,7 +1093,7 @@ export async function runHeld(
     }
     if (out.effects?.length) {
       try {
-        await applyEffects(runtime, out.effects, noting.interrupted);
+        await applyEffects(runtime, out.effects, noting.interrupted, { unpauses: true });
       } catch (error) {
         noting.failed((error as Error).message);
         throw error;

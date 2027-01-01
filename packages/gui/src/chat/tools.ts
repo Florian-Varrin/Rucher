@@ -141,10 +141,13 @@ function statusText(state: (typeof STATUSES)[number], calls: Call[]): string {
   switch (state) {
     case 'waiting': {
       const asked = calls.flatMap((call) => (call.ask ? [askText(call.ask)] : []));
-      if (asked.length === tools.length) return `⏸ ${asked.join(' · ')}`;
+      if (asked.length === tools.length) {
+        const mark = calls.every((call) => call.ask?.question) ? '❓' : '🔐';
+        return `${mark} ${asked.join(' · ')}`;
+      }
       return one
-        ? `⏸ waiting for your permission: ${now}`
-        : `⏸ ${many} waiting for your permission`;
+        ? `🔐 waiting for your permission: ${now}`
+        : `🔐 ${many} waiting for your permission`;
     }
     case 'failed': {
       if (!one) return `✗ ${many} failed`;

@@ -132,6 +132,11 @@ export interface AgentRuntime {
     input: unknown,
   ): { answer: Promise<PendingAnswer>; dropped(): void };
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
+  // Stops several, in the order that starts none of them meanwhile.
+  interruptEach?(
+    agents: readonly number[],
+    stop: (agent: number) => Promise<unknown>,
+  ): Promise<void>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
   // The points of the machine and who holds them; undefined while none are followed.
@@ -157,6 +162,8 @@ export interface AgentRuntime {
   atWork?(agent: number): boolean;
   // Why a message waits for the agent to be let start; absent when nothing holds it.
   waits?(agent: number): string | undefined;
+  // Starts one paused on request, for a message of whoever may pause it.
+  unpause?(agent: number): Promise<void>;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.
@@ -183,8 +190,24 @@ export async function applyEffects(
   effects: readonly AgentEffect[],
   // What came of each interrupt: whether a turn was cut, or why it could not be.
   interrupted?: (agent: number, outcome: boolean | Error) => void,
+  // The effects are a message of someone who may pause the agents they reach.
+  { unpauses = false }: { unpauses?: boolean } = {},
 ): Promise<void> {
   const failures: unknown[] = [];
+  const stops = new Map(
+    effects.flatMap((effect) => (effect.type === 'interrupt' ? [[effect.agent, effect]] : [])),
+  );
+  // One agent that fails to stop must not leave the next ones running.
+  const stop = (agent: number) =>
+    runtime.interrupt(agent, { untold: stops.get(agent)!.untold }).then(
+      (cut) => interrupted?.(agent, cut !== false),
+      (error: unknown) => {
+        failures.push(error);
+        interrupted?.(agent, error as Error);
+      },
+    );
+  if (runtime.interruptEach) await runtime.interruptEach([...stops.keys()], stop);
+  else for (const agent of stops.keys()) await stop(agent);
   for (const effect of effects) {
     switch (effect.type) {
       case 'launch':
@@ -192,22 +215,16 @@ export async function applyEffects(
         break;
       case 'wake':
         await runtime.wake(effect.agent, effect.message);
+        if (unpauses) await runtime.unpause?.(effect.agent);
         break;
       case 'restart':
         await runtime.restart(effect.agent, effect.message);
+        if (unpauses) await runtime.unpause?.(effect.agent);
         break;
       case 'close':
         await runtime.close(effect.agent);
         break;
       case 'interrupt':
-        // One agent that fails to stop must not leave the next ones running.
-        await runtime.interrupt(effect.agent, { untold: effect.untold }).then(
-          (cut) => interrupted?.(effect.agent, cut !== false),
-          (error: unknown) => {
-            failures.push(error);
-            interrupted?.(effect.agent, error as Error);
-          },
-        );
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);

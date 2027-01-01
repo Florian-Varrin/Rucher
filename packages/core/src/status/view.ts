@@ -21,6 +21,7 @@ import {
   forceResumeQuestion,
   forceStartQuestion,
   OUT_OF_TOKENS,
+  pausedOnRequest,
   compactionsText,
   contextHint,
   doneBlockedText,
@@ -59,6 +60,8 @@ export type EnrichedAgentView = AgentView & {
   compactionsText: string | null;
   contextHint: string | null;
   forceStart?: { question: string };
+  pause?: true;
+  resume?: true;
 };
 
 export type EnrichedProposalView = LaunchProposalView & {
@@ -251,6 +254,7 @@ function withForceStart(
   }
   if (agent.status !== 'running') return agent;
   if (agent.state === 'paused') {
+    if (pausedOnRequest(agent)) return agent;
     const question = forceResumeQuestion(agent.name, agent.stopped!.cause);
     return { ...agent, forceStart: { question } };
   }
@@ -258,6 +262,13 @@ function withForceStart(
   if (reason === undefined) return agent;
   const question = forceStartQuestion(agent.name, agent.level!, reason);
   return { ...agent, forceStart: { question } };
+}
+
+// An orchestrator is stopped and resumed as its job's leader.
+function withPause(agent: EnrichedAgentView): EnrichedAgentView {
+  if (agent.status !== 'running' || agent.role === 'orchestrator') return agent;
+  if (pausedOnRequest(agent)) return { ...agent, resume: true };
+  return agent.state === 'down' ? agent : { ...agent, pause: true };
 }
 
 export function enrichAgent(
@@ -328,14 +339,16 @@ export function enrichStatusView(
       const session = { ...row, effort: efforts?.session(row.id) ?? row.effort };
       const list = pendingOf?.(session.id);
       const pending = list?.items;
+      // Only the process that runs the agents can pause them.
+      const served = !!capabilities.inTurn && session.mode === 'server';
       const byId = new Map(
-        session.agents.map((agent) => [
-          agent.id,
-          withForceStart(
+        session.agents.map((agent) => {
+          const enriched = withForceStart(
             withAsk(enrichAgent(agent, contextTokens, efforts), pending ?? []),
             waitReason,
-          ),
-        ]),
+          );
+          return [agent.id, served ? withPause(enriched) : enriched];
+        }),
       );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
       const asked = pending?.filter(
@@ -353,7 +366,10 @@ export function enrichStatusView(
             ...job,
             can: {
               rename: can.rename!,
-              stop: session.agents.some((agent) => agent.job === job.id && inTurn(agent.id)),
+              stop: session.agents.some(
+                (agent) =>
+                  agent.job === job.id && (inTurn(agent.id) || !!byId.get(agent.id)?.pause),
+              ),
               ...doneOffer(capabilities.jobDone?.(session.id, job.id)),
             },
           }))

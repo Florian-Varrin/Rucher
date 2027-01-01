@@ -1,0 +1,19 @@
+{
+  "method": "agent.pause",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 67,
+    "method": "agent.pause",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agents": ["redis-client"]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 67,
+    "result": {
+      "paused": ["redis-client"]
+    }
+  }
+}

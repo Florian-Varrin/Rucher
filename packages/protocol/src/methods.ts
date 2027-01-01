@@ -4,6 +4,8 @@ import { ClientInfoSchema } from './actor.ts';
 import {
   AgentCloseParamsSchema,
   AgentCloseResultSchema,
+  AgentPauseParamsSchema,
+  AgentPauseResultSchema,
   AgentResumeParamsSchema,
   AgentResumeResultSchema,
   AgentLaterParamsSchema,
@@ -282,6 +284,7 @@ export const METHODS = {
   'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
+  'agent.pause': finalMethod(AgentPauseParamsSchema, AgentPauseResultSchema),
   'agent.resume': finalMethod(AgentResumeParamsSchema, AgentResumeResultSchema),
   'agent.later': finalMethod(AgentLaterParamsSchema, AgentLaterResultSchema),
   'agent.next': finalMethod(AgentNextParamsSchema, AgentNextResultSchema),

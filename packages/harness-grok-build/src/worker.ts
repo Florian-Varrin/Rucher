@@ -22,6 +22,7 @@ import type {
 } from './ipc.ts';
 import { type CatalogueItem, selectModel, type Selection } from './models.ts';
 import { proof } from './proof.ts';
+import { remembering } from './store.ts';
 
 type Sdk = typeof import('@cursor/sdk');
 type Send = Extract<ToWorker, { type: 'send' }>;
@@ -205,7 +206,7 @@ function options(sdk: Sdk): AgentOptions {
       cwd: config.cwd,
       dirs: config.dirs,
       settingSources: ['project'],
-      store: new sdk.JsonlLocalAgentStore(config.store),
+      store: remembering(new sdk.JsonlLocalAgentStore(config.store)),
       ...(sandboxed ? { sandboxOptions: { enabled: true } } : {}),
       ...(config.autoReview ? { autoReview: true } : {}),
       onToolApproval: (request, context) => approve(request, context.signal),
@@ -522,6 +523,8 @@ process.on('message', (message: ToWorker) => {
     }
     case 'cancel':
       return cancel(message.seq);
+    case 'ping':
+      return post({ type: 'pong' });
     case 'close':
       return void shutdown();
     case 'probe':
