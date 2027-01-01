@@ -25,7 +25,7 @@ The brief also always holds:
 - the **session's reference documents** (below);
 - for a **review**, its target: the task, report, worktree, base commit, kept plan and answered questions of the implement agent, or the main range.
 
-An agent launched for a step of a job's plan reads the step's brief: its goal, why, done, budget and `refs`. A ref that is an absolute path is a document, `path:10-40` for chosen lines; any other one is listed as written.
+An agent launched for a step of a job's plan reads the step's brief: its goal, why, done, budget and `refs`. A review, a verify or a fix about a step, whether the plan, a loop, a promotion, findings or a launch by hand starts it, also gets that step's `refs`, from the plan in force; a review of the job gets the refs of all its steps, and a verify, or a review of a `main:` range, those of the steps in its `deps` with what each is about. What the launch names is joined, without doubles. A ref that is an absolute path is a document, `path:10-40` for chosen lines; any other one is listed as written. A piece gone from the spec is shown as missing and never blocks the launch.
 
 A promotion keeps the why and the budget, and a plan step's goal and refs: a new agent gets them, and one that continues reads the goal as its former one. `done` belongs to its goal: a promotion gives a new one, or none; when it keeps the former mission, the former `done` stays beside it.
 

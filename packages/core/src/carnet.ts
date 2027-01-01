@@ -557,7 +557,7 @@ import { decideAndClose, type DecideResult, type TriageInput } from './actions/f
 import { consumeFixProposals, dismissReplacedFixes } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
-import { taskBriefOf } from './task-brief.ts';
+import { refsOfJobStep, taskBriefOf } from './task-brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -740,6 +740,7 @@ export class Carnet {
     list: (job: number) => listJobSteps(this.ctx, job),
     planJobs: (session: string) => listPlanJobs(this.ctx, session),
     frozen: (job: number) => listFrozenSteps(this.ctx, job),
+    refs: (job: number, id: string) => refsOfJobStep(this.ctx, job, id),
     planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
     approvedWork: (agentId: number) => hasApprovedWork(this.ctx, agentId),
     held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
@@ -1368,8 +1369,8 @@ export class Carnet {
         return agent;
       }),
     // A kind or a chain's step, checked (run settings, isolated space, mission) then started.
-    create: (session: string, input: CreateAgentInput): CreateResult =>
-      this.write(() => create(this, session, parseAction('agent.create', input))),
+    create: (session: string, input: CreateAgentInput, byLead = false): CreateResult =>
+      this.write(() => create(this, session, parseAction('agent.create', input), byLead)),
     setHarnessRef: (id: number, harnessRef: string | null) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setProviderData: (id: number, data: ProviderData) =>

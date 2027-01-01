@@ -34,7 +34,7 @@ import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { reviewTargetRepos, reviewTargetText } from '../review-target.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
-import { jobOf } from '../jobs.ts';
+import { findJob, jobOf } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
 import type { StepRunHost } from '../step-run.ts';
 import {
@@ -201,6 +201,72 @@ function splitSpecRefs(
   return { attachments, specRefs };
 }
 
+const LEAD_FIX =
+  'A fix launched outside the plan, while a spec is attached, says what it is about: pass the step as target (its id or its agent), or attach the spec pieces as doc documents, or pass target none';
+
+interface Subject {
+  target: string | undefined;
+  // Of a named step that cannot be the agent's target.
+  refs: readonly string[];
+  // A step, or that none applies.
+  said: boolean;
+}
+
+// An orchestrator's target may also name a step of its job or that step's agent, or say none.
+function subjectOf(
+  carnet: Carnet,
+  session: string,
+  job: number | undefined,
+  target: string | undefined,
+  definition: KindDefinition,
+): Subject {
+  const given = { target, refs: [], said: false };
+  if (!target) return given;
+  const none = { target: undefined, refs: [], said: true };
+  // The job's own step before an agent: the name may be that of another job's.
+  const row =
+    job === undefined ? undefined : carnet.steps.list(job).find(({ step }) => step.id === target);
+  if (row) {
+    const holder = row.agentId === null ? undefined : carnet.agents.byId(row.agentId);
+    return definition.target !== 'none' && holder
+      ? { ...none, target: holder.name }
+      : { ...none, refs: carnet.steps.refs(job!, target) };
+  }
+  const agent = carnet.agents.get(session, target);
+  if (!agent) return target === 'none' ? none : given;
+  if (definition.target !== 'none' || !isAboutStep(carnet, session, agent)) return given;
+  return { ...none, refs: carnet.agents.taskBrief(agent).refs ?? [] };
+}
+
+// Whether the agent, or the one it works on, is on a step or carries spec pieces.
+function isAboutStep(carnet: Carnet, session: string, agent: Agent | undefined): boolean {
+  const about = (one: Agent): boolean => {
+    const { goal, formerGoal, refs } = carnet.agents.taskBrief(one);
+    return !!(goal || formerGoal || refs);
+  };
+  if (!agent) return false;
+  const target = agentTarget(agent.target);
+  const other = target ? carnet.agents.get(session, target) : undefined;
+  return about(agent) || (!!other && about(other));
+}
+
+function refuseLeadFix(
+  carnet: Carnet,
+  session: string,
+  subject: Subject,
+  attachments: CreateAgentInput['attachments'],
+): void {
+  if (subject.said || !carnet.specs.folders(session).length) return;
+  const named = (agent: string | number) =>
+    typeof agent === 'number' ? carnet.agents.byId(agent) : carnet.agents.get(session, agent);
+  const about =
+    (!!subject.target && isAboutStep(carnet, session, named(subject.target))) ||
+    attachments?.some(
+      (one) => one.type === 'findings' && isAboutStep(carnet, session, named(one.review)),
+    );
+  if (!about) throw new RucherError('INVALID_INPUT', LEAD_FIX);
+}
+
 // A workspace the server made for a launch that then failed goes with it.
 function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T): T {
   try {
@@ -286,7 +352,12 @@ function refuseSpaceOutsideCopy(
   if (space) refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${name}`, space));
 }
 
-export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
+export function create(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  byLead = false,
+): CreateResult {
   input = fromProposal(carnet, session, input);
   const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
   if (preset) input = withPreset(carnet, session, input, preset);
@@ -336,6 +407,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       isolatedSpace: made?.path ?? (named.isolated || undefined),
       providerData: providerData(made?.data, named.baseCommit),
       server,
+      byLead,
     });
     // Its own findings attachment may have marked it already.
     if (
@@ -387,6 +459,7 @@ function createAgent(
     // The one a new agent takes over with its predecessor's work.
     carried?: PresetSnapshot | undefined;
     refs?: readonly string[] | undefined;
+    byLead?: boolean | undefined;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
@@ -394,7 +467,18 @@ function createAgent(
   const spec = specLaunch(carnet, session, input, definition);
   if (spec) input = { ...input, mission: spec.mission };
   const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
-  const refs = [...(resolved.refs ?? []), ...specRefs];
+  const chainJob = chainStart && 'job' in chainStart.chain ? chainStart.chain.job : undefined;
+  const subject = resolved.byLead
+    ? subjectOf(
+        carnet,
+        session,
+        chainJob ?? (input.job === undefined ? undefined : findJob(carnet, session, input.job)),
+        input.target,
+        definition,
+      )
+    : { target: input.target, refs: [], said: false };
+  input = { ...input, target: subject.target };
+  const refs = [...(resolved.refs ?? []), ...subject.refs, ...specRefs];
   refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
   const step = chainStart?.links[chainStart.index];
   const kindDef = withDeliver(
@@ -492,6 +576,10 @@ function createAgent(
     ...(chainStart && 'job' in chainStart.chain ? { job: chainStart.chain.job } : {}),
     attachments,
   });
+  const outsidePlan = chainJob === undefined && specRefs.length === 0;
+  if (resolved.byLead && outsidePlan && definition.access.includes('isolated')) {
+    refuseLeadFix(carnet, session, subject, attachments);
+  }
   const agent = carnet.agents.startWith(
     session,
     {

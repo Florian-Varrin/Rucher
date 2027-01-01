@@ -67,6 +67,12 @@ const target: Rule = (value, bound) => {
   if (typeof value === 'string' && !/^main(:|$)/.test(value.trim())) agent(value.trim(), bound);
 };
 
+// A launch reads a step of the job before an agent of that name.
+const launchTarget: Rule = (value, bound) => {
+  const steps = bound.carnet.steps.list(bound.job);
+  if (!steps.some(({ step }) => step.id === value)) target(value, bound);
+};
+
 const job: Rule = (value, bound) => {
   let id: number | undefined;
   try {
@@ -164,6 +170,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   agent_create: {
     params: {
       ...launched,
+      target: launchTarget,
       from: free,
       base_commit: free,
       cold: free,

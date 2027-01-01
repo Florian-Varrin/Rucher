@@ -382,17 +382,21 @@ const agentCreate = defineTool({
     preset,
     sandbox: z.literal(true).optional().describe('Read-only: own writable folder'),
   }),
-  run: (carnet, sessionId, args, _currentId, runtime) => {
-    const result = carnet.agents.create(sessionId, {
-      ...launchInput(args),
-      isolated: args.isolated,
-      repo: args.repo,
-      sandbox: args.sandbox,
-      preset: args.preset,
-      forkUnavailable: runtime?.forkUnavailable?.(sessionId),
-      models: runtime?.models?.(sessionId),
-      ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
-    });
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
+    const result = carnet.agents.create(
+      sessionId,
+      {
+        ...launchInput(args),
+        isolated: args.isolated,
+        repo: args.repo,
+        sandbox: args.sandbox,
+        preset: args.preset,
+        forkUnavailable: runtime?.forkUnavailable?.(sessionId),
+        models: runtime?.models?.(sessionId),
+        ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
+      },
+      ledBy(carnet, caller) !== undefined,
+    );
     const asked = `${args.task}\n${args.mission ?? ''}`;
     return { text: createAgentText(carnet, sessionId, result, asked), effects: result.effects };
   },

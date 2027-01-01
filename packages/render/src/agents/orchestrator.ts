@@ -15,6 +15,7 @@ export const ORCHESTRATOR_CONTRACT = [
   '- The server starts the steps and wakes you; between wakes, end your turn. Never wait, poll or call `agent_done`.',
   '- Lines of a `<rucher-wake>` or `<rucher-context>` block are the server’s: act on them, never answer them.',
   '- Your tools reach your job only.',
+  '- A fix outside the plan, while a spec is attached, names the step it is about (`target`), the spec pieces (a `doc` attachment), or `target: none`. A review of a `main:` range attaches them as `doc` documents.',
 ].join('\n');
 
 export interface LeadStep {
