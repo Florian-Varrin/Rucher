@@ -114,6 +114,16 @@ test('forget hides a detached spec and restore brings it back', () => {
   ).toHaveLength(1);
 });
 
+test('an attached folder that is gone is said missing', () => {
+  const { carnet, root } = setup();
+  const folder = specFolder(root, 'specs');
+  carnet.specs.add(SESSION, { path: folder });
+  rmSync(folder, { recursive: true, force: true });
+  const line = carnet.specs.groups([SESSION], SESSION).find((group) => group.id === 'session')!
+    .lines[0]!;
+  expect(line).toMatchObject({ missing: true });
+});
+
 test('a missing folder is named and cannot be reattached', () => {
   const { carnet, root } = setup();
   const folder = specFolder(root, 'specs');

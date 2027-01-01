@@ -324,7 +324,9 @@ export function specGroups(
     [...shared.values(), ...attached, ...detached].map((folder) => folder.path),
     owner.env,
   );
-  const entries = new Map(panel.map((folder) => [spellingKey(folder, owner.env), folder.entries]));
+  const views = new Map(panel.map((folder) => [spellingKey(folder, owner.env), folder]));
+
+  const gone = (path: string) => (missingFolder(path, owner.env) ? { missing: true } : {});
 
   const sessionLines: SpecGroupLine[] = [];
   const workspaceLines: SpecGroupLine[] = [];
@@ -337,14 +339,15 @@ export function specGroups(
 
   for (const [key, folder] of shared) {
     const place = placeOf(owner.ctx, { level: 'workspace' });
+    const view = views.get(key);
     workspaceLines.push(
       line(
-        folder.path,
+        view?.path ?? folder.path,
         folder.indexFile,
         names.get(folder.path) ?? folderName(folder.path),
         place,
         attachedActions(place, session, onSession(folder), true),
-        { entries: entries.get(key) },
+        { entries: view?.entries, ...gone(folder.path) },
       ),
     );
   }
@@ -357,14 +360,15 @@ export function specGroups(
         : { level: 'session', session: id };
       const place = placeOf(owner.ctx, holder);
       const target = session && id === session ? sessionLines : otherLines;
+      const view = views.get(spellingKey(row, owner.env));
       target.push(
         line(
-          row.path,
+          view?.path ?? row.path,
           row.indexFile,
           names.get(row.path) ?? folderName(row.path),
           place,
           attachedActions(place, session, onSession(row), shared.has(spellingKey(row, owner.env))),
-          { entries: entries.get(spellingKey(row, owner.env)) },
+          { entries: view?.entries, ...gone(row.path) },
         ),
       );
     }

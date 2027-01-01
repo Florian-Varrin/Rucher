@@ -114,6 +114,9 @@ test('folding keeps the focus on the header', async () => {
 
 test('closing the reading window goes back to the line', async () => {
   const { element, testid, focused, click } = await mounted();
+  await click('specs-all');
+  element.querySelector<HTMLElement>('[data-testid="specs-line"]')!.click();
+  await nextTick();
   const line = element.querySelector<HTMLElement>('[data-testid="specs-changed"] button')!;
   line.focus();
   line.click();

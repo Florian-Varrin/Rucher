@@ -10,7 +10,11 @@ export const noStorage = { getItem: () => null, setItem: () => {} } as unknown a
 
 export function mountPanel(specs: Store, platform?: Platform) {
   const layout = createLayout(noStorage);
-  const props = reactive({ workspace: 'shop', offline: false });
+  const props = reactive({
+    workspace: 'shop',
+    offline: false,
+    session: 'shop-cache' as string | null,
+  });
   const element = document.body.appendChild(document.createElement('div'));
   const app = createApp({
     render: () => [
@@ -20,7 +24,6 @@ export function mountPanel(specs: Store, platform?: Platform) {
         layout,
         ...props,
         canLaunch: true,
-        session: 's1',
         ...(platform && { platform }),
       }),
       h(SpecEntry, { specs }),

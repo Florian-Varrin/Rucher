@@ -15,12 +15,11 @@ import {
   type RoomView,
   RucherError,
   success,
-  type SpecFolderView,
-  type SpecHolder,
   type Transport,
   type SendTiming,
 } from '@rucher/protocol';
 import { numbersOf } from '../chat/marks.ts';
+import { mockSpecs } from './specs.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
 import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
@@ -427,40 +426,6 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
   ];
 }
 
-const SPEC_FOLDERS: SpecFolderView[] = [
-  {
-    level: 'workspace',
-    holders: [{ level: 'workspace' }],
-    path: '/home/dev/src/shop-api/specs',
-    indexFile: 'rucher-index.yaml',
-    revision: '45',
-    entries: [
-      { id: 'overview', path: 'overview.md', description: 'Framing of the shop' },
-      { id: 'checkout', path: 'checkout.md', description: 'Checkout in the web shop' },
-    ],
-    changed: [
-      {
-        ref: 'checkout#9.2',
-        entry: 'checkout',
-        change: 'modified',
-        readers: [
-          {
-            session: 'shop-cache',
-            agent: 'cache',
-            job: 'cache layer',
-            revision: '44',
-            readAt: '2026-12-20T09:00:00.000Z',
-          },
-        ],
-      },
-    ],
-    outdated: ['checkout'],
-    unlisted: ['draft.md'],
-    problems: [],
-    regen: { folder: '/home/dev/src/shop-api/specs', entries: ['checkout'] },
-  },
-];
-
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
@@ -522,31 +487,10 @@ export function serveMock(
     (reference) => reference.scope === 'session',
   );
 
-  const specFolders = structuredClone(SPEC_FOLDERS);
-
-  function moveSpec(path: string, from?: SpecHolder, to?: SpecHolder): void {
-    let folder = specFolders.find((item) => item.path === path);
-    const same = (one: SpecHolder) => (other: SpecHolder) =>
-      one.level === other.level && one.session === other.session && one.agent === other.agent;
-    if (to) {
-      if (!folder) {
-        folder = { ...structuredClone(SPEC_FOLDERS[0]!), path, level: to.level, holders: [] };
-        specFolders.push(folder);
-      }
-      if (!folder.holders.some(same(to))) folder.holders.push(to);
-    }
-    if (folder && from && !(to && same(from)(to))) {
-      folder.holders = folder.holders.filter((holder) => !same(from)(holder));
-    }
-    if (folder?.holders.length === 0) specFolders.splice(specFolders.indexOf(folder), 1);
-    else if (folder) folder.level = folder.holders[0]!.level;
-    const sessions = new Set([from, to].flatMap((holder) => holder?.session ?? []));
-    for (const session of sessions) queueMicrotask(() => changed(session, 'spec_folder'));
-    // A workspace's folder is told of no session.
-    if ([from, to].some((holder) => holder?.level === 'workspace')) {
-      queueMicrotask(() => changed(null, 'spec_folder', 'shop'));
-    }
-  }
+  const specs = mockSpecs(
+    (id) => sessions.find((session) => session.id === id)?.name ?? id,
+    (session) => (session ? changed(session, 'spec_folder') : changed(null, 'spec_folder', 'shop')),
+  );
 
   // The desk follows Carnet through the feed: a session change makes it read the state again.
   function changed(session: string | null, entity = 'session', id = session!): void {
@@ -1494,27 +1438,14 @@ export function serveMock(
           break;
         return DESTINATION_APPLIES;
       case 'spec.list':
-        return { folders: structuredClone(specFolders), groups: [] };
       case 'spec.summary':
-        return { attachedHere: 0, fromWorkspace: specFolders.length, detachedFromHere: 0 };
       case 'spec.reattach':
       case 'spec.forget':
       case 'spec.restore':
-        return { folder: String(params.folder), place: { level: 'workspace' } };
       case 'spec.attach':
       case 'spec.detach':
-      case 'spec.move': {
-        const { folder, holder, from, to } = params as {
-          folder: string;
-          holder?: SpecHolder;
-          from?: SpecHolder;
-          to?: SpecHolder;
-        };
-        if (method === 'spec.attach') moveSpec(folder, undefined, holder);
-        else if (method === 'spec.detach') moveSpec(folder, holder);
-        else moveSpec(folder, from, to);
-        return { folder };
-      }
+      case 'spec.move':
+        return specs(method, params);
       case 'spec.read':
         return {
           file: `${String(params.folder)}/${String(params.entry)}.md`,
