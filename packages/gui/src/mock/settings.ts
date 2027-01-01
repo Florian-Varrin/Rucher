@@ -12,6 +12,7 @@ import kindsOriginal from '@rucher/protocol/fixtures/kinds.original.json' with {
 import kindsRename from '@rucher/protocol/fixtures/kinds.rename.json' with { type: 'json' };
 import kindsSave from '@rucher/protocol/fixtures/kinds.save.json' with { type: 'json' };
 import kindsShow from '@rucher/protocol/fixtures/kinds.show.json' with { type: 'json' };
+import kindsUndo from '@rucher/protocol/fixtures/kinds.undo.json' with { type: 'json' };
 import presetsCheck from '@rucher/protocol/fixtures/presets.check.json' with { type: 'json' };
 import presetsCustomize from '@rucher/protocol/fixtures/presets.customize.json' with { type: 'json' };
 import presetsDelete from '@rucher/protocol/fixtures/presets.delete.json' with { type: 'json' };
@@ -19,6 +20,7 @@ import presetsOriginal from '@rucher/protocol/fixtures/presets.original.json' wi
 import presetsRename from '@rucher/protocol/fixtures/presets.rename.json' with { type: 'json' };
 import presetsSave from '@rucher/protocol/fixtures/presets.save.json' with { type: 'json' };
 import presetsShow from '@rucher/protocol/fixtures/presets.show.json' with { type: 'json' };
+import presetsUndo from '@rucher/protocol/fixtures/presets.undo.json' with { type: 'json' };
 import settingsList from '@rucher/protocol/fixtures/settings.list.json' with { type: 'json' };
 import settingsListGlobal from '@rucher/protocol/fixtures/settings.list.global.json' with { type: 'json' };
 import { NOT_HANDLED } from './gestures.ts';
@@ -259,6 +261,8 @@ export function createSettingsMock() {
         return presetsRename.response.result;
       case 'presets.original':
         return presetsOriginal.response.result;
+      case 'presets.undo':
+        return presetsUndo.response.result;
       case 'kinds.show':
         return kindsShow.response.result;
       case 'kinds.check':
@@ -273,6 +277,8 @@ export function createSettingsMock() {
         return kindsRename.response.result;
       case 'kinds.original':
         return kindsOriginal.response.result;
+      case 'kinds.undo':
+        return kindsUndo.response.result;
       case 'harness.loginStatus':
         return clone(login);
       case 'harness.login':

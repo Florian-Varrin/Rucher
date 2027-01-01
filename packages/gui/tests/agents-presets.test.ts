@@ -1061,3 +1061,381 @@ test('undo of an instruction from Agents leaves the type and the typed prompt', 
   await settings.hide();
   expect(client.saved.at(-1)).toMatchObject({ name: 'plan', body: 'Typed prompt.' });
 });
+
+function undoClient(calls: [string, Record<string, unknown>][]): Client {
+  const base = fakeClient();
+  const own = (name: string, layers: string[]) => ({
+    ...structuredClone(presetsShow.response.result as PresetShow),
+    path: `/tmp/${name}.md`,
+    chain: layers.map((layer) => ({ name, layer, path: `/tmp/${layer}.md` })),
+    file: { extends: name, fields: {}, body: 'Mine.' },
+    originalChanged: true,
+    originalLayer: 'user',
+    differences: { before: 'Old.', after: 'New.' },
+  });
+  let token = 0;
+  let presets = ['feature'];
+  return {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      calls.push([method, params]);
+      if (method === 'presets.list') {
+        return {
+          presets: presets.map((name) => ({ name, layer: 'workspace' })),
+          problems: [],
+          warnings: [],
+        };
+      }
+      if (method === 'presets.show') {
+        return own(String(params.name), ['workspace', 'user', 'built-in']);
+      }
+      if (method === 'presets.original') {
+        return { ...own('feature', ['workspace', 'user']), undo: `t${++token}` };
+      }
+      if (method === 'presets.save') {
+        if (!presets.includes(String(params.name))) presets.push(String(params.name));
+        return { name: params.name, layer: 'workspace', path: '/tmp/x.md', undo: `t${++token}` };
+      }
+      if (method === 'presets.undo') {
+        presets = ['feature'];
+        return { message: 'Undone.' };
+      }
+      return base.request(method as 'settings.list', params as never);
+    },
+  } as unknown as Client;
+}
+
+test('a change of a preset offers Undo on its page, and names the Global original', async () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  const settings = createSettings(device());
+  settings.attach(undoClient(calls));
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setPage('shop');
+  await settings.setCategory('presets');
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-testid="settings-original"]')?.textContent).toContain(
+      'The Global version changed since you customized it.',
+    );
+  }, LONG);
+  const undo = () => host.querySelector<HTMLButtonElement>('[data-testid="settings-undo"]');
+
+  await settings.original('take');
+  await flush();
+  expect(settings.state.message).toBe('Back to the Global text.');
+  undo()!.click();
+  await vi.waitFor(() => {
+    expect(settings.state.message).toBe('Undone.');
+  }, LONG);
+  expect(calls).toContainEqual(['presets.undo', { workspace: 'shop', token: 't1' }]);
+  expect(undo()).toBeNull();
+
+  await settings.create();
+  await flush();
+  expect(settings.state.selected).toBe('new-preset');
+  expect(undo()).toBeTruthy();
+  await settings.undo();
+  expect(settings.state.selected).toBe('feature');
+  expect(settings.state.error).toBeNull();
+
+  await settings.create();
+  await settings.setPage(null);
+  await flush();
+  expect(undo()).toBeNull();
+});
+
+// A type whose saves answer a token each, and whose check refuses the abbreviation `!`.
+async function undoKind(during: Record<string, () => void> = {}) {
+  const calls: [string, Record<string, unknown>][] = [];
+  const base = fakeClient();
+  let token = 0;
+  let file = { extends: 'plan', fields: {} as Record<string, unknown>, body: '' };
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      calls.push([method, params]);
+      during[method]?.();
+      if (method === 'kinds.original') {
+        file = { extends: 'plan', fields: file.fields, body: '' };
+        return { ...(await client.request('kinds.show', { name: 'plan' })), undo: `t${++token}` };
+      }
+      if (method === 'kinds.list') {
+        return { defaults: {}, kinds: [{ name: 'plan', layer: 'user', abbr: 'pl' }] };
+      }
+      if (method === 'kinds.show') {
+        return {
+          ...structuredClone(kindsShow.response.result as KindShow),
+          path: '/tmp/plan.md',
+          chain: [{ name: 'plan', layer: 'user', path: '/tmp/plan.md' }],
+          file: structuredClone(file),
+          raw: '',
+        };
+      }
+      if (method === 'kinds.check') {
+        const { fields } = params.draft as typeof file;
+        return {
+          problems: fields.abbr === '!' ? [{ message: 'abbr is refused' }] : [],
+          resolved: null,
+          sources: null,
+          preview: '',
+        };
+      }
+      if (method === 'kinds.save') {
+        file = { extends: 'plan', fields: params.fields as {}, body: params.body as string };
+        return { name: 'plan', layer: 'user', path: '/tmp/plan.md', undo: `t${++token}` };
+      }
+      if (method === 'kinds.undo') {
+        file = { extends: 'plan', fields: {}, body: '' };
+        return { message: 'Undone.' };
+      }
+      return base.request(method as 'settings.list', params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setCategory('agents');
+  await settings.select('plan');
+  await settings.load();
+  await flush();
+  const undone = () => calls.filter(([method]) => method === 'kinds.undo');
+  return { settings, host, calls, undone, saved: () => file };
+}
+
+test('Undo keeps a prompt that is saved by the press itself', async () => {
+  const { settings, undone, saved } = await undoKind();
+  await settings.setField('abbr', 'ab');
+  settings.noteBody('Typed.');
+  await settings.undo();
+  expect(undone()).toEqual([]);
+  expect(saved().body).toBe('Typed.');
+  expect(settings.state.undo).toBe('t2');
+  expect(settings.state.message).toContain('Nothing undone');
+});
+
+test('a slow click on Undo does not undo the prompt saved on mouse down', async () => {
+  const { settings, host, undone, saved } = await undoKind();
+  await settings.setField('abbr', 'ab');
+  await flush();
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="settings-undo"]')!;
+  button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  await settings.setBody('Typed.');
+  await flush();
+  button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await vi.waitFor(() => {
+    expect(settings.state.message).toContain('Nothing undone');
+  }, LONG);
+  expect(undone()).toEqual([]);
+  expect(saved().body).toBe('Typed.');
+  button.click();
+  await vi.waitFor(() => {
+    expect(undone()).toEqual([['kinds.undo', { token: 't2' }]]);
+  }, LONG);
+});
+
+test('Undo is refused while a typed prompt could not be saved', async () => {
+  const { settings, undone } = await undoKind();
+  await settings.setField('mode', 'cold');
+  await settings.setField('abbr', '!');
+  settings.noteBody('Typed.');
+  await settings.undo();
+  expect(undone()).toEqual([]);
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  expect(settings.state.error).toContain('plan has a change that is not saved');
+});
+
+test('Take the new one is refused while a typed prompt could not be saved', async () => {
+  const { settings, calls } = await undoKind();
+  await settings.setField('abbr', '!');
+  settings.noteBody('Typed.');
+  await settings.original('take');
+  expect(calls.filter(([method]) => method === 'kinds.original')).toEqual([]);
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  expect(settings.state.error).toContain('Nothing taken: plan has a change that is not saved');
+});
+
+test('a prompt typed while Take the new one is on its way is kept', async () => {
+  const during: Record<string, () => void> = {};
+  const { settings, saved } = await undoKind(during);
+  await settings.setBody('Mine.');
+  during['kinds.original'] = () => settings.noteBody('Typed.');
+  await settings.original('take');
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  await settings.setField('abbr', 'ab');
+  expect(saved().body).toBe('Typed.');
+});
+
+test('a double click on Undo does not undo the prompt the first one saved', async () => {
+  const { settings, host, undone, saved } = await undoKind();
+  await settings.setField('abbr', 'ab');
+  await flush();
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="settings-undo"]')!;
+  const press = (detail: number) => {
+    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+  };
+  settings.noteBody('Typed.');
+  press(1);
+  await vi.waitFor(() => {
+    expect(settings.state.message).toContain('Nothing undone');
+  }, LONG);
+  press(2);
+  await flush();
+  await settings.setBody('Typed.');
+  expect(undone()).toEqual([]);
+  expect(saved().body).toBe('Typed.');
+});
+
+test.each([
+  'kinds.undo',
+  'kinds.show',
+  'settings.list',
+  'kinds.list',
+  'presets.list',
+  'instructions.list',
+])('typing during %s of an Undo does not bring the undone field back', async (method) => {
+  const during: Record<string, () => void> = {};
+  const { settings, saved } = await undoKind(during);
+  await settings.setField('abbr', 'ab');
+  let typed = 0;
+  during['kinds.undo'] = () => {
+    during[method] = () => {
+      if (!typed++) settings.noteBody('Typed.');
+    };
+    if (method === 'kinds.undo') during[method]!();
+  };
+  await settings.undo();
+  expect(typed).toBeGreaterThan(0);
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  await settings.setBody('Typed.');
+  expect(saved()).toMatchObject({ body: 'Typed.' });
+  expect(saved().fields).toEqual({});
+});
+
+// `plan` is built-in; the files are the types of the Global page. Each change keeps the files it replaced.
+async function undoFiles(files: Record<string, { fields: object; body: string }>) {
+  const base = fakeClient();
+  const before: Record<string, { fields: object; body: string }>[] = [];
+  let during: (() => void) | null = null;
+  const change = (next: typeof files) => {
+    before.push(files);
+    files = next;
+    return `t${before.length}`;
+  };
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      const name = String(params.name);
+      if (method === 'kinds.list') {
+        const names = new Set(['plan', ...Object.keys(files)]);
+        return { defaults: {}, kinds: [...names].map((id) => ({ name: id, layer: 'user' })) };
+      }
+      if (method === 'kinds.show') {
+        const file = files[name];
+        if (!file && name !== 'plan') throw new Error(`No kind named ${name}`);
+        const shown = structuredClone(kindsShow.response.result as KindShow);
+        return {
+          ...shown,
+          kind: { ...shown.kind, name },
+          chain: [
+            ...(file ? [{ name, layer: 'user', path: `/tmp/${name}.md` }] : []),
+            ...(name === 'plan' ? [{ name, layer: 'built-in', path: null }] : []),
+          ],
+          file: file ? { extends: 'plan', ...structuredClone(file) } : null,
+          raw: '',
+        };
+      }
+      if (method === 'kinds.check') {
+        return { problems: [], resolved: null, sources: null, preview: '' };
+      }
+      if (method === 'kinds.save' || method === 'kinds.customize') {
+        const file = {
+          fields: (params.fields ?? {}) as object,
+          body: (params.body ?? '') as string,
+        };
+        return { name, layer: 'user', path: '', undo: change({ ...files, [name]: file }) };
+      }
+      if (method === 'kinds.rename') {
+        const { [name]: file, ...rest } = files;
+        return { name: params.to, undo: change({ ...rest, [String(params.to)]: file! }) };
+      }
+      if (method === 'kinds.undo') {
+        during?.();
+        files = before.pop()!;
+        return { message: 'Undone.' };
+      }
+      return base.request(method as 'settings.list', params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  await settings.setCategory('agents');
+  return {
+    settings,
+    files: () => files,
+    undoTyping: async (type: () => void) => {
+      during = type;
+      await settings.undo();
+      during = null;
+    },
+  };
+}
+
+test('a prompt typed during the Undo of a rename goes to the old name', async () => {
+  const { settings, files, undoTyping } = await undoFiles({ mine: { fields: {}, body: 'Old.' } });
+  await settings.select('mine');
+  await settings.rename('other');
+  expect(settings.state.selected).toBe('other');
+  let blur: Promise<void> | undefined;
+  await undoTyping(() => {
+    settings.noteBody('Typed.');
+    blur = settings.setBody('Typed.');
+  });
+  expect(settings.state).toMatchObject({ selected: 'mine', error: null });
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  await blur;
+  expect(files()).toEqual({ mine: { fields: {}, body: 'Typed.' } });
+});
+
+test('a prompt typed during the Undo of a New comes back with the next New', async () => {
+  const { settings, files, undoTyping } = await undoFiles({});
+  await settings.select('plan');
+  await settings.create();
+  let blur: Promise<void> | undefined;
+  await undoTyping(() => {
+    settings.noteBody('Typed.');
+    blur = settings.setBody('Typed.');
+  });
+  expect(settings.state).toMatchObject({ selected: 'plan', error: null });
+  expect(settings.state.message).toContain('What you typed is kept');
+  await blur;
+  expect(files()).toEqual({});
+
+  await settings.create();
+  expect(settings.state.definitionDraft?.body).toBe('Typed.');
+  await settings.select('plan');
+  expect(files()).toEqual({ 'new-type': { fields: { abbr: 'newt' }, body: 'Typed.' } });
+});
+
+test('a prompt typed during the Undo of Customize waits for the next Customize', async () => {
+  const { settings, files, undoTyping } = await undoFiles({});
+  await settings.select('plan');
+  await settings.customize();
+  let blur: Promise<void> | undefined;
+  await undoTyping(() => {
+    settings.noteBody('Typed.');
+    blur = settings.setBody('Typed.');
+  });
+  await blur;
+  expect(files()).toEqual({});
+  expect(settings.state).toMatchObject({ error: null, definitionDraft: null });
+
+  await settings.customize();
+  expect(settings.state.definitionDraft).toMatchObject({ body: 'Typed.', extends: 'plan' });
+});

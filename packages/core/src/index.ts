@@ -585,6 +585,8 @@ export {
   saveDefinition,
   savePreset,
   type SavedDefinition,
+  undoable,
+  undoDefinitionChange,
 } from './definition-files.ts';
 export {
   COPY_MARKER,

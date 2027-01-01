@@ -147,6 +147,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'kinds.delete': { action: null, tool: null, reason: EDITORS },
   'kinds.rename': { action: null, tool: null, reason: EDITORS },
   'kinds.original': { action: null, tool: null, reason: EDITORS },
+  'kinds.undo': { action: null, tool: null, reason: EDITORS },
   'presets.list': {
     action: null,
     tool: null,
@@ -159,6 +160,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'presets.delete': { action: null, tool: null, reason: EDITORS },
   'presets.rename': { action: null, tool: null, reason: EDITORS },
   'presets.original': { action: null, tool: null, reason: EDITORS },
+  'presets.undo': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
   'settings.list': { action: null, tool: null, reason: CLIENT },
   'settings.set': { action: null, tool: null, reason: HUMAN },

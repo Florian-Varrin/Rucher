@@ -38,6 +38,16 @@ interface InstructionUndo {
   recreate?: boolean;
 }
 
+interface DefinitionUndo {
+  workspace: string | null;
+  category: SettingCategory;
+  // Held drafts the undone change makes stale.
+  names: string[];
+  // The selection the change moved, and where it moved it.
+  was: string | null;
+  now: string | null;
+}
+
 export type KindShow = MethodResult<'kinds.show'>;
 export type PresetShow = MethodResult<'presets.show'>;
 export type KindDefaults = MethodResult<'kinds.list'>['defaults'];
@@ -51,6 +61,15 @@ export interface DefinitionDraft {
   dirtyBody: boolean;
   dirtyRaw: boolean;
   dirtyFields: boolean;
+  // The name an undone rename gave back.
+  name?: string;
+  // Set while the definition is not there to save to: its values before the typed changes.
+  parked?: DraftBase;
+}
+
+interface DraftBase {
+  fields: Record<string, unknown>;
+  extends: string | null;
 }
 
 export interface SettingsState {
@@ -94,7 +113,8 @@ export interface Settings {
   setQuery(query: string): void;
   change(key: string, value: unknown): Promise<boolean>;
   reset(key: string): Promise<void>;
-  undo(): Promise<void>;
+  // `offered` is the token the press saw, when a save may have replaced it since.
+  undo(offered?: string | null): Promise<void>;
   reveal(id: string): Promise<void>;
   hideKey(id: string): void;
   saveKey(id: string, value: string): Promise<boolean>;
@@ -130,6 +150,7 @@ export interface Settings {
   ): Promise<void>;
   saveRaw(raw: string): Promise<void>;
   original(choice: 'keep' | 'take'): Promise<void>;
+  originalIsGlobal(): boolean;
   toggleDiff(): void;
   openDefinition(): Promise<void>;
   editable(): boolean;
@@ -191,6 +212,7 @@ export function createSettings(
   const instructionDrafts = new Map<string, HeldDraft>();
   const undos = new Map<string, { key: InterfaceKey; value: boolean }>();
   const instructionUndos = new Map<string, InstructionUndo>();
+  const definitionUndos = new Map<string, DefinitionUndo>();
   let undoSeq = 0;
   let saveLock = Promise.resolve();
 
@@ -465,6 +487,14 @@ export function createSettings(
     }
     const existing = drafts.get(id);
     if (existing && draftDirty(existing)) {
+      if (existing.parked) {
+        if (!editableNow()) {
+          state.definitionDraft = null;
+          return;
+        }
+        rebase(existing, existing.parked, currentShown()!);
+        delete existing.parked;
+      }
       state.definitionDraft = existing;
       return;
     }
@@ -479,6 +509,20 @@ export function createSettings(
       () => undefined,
     );
     return run;
+  }
+
+  function currentShown(): KindShow | PresetShow | null {
+    return state.category === 'presets' ? state.preset : state.kind;
+  }
+
+  function adopt(shown: KindShow | PresetShow): void {
+    if (state.category === 'presets') state.preset = shown as PresetShow;
+    else state.kind = shown as KindShow;
+    shownPage = state.page;
+    state.warnings = shown.warnings ?? [];
+    state.preview = shown.raw ?? '';
+    state.problems = [];
+    syncDraft();
   }
 
   async function loadShow(): Promise<void> {
@@ -497,22 +541,12 @@ export function createSettings(
         const shown = await client.request('kinds.show', params);
         if (ask !== shownAsk || state.selected !== selected || state.category !== category) return;
         if (state.page !== page) return;
-        state.kind = shown;
-        shownPage = page;
-        state.warnings = shown.warnings ?? [];
-        state.preview = shown.raw ?? '';
-        state.problems = [];
-        syncDraft();
+        adopt(shown);
       } else if (category === 'presets' && selected) {
         const shown = await client.request('presets.show', params);
         if (ask !== shownAsk || state.selected !== selected || state.category !== category) return;
         if (state.page !== page) return;
-        state.preset = shown;
-        shownPage = page;
-        state.warnings = shown.warnings ?? [];
-        state.preview = shown.raw ?? '';
-        state.problems = [];
-        syncDraft();
+        adopt(shown);
       } else {
         state.problems = [];
         state.warnings = [];
@@ -584,6 +618,154 @@ export function createSettings(
     }
   }
 
+  // `null` is a change that wrote nothing, so Undo stays; an older server sends no token.
+  function offerUndo(
+    token: string | null | undefined,
+    pageSent: string | null,
+    category: SettingCategory,
+    name: string,
+    moved: { was: string | null; now: string | null; names?: string[] } = { was: name, now: name },
+  ): DefinitionUndo | null {
+    if (token === null || state.page !== pageSent) return null;
+    state.undo = token ?? null;
+    if (!token) return null;
+    const record = {
+      workspace: pageSent,
+      category,
+      names: moved.names ?? [name],
+      was: moved.was,
+      now: moved.now,
+    };
+    definitionUndos.set(token, record);
+    return record;
+  }
+
+  function replaced(token: string): boolean {
+    if (state.undo === token) return false;
+    if (state.undo) {
+      state.message = 'Nothing undone: a newer change was saved first. Undo now takes it back.';
+    }
+    return true;
+  }
+
+  function refuseUnsaved(refusal: string, name: string): void {
+    state.message = '';
+    state.error = `${refusal}: ${name} has a change that is not saved. Fix or save it first.`;
+  }
+
+  function snapshot(draft: DefinitionDraft): DraftBase {
+    return { fields: { ...draft.fields }, extends: draft.extends };
+  }
+
+  // What was typed since `before` goes on top of the file as it now is.
+  function rebase(draft: DefinitionDraft, before: DraftBase, shown: KindShow | PresetShow): void {
+    const fields: Record<string, unknown> = { ...shown.file?.fields };
+    for (const key of Object.keys({ ...before.fields, ...draft.fields })) {
+      if (JSON.stringify(draft.fields[key]) === JSON.stringify(before.fields[key])) continue;
+      if (key in draft.fields) fields[key] = draft.fields[key];
+      else delete fields[key];
+    }
+    draft.fields = fields;
+    if (draft.extends === before.extends) draft.extends = shown.file?.extends ?? null;
+    draft.fileBody = shown.file?.body ?? '';
+    const inherited = 'preset' in shown ? shown.preset?.text : shown.kind?.contract;
+    if (!draft.dirtyBody) draft.body = draft.fileBody || (inherited ?? '');
+    if (!draft.dirtyRaw) draft.raw = shown.raw ?? '';
+  }
+
+  // Null when the definition is gone, or cannot be read.
+  async function showOf(
+    record: DefinitionUndo,
+    name: string,
+  ): Promise<KindShow | PresetShow | null> {
+    const method = record.category === 'presets' ? 'presets.show' : 'kinds.show';
+    try {
+      return await client!.request(method, { ...params(record.workspace), name });
+    } catch {
+      return null;
+    }
+  }
+
+  async function undoDefinition(token: string): Promise<void> {
+    const record = definitionUndos.get(token);
+    if (!client || !record || replaced(token) || locked()) return;
+    const held = record.names.flatMap((name) => {
+      const id = draftKey(record.workspace, record.category, name);
+      return id ? [{ name, id }] : [];
+    });
+    const unsaved = held.find(({ id }) => {
+      const draft = drafts.get(id);
+      return draft && draftDirty(draft);
+    });
+    if (unsaved) {
+      refuseUnsaved('Nothing undone', unsaved.name);
+      return;
+    }
+    const before = new Map<string, DraftBase>();
+    for (const { id } of held) {
+      const draft = drafts.get(id);
+      if (draft) before.set(id, snapshot(draft));
+    }
+    const method = record.category === 'presets' ? 'presets.undo' : 'kinds.undo';
+    try {
+      await client.request(method, { ...params(record.workspace), token });
+    } catch (error) {
+      await refused(error, record.workspace);
+      return;
+    }
+    definitionUndos.delete(token);
+    const { was, now } = record;
+    const backTo = (name: string) =>
+      name === now && was && record.names.includes(was) ? was : name;
+    const shows = new Map<string, KindShow | PresetShow | null>();
+    for (const name of new Set([...record.names.map(backTo), was])) {
+      if (name && name !== 'default') shows.set(name, await showOf(record, name));
+    }
+    // No request from here to the restored page: a key typed in between would read the undone file.
+    let parked = false;
+    for (const { name, id } of held) {
+      const draft = drafts.get(id);
+      if (!draft) continue;
+      const target = backTo(name);
+      const targetId = draftKey(record.workspace, record.category, target)!;
+      if (target !== name) {
+        drafts.delete(id);
+        draft.name = target;
+        drafts.set(targetId, draft);
+      }
+      const shown = shows.get(target);
+      const base = before.get(id) ?? snapshot(draft);
+      if (shown && ownFile(shown, record.workspace)) {
+        rebase(draft, base, shown);
+        continue;
+      }
+      draft.parked = base;
+      if (draftDirty(draft)) parked = true;
+      else drafts.delete(targetId);
+    }
+    epoch += 1;
+    if (state.undo === token) state.undo = null;
+    state.message = parked
+      ? `Undone. What you typed is kept for when you ${was === now ? 'customize it' : 'make it'} again.`
+      : 'Undone.';
+    state.error = null;
+    if (state.page === record.workspace && state.category === record.category) {
+      if (state.selected === now) state.selected = was;
+      state.definitionDraft = null;
+      state.showDiff = false;
+      // An older answer still on its way must not replace the restored file.
+      shownAsk += 1;
+      const shown = state.selected ? shows.get(state.selected) : null;
+      if (shown) adopt(shown);
+    }
+    await load();
+  }
+
+  function originalIsGlobal(): boolean {
+    const shown = state.category === 'presets' ? state.preset : state.kind;
+    return shown?.originalLayer === 'user';
+  }
+
   async function change(key: string, value: unknown): Promise<boolean> {
     if (locked() && !isInterfaceKey(key)) return false;
     if (isInterfaceKey(key)) {
@@ -633,9 +815,17 @@ export function createSettings(
     }
   }
 
-  async function undo(): Promise<void> {
-    const token = state.undo;
+  async function undo(offered?: string | null): Promise<void> {
+    const token = offered ?? state.undo;
     if (!token) return;
+    if (definitionUndos.has(token)) {
+      await flushDraft();
+      await enqueue(() => undoDefinition(token));
+      return;
+    }
+    // A save still on its way replaces the Undo once it lands.
+    await queued;
+    if (replaced(token)) return;
     const local = undos.get(token);
     if (local) {
       setInterface(device, local.key, local.value);
@@ -783,8 +973,12 @@ export function createSettings(
     if (locked() || !shownMatches()) return false;
     const shown = state.category === 'presets' ? state.preset : state.kind;
     if (!shown) return false;
+    return ownFile(shown, state.page);
+  }
+
+  function ownFile(shown: KindShow | PresetShow, page: string | null): boolean {
     const top = shown.chain[0];
-    return Boolean(top?.path) && top?.layer === layer();
+    return Boolean(top?.path) && top?.layer === (page ? 'workspace' : 'user');
   }
 
   return {
@@ -1083,14 +1277,12 @@ export function createSettings(
       await flushDraft();
       const method = state.category === 'presets' ? 'presets.customize' : 'kinds.customize';
       const pageSent = state.page;
+      const category = state.category;
+      const name = state.selected;
       try {
-        await client.request(method, {
-          ...params(),
-          name: state.selected,
-          layer: layer(),
-        });
+        const saved = await client.request(method, { ...params(), name, layer: layer() });
         epoch += 1;
-        state.undo = null;
+        offerUndo(saved.undo, pageSent, category, name);
         state.message = 'Your version is ready.';
         state.error = null;
         await load();
@@ -1113,9 +1305,12 @@ export function createSettings(
         .slice(0, 4)
         .padEnd(2, 'x');
       const pageSent = state.page;
+      const category = state.category;
+      const was = state.selected;
       try {
+        let saved;
         if (family === 'presets') {
-          await client.request('presets.save', {
+          saved = await client.request('presets.save', {
             ...params(),
             layer: layer(),
             name,
@@ -1123,7 +1318,7 @@ export function createSettings(
             body: '',
           });
         } else {
-          await client.request('kinds.save', {
+          saved = await client.request('kinds.save', {
             ...params(),
             layer: layer(),
             name,
@@ -1134,7 +1329,7 @@ export function createSettings(
         }
         state.selected = name;
         epoch += 1;
-        state.undo = null;
+        offerUndo(saved.undo, pageSent, category, name, { was, now: name });
         state.message = 'Saved.';
         state.error = null;
         await load();
@@ -1147,20 +1342,22 @@ export function createSettings(
       await flushDraft();
       const method = state.category === 'presets' ? 'presets.delete' : 'kinds.delete';
       const pageSent = state.page;
+      const category = state.category;
       try {
         const name = state.selected;
-        await client.request(method, { ...params(), name });
+        const removed = await client.request(method, { ...params(), name });
         const id = draftKey();
         if (id) drafts.delete(id);
         epoch += 1;
-        state.undo = null;
         state.message = 'Removed.';
         state.error = null;
+        const undone = offerUndo(removed.undo, pageSent, category, name);
         await load();
         const listed = state.category === 'presets' ? state.presets : state.kinds;
         if (!listed.some((item) => item.id === name)) {
           state.selected = state.category === 'agents' ? 'default' : (listed[0]?.id ?? null);
         }
+        if (undone) undone.now = state.selected;
         await loadShow();
       } catch (error) {
         await refused(error, pageSent);
@@ -1196,18 +1393,36 @@ export function createSettings(
       await flushDraft();
       const method = state.category === 'presets' ? 'presets.original' : 'kinds.original';
       const pageSent = state.page;
-      try {
-        await client.request(method, { ...params(), name: state.selected, choice });
-        epoch += 1;
-        state.undo = null;
-        state.message = choice === 'keep' ? 'Your text is kept.' : 'Back to the text of Rucher.';
-        state.error = null;
-        state.showDiff = false;
-        await load();
-      } catch (error) {
-        await refused(error, pageSent);
-      }
+      const category = state.category;
+      const name = state.selected;
+      const taken = originalIsGlobal() ? 'Back to the Global text.' : 'Back to the text of Rucher.';
+      // Queued, so that a save typed meanwhile waits for the answer.
+      await enqueue(async () => {
+        const id = draftKey(pageSent, category, name);
+        const held = id ? drafts.get(id) : undefined;
+        if (choice === 'take' && held && draftDirty(held)) {
+          refuseUnsaved('Nothing taken', name);
+          return;
+        }
+        const before = held && snapshot(held);
+        try {
+          const shown = await client!.request(method, { ...params(pageSent), name, choice });
+          const draft = id ? drafts.get(id) : undefined;
+          if (choice === 'take' && id && draft) {
+            rebase(draft, before ?? snapshot(draft), shown);
+          }
+          epoch += 1;
+          offerUndo(shown.undo, pageSent, category, name);
+          state.message = choice === 'keep' ? 'Your text is kept.' : taken;
+          state.error = null;
+          state.showDiff = false;
+          await load();
+        } catch (error) {
+          await refused(error, pageSent);
+        }
+      });
     },
+    originalIsGlobal,
     toggleDiff() {
       state.showDiff = !state.showDiff;
     },
@@ -1227,7 +1442,7 @@ export function createSettings(
       if (value === undefined || value === '') delete draft.fields[key];
       else draft.fields[key] = value;
       draft.dirtyFields = true;
-      await enqueue(() => saveFromDraft());
+      await saveTyped(draft);
     },
     async resetField(key) {
       await this.setField(key, undefined);
@@ -1257,6 +1472,7 @@ export function createSettings(
       const method = state.category === 'presets' ? 'presets.rename' : 'kinds.rename';
       const pageSent = state.page;
       const from = state.selected;
+      const category = state.category;
       try {
         const saved = await client.request(method, {
           ...params(),
@@ -1268,7 +1484,11 @@ export function createSettings(
         if (id) drafts.delete(id);
         state.selected = saved.name;
         epoch += 1;
-        state.undo = null;
+        offerUndo(saved.undo, pageSent, category, saved.name, {
+          was: from,
+          now: saved.name,
+          names: [from, saved.name],
+        });
         state.message = 'Saved.';
         state.error = null;
         await load();
@@ -1279,12 +1499,13 @@ export function createSettings(
   };
 
   async function saveFromDraft(
-    name = shownName(),
-    category = state.category,
-    page = state.page,
-    draft = ensureDraft(),
+    named: string | null,
+    category: SettingCategory,
+    page: string | null,
+    draft: DefinitionDraft,
   ): Promise<void> {
-    if (!draft || !name) return;
+    const name = draft.name ?? named;
+    if (!name || draft.parked) return;
     if (category === 'presets')
       await savePresetNow(draft.fields, draft.body, draft.extends, name, page);
     else await saveKindNow(draft.fields, draft.body, draft.extends, name, page);
@@ -1295,7 +1516,13 @@ export function createSettings(
     if (!draft) return;
     draft.body = body;
     draft.dirtyBody = body !== displayBody();
-    await enqueue(() => saveFromDraft());
+    await saveTyped(draft);
+  }
+
+  // Bound to what was typed in: an Undo ahead in the queue can move the selection.
+  function saveTyped(draft: DefinitionDraft): Promise<void> {
+    const { selected, category, page } = state;
+    return enqueue(() => saveFromDraft(selected, category, page, draft));
   }
 
   async function saveKindNow(
@@ -1331,7 +1558,7 @@ export function createSettings(
         state.error = checked.problems[0]!.message;
         return;
       }
-      await client.request('kinds.save', {
+      const saved = await client.request('kinds.save', {
         ...draft,
         ...(pageSent ? { workspace: pageSent } : {}),
       });
@@ -1345,7 +1572,7 @@ export function createSettings(
         }
       }
       epoch += 1;
-      state.undo = null;
+      offerUndo(saved.undo, pageSent, 'agents', name);
       state.message = 'Saved.';
       state.error = null;
       await load();
@@ -1388,7 +1615,7 @@ export function createSettings(
         state.error = checked.problems[0]!.message;
         return;
       }
-      await client.request('presets.save', {
+      const saved = await client.request('presets.save', {
         ...draft,
         ...(pageSent ? { workspace: pageSent } : {}),
       });
@@ -1402,7 +1629,7 @@ export function createSettings(
         }
       }
       epoch += 1;
-      state.undo = null;
+      offerUndo(saved.undo, pageSent, 'presets', name);
       state.message = 'Saved.';
       state.error = null;
       await load();
@@ -1431,7 +1658,7 @@ export function createSettings(
     if (!named && state.selected !== name) return;
     const method = category === 'presets' ? 'presets.save' : 'kinds.save';
     try {
-      await client.request(method, {
+      const saved = await client.request(method, {
         ...(pageSent ? { workspace: pageSent } : {}),
         layer: pageSent ? 'workspace' : 'user',
         name,
@@ -1442,7 +1669,7 @@ export function createSettings(
       const draft = draftOf(pageSent, category, name);
       if (draft && draft.raw === raw) draft.dirtyRaw = false;
       epoch += 1;
-      state.undo = null;
+      offerUndo(saved.undo, pageSent, category, name);
       state.message = 'Saved.';
       state.error = null;
       await load();

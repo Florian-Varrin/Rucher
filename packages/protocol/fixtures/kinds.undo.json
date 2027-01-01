@@ -1,0 +1,19 @@
+{
+  "method": "kinds.undo",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 200,
+    "method": "kinds.undo",
+    "params": {
+      "workspace": "shop",
+      "token": "5f0c8a2e-4d1b-4b7a-9c1e-2a6f3d9b8e10"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 200,
+    "result": {
+      "message": "Undone."
+    }
+  }
+}

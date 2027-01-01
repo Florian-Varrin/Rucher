@@ -144,6 +144,20 @@ function close(): void {
   void props.settings.hide();
 }
 
+// A field saves when the press takes its focus, which can replace the Undo before the click.
+let pressed: string | null = null;
+
+function pressUndo(): void {
+  pressed = props.settings.state.undo;
+}
+
+function clickUndo(event: MouseEvent): void {
+  // A repeat click would take back what the first one just kept.
+  if (event.detail > 1) return;
+  void props.settings.undo(pressed);
+  pressed = null;
+}
+
 function escape(): void {
   if (state.query) props.settings.setQuery('');
   else close();
@@ -444,7 +458,9 @@ function changedCount(id: SettingCategory): string {
           type="button"
           class="link"
           data-testid="settings-undo"
-          @click="settings.undo()"
+          @mousedown="pressUndo"
+          @keydown="pressed = null"
+          @click="clickUndo"
         >
           Undo
         </button>

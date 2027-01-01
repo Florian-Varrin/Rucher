@@ -458,7 +458,11 @@ function diffLines(): { text: string; add: boolean }[] {
 
     <div v-if="originalChanged" class="stale" data-testid="settings-original">
       <div>
-        <span class="strong">Rucher changed the original since you customized it.</span>
+        <span class="strong">{{
+          settings.originalIsGlobal()
+            ? 'The Global version changed since you customized it.'
+            : 'Rucher changed the original since you customized it.'
+        }}</span>
         Your text is still the one in use.
       </div>
       <div v-if="state.showDiff" class="diff">

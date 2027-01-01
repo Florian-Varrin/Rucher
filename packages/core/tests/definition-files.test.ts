@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { requireKind } from '@rucher/config';
@@ -12,6 +12,7 @@ import {
   customizeDefinition,
   customizePreset,
   definitions,
+  deleteDefinition,
   deletePreset,
   dropWorkspace,
   kindsListData,
@@ -25,6 +26,8 @@ import {
   renameWorkspace,
   saveDefinition,
   savePreset,
+  undoable,
+  undoDefinitionChange,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -342,6 +345,7 @@ test('a changed prompt is flagged when the original moves, and both choices sett
   writeKind(user, 'checker', REVIEWER.replace('Original contract.', 'Updated contract.'));
   expect(originalState(env, workspace, 'kinds', 'checker')).toEqual({
     originalChanged: true,
+    originalLayer: expect.any(String),
     differences: { before: 'Original contract.', after: 'Updated contract.' },
   });
   chooseOriginal(env, workspace, 'checker', 'keep');
@@ -419,6 +423,7 @@ test('a changed preset text is flagged, and Keep mine or Take the new one settle
   writePreset(user, 'study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
   expect(originalState(env, workspace, 'presets', 'study')).toEqual({
     originalChanged: true,
+    originalLayer: expect.any(String),
     differences: { before: 'First text.', after: 'Second text.' },
   });
   choosePresetOriginal(env, workspace, 'study', 'keep');
@@ -673,6 +678,7 @@ test('renaming a workspace moves the stored originals with it', () => {
   const store = loadWorkspace('store', env);
   expect(originalState(env, store, 'presets', 'study')).toEqual({
     originalChanged: true,
+    originalLayer: expect.any(String),
     differences: { before: 'First text.', after: 'Second text.' },
   });
   carnet.close();
@@ -840,4 +846,122 @@ test('a preset on a harness that is off says so', () => {
   expect(checkPresetDraft(env, workspace, draft).warnings).toEqual([
     'grok-build is off in Harnesses. Choose another one, or turn it on.',
   ]);
+});
+
+type Setup = ReturnType<typeof setup>;
+
+function filesOf({ env, workspace, user }: Setup): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const root of [user, workspace.definition, join(rucherPaths(env).state, 'originals')]) {
+    if (!existsSync(root)) continue;
+    for (const entry of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      const path = join(root, entry);
+      if (path.endsWith('.md')) found[path] = readFileSync(path, 'utf8');
+    }
+  }
+  return found;
+}
+
+test.each(['user', 'workspace'] as const)(
+  'every change of a type or a preset is undone file for file on the %s layer',
+  (layer) => {
+    const at = setup();
+    const { env, workspace } = at;
+    const below = layer === 'user' ? 'built-in' : 'user';
+    if (below === 'user') {
+      savePreset(env, workspace, {
+        layer: 'user',
+        name: 'study',
+        fields: { kind: 'research' },
+        body: 'First.',
+      });
+    }
+    const name = layer === 'user' ? 'feature' : 'study';
+    const draft = { layer, name, extends: name, fields: {}, body: 'Mine.' };
+    const undone = (family: 'kinds' | 'presets', change: () => unknown) => {
+      const before = filesOf(at);
+      const { undo } = undoable(workspace, family, change);
+      const after = filesOf(at);
+      expect(after).not.toEqual(before);
+      undoDefinitionChange(workspace, family, undo!);
+      expect(filesOf(at)).toEqual(before);
+      // Again, to leave the change in place for the next one.
+      change();
+      expect(filesOf(at)).toEqual(after);
+    };
+
+    undone('presets', () => customizePreset(env, workspace, { name, layer }));
+    undone('presets', () => savePreset(env, workspace, draft));
+    undone('presets', () =>
+      savePreset(env, workspace, draft, `---\nname: ${name}\nextends: ${name}\n---\nRaw.\n`),
+    );
+    // The stored original no longer matches the one below, as after an update.
+    const [original] = Object.keys(filesOf(at)).filter((path) =>
+      path.includes(join('originals', 'presets', layer)),
+    );
+    writeFileSync(original!, 'Older.');
+    undone('presets', () => choosePresetOriginal(env, workspace, name, 'keep'));
+    writeFileSync(original!, 'Older.');
+    undone('presets', () => choosePresetOriginal(env, workspace, name, 'take'));
+    undone('presets', () => deletePreset(env, workspace, name));
+
+    undone('kinds', () =>
+      saveDefinition(env, workspace, {
+        layer,
+        name: 'checker',
+        fields: CHECKER,
+        body: 'Check.',
+      }),
+    );
+    undone('kinds', () =>
+      renameDefinition(env, workspace, { name: 'checker', to: 'auditor', layer }),
+    );
+    undone('kinds', () => deleteDefinition(env, workspace, 'auditor'));
+  },
+);
+
+test('an undo is refused after an outside edit or a newer change, and leaves the files', () => {
+  const at = setup();
+  const { env, workspace } = at;
+  const save = (body: string) =>
+    undoable(workspace, 'kinds', () =>
+      saveDefinition(env, workspace, { layer: 'user', name: 'checker', fields: CHECKER, body }),
+    );
+  const first = save('One.');
+  const second = save('Two.');
+  save('One.');
+  expect(save('One.').undo).toBeNull();
+  const kept = filesOf(at);
+  expect(() => undoDefinitionChange(workspace, 'kinds', first.undo!)).toThrow(
+    /checker\.md changed since: nothing was undone/,
+  );
+  expect(() => undoDefinitionChange(workspace, 'kinds', second.undo!)).toThrow(/changed since/);
+  const last = save('Three.');
+  expect(() => undoDefinitionChange(null, 'kinds', last.undo!)).toThrow(/Nothing to undo/);
+  expect(() => undoDefinitionChange(workspace, 'presets', last.undo!)).toThrow(/Nothing to undo/);
+  writeFileSync(last.result.path, `${readFileSync(last.result.path, 'utf8')}By hand.\n`);
+  const edited = filesOf(at);
+  expect(edited).not.toEqual(kept);
+  expect(() => undoDefinitionChange(workspace, 'kinds', last.undo!)).toThrow(/changed since/);
+  expect(filesOf(at)).toEqual(edited);
+});
+
+test('a changed original is named by the layer that holds its text', () => {
+  const { env, workspace } = setup();
+  const name = 'feature';
+  customizePreset(env, null, { name, layer: 'user' });
+  savePreset(env, workspace, {
+    layer: 'workspace',
+    name,
+    extends: name,
+    fields: {},
+    body: 'Mine.',
+  });
+  const [original] = Object.keys(filesOf({ env, workspace, user: rucherPaths(env).config })).filter(
+    (path) => path.includes('originals'),
+  );
+  writeFileSync(original!, 'Older.');
+  expect(originalState(env, workspace, 'presets', name).originalLayer).toBe('built-in');
+  savePreset(env, null, { layer: 'user', name, extends: name, fields: {}, body: 'Global.' });
+  expect(originalState(env, workspace, 'presets', name).originalLayer).toBe('user');
 });
