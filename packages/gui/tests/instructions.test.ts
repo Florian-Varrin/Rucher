@@ -444,7 +444,7 @@ test('overlapping saves wait and write the latest draft', async () => {
   expect(settings.state.error).toBeNull();
 });
 
-test('delete is undoable with the typed draft, and rename retargets undo', async () => {
+test('delete is undoable with the typed draft, and rename clears undo', async () => {
   const { client, settings } = await openInstructions();
   settings.setDraft('Plan twice\n');
   expect(await settings.saveInstruction()).toBe(true);
@@ -457,10 +457,12 @@ test('delete is undoable with the typed draft, and rename retargets undo', async
 
   settings.setDraft('Renamed text\n');
   expect(await settings.saveInstruction()).toBe(true);
+  expect(settings.state.undo).toBeTruthy();
   await settings.renameInstruction('plan-b');
   expect(client.textOf(undefined, 'rules/plan.md')).toBeUndefined();
+  expect(settings.state.undo).toBeNull();
   await settings.undo();
-  expect(client.textOf(undefined, 'rules/plan-b.md')).toBe('Unsaved\n');
+  expect(client.textOf(undefined, 'rules/plan-b.md')).toBe('Renamed text\n');
   expect(client.textOf(undefined, 'rules/plan.md')).toBeUndefined();
 });
 
@@ -498,6 +500,43 @@ test('Settings closes when the draft cannot be saved, and Discard drops it', asy
   expect(settings.state.draft).toBe('Theirs\n');
   await settings.setCategory('general');
   expect(settings.state.category).toBe('general');
+});
+
+test('clicking the selected instruction reads the file again', async () => {
+  const { client, settings } = await openInstructions();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  client.failShow(true);
+  host.querySelector<HTMLElement>('[data-testid="frame-rules/plan.md"]')!.click();
+  await flush();
+  expect(settings.state.error).toBe('show failed');
+  expect(settings.state.selected).toBe('rules/plan.md');
+  client.failShow(false);
+  host.querySelector<HTMLElement>('[data-testid="frame-rules/plan.md"]')!.click();
+  await flush();
+  expect(settings.state.instruction?.text).toBe('Plan first\n');
+  expect(settings.state.draft).toBe('Plan first\n');
+  expect(settings.state.error).toBeNull();
+  app.unmount();
+});
+
+test('a successful re-read keeps a refused draft reason', async () => {
+  const { client, settings } = await openInstructions();
+  settings.setDraft('Mine\n');
+  client.handEdit(undefined, 'rules/plan.md', 'Theirs\n');
+  expect(await settings.saveInstruction()).toBe(false);
+  const refusal = settings.state.error;
+  expect(refusal).toBeTruthy();
+  client.failShow(true);
+  await settings.select('rules/plan.md');
+  expect(settings.state.error).toBe('show failed');
+  client.failShow(false);
+  await settings.select('rules/plan.md');
+  expect(settings.state.draft).toBe('Mine\n');
+  expect(settings.state.error).toBe(refusal);
 });
 
 test('the reason a draft was refused goes with the draft, and stays on its page', async () => {

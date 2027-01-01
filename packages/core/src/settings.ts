@@ -27,15 +27,15 @@ import {
   type SettingRow,
   SettingsListResultSchema,
   type HarnessLoginStatus,
+  type RunChoices,
 } from '@rucher/protocol';
 import { exists, lstat, readFile, realPath, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { createHash } from 'node:crypto';
 import { globalConfigProblem, keepValidGlobal, keepValidWorkspace } from './config-store.ts';
 import { configLevels, definitions, resolvedConfig } from './config.ts';
+import { type EditorCatalogue, editorRunChoices } from './editor-choices.ts';
 import { keySet, keyVariable, keysProblem, keysSet } from './keys.ts';
 import { loadWorkspace, workspaceFilePath } from './workspace/workspace.ts';
-
-type Page = { workspace?: string | undefined };
 
 interface CatalogRow {
   key: string;
@@ -652,7 +652,11 @@ export interface HarnessLive {
   login: Partial<Record<string, HarnessLoginStatus>>;
 }
 
-type PageLive = { workspace?: string | undefined; live?: HarnessLive | undefined };
+type PageLive = {
+  workspace?: string | undefined;
+  live?: HarnessLive | undefined;
+  catalogues?: Partial<Record<string, EditorCatalogue>> | undefined;
+};
 
 interface UndoRecord {
   path: string;
@@ -850,6 +854,7 @@ function valuesOf(
   env: NodeJS.ProcessEnv,
   workspace: string | undefined,
   row: CatalogRow,
+  catalogues: Partial<Record<string, EditorCatalogue>> = {},
 ): { value: unknown; label: string }[] | null {
   if (row.key === 'interface') return INTERFACES.map((value) => ({ value, label: value }));
   if (row.key === 'deliver.level' || row.key.endsWith('.level')) {
@@ -885,10 +890,7 @@ function valuesOf(
     ];
   }
   if (row.key === 'run.allowed') {
-    return HARNESS_IDS.map((harness) => ({
-      value: { harness },
-      label: harness,
-    }));
+    return allowedChoices(env, workspace, catalogues);
   }
   if (row.key === 'decide.model') {
     return withCurrent(
@@ -1099,29 +1101,158 @@ function sourceText(
   return 'Set here.';
 }
 
-function runChoices(env: NodeJS.ProcessEnv, workspace: string | undefined, kind: boolean) {
+function resolvedOrDefault(env: NodeJS.ProcessEnv, workspace: string | undefined) {
   const loaded = loadedWorkspace(env, workspace);
-  let resolved;
   try {
-    resolved = resolvedConfig(env, loaded, { strict: false });
+    return resolvedConfig(env, loaded, { strict: false });
   } catch {
-    resolved = resolveConfig();
+    return resolveConfig();
   }
-  return {
-    empty: {
-      harness: kind ? 'Same as default' : 'Harness default',
-      model: 'Default',
-      effort: 'Default effort',
-      start: null,
-    },
-    harnesses: HARNESS_IDS.map((id) => ({
-      id,
-      label: id === 'claude-code' ? 'Claude Code' : 'Grok Build',
-      off: resolved.values.get(`harness.${id}.enabled`) === false,
-      models: [],
-    })),
-    starts: null,
-  };
+}
+
+function harnessOff(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  harness: string,
+): boolean {
+  return resolvedOrDefault(env, workspace).values.get(`harness.${harness}.enabled`) === false;
+}
+
+function allowedHarness(item: unknown): string | null {
+  if (typeof item === 'string') return item.split('/')[0] || null;
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const harness = (item as { harness?: unknown }).harness;
+    return typeof harness === 'string' ? harness : null;
+  }
+  return null;
+}
+
+function refuseNewOffAllowed(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  next: unknown,
+): void {
+  if (!Array.isArray(next)) return;
+  const current = resolvedValue(env, workspace, 'run.allowed').value;
+  const kept = new Set((Array.isArray(current) ? current : []).map((item) => JSON.stringify(item)));
+  for (const item of next) {
+    if (kept.has(JSON.stringify(item))) continue;
+    const harness = allowedHarness(item);
+    if (harness && harnessOff(env, workspace, harness)) {
+      throw new RucherError('CONFIG_INVALID', `${harness} is off in Harnesses.`);
+    }
+  }
+}
+
+function refuseNewOffRun(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  key: string,
+  next: unknown,
+): void {
+  const harness = allowedHarness(next);
+  if (!harness || !harnessOff(env, workspace, harness)) return;
+  if (allowedHarness(resolvedValue(env, workspace, key).value) === harness) return;
+  throw new RucherError('CONFIG_INVALID', `${harness} is off in Harnesses.`);
+}
+
+function allowedLabel(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  harness: string,
+  model?: string,
+): string {
+  const name = model ? `${harness}/${model}` : harness;
+  return harnessOff(env, workspace, harness) ? `${name} (off)` : name;
+}
+
+function allowedChoices(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  catalogues: Partial<Record<string, EditorCatalogue>>,
+): { value: unknown; label: string }[] {
+  const chips: { value: unknown; label: string }[] = [];
+  for (const harness of runChoices(env, workspace, false, catalogues).harnesses) {
+    for (const model of harness.models) {
+      chips.push({
+        value: { harness: harness.id, model: model.id },
+        label: allowedLabel(env, workspace, harness.id, model.id),
+      });
+    }
+  }
+  const current = resolvedValue(env, workspace, 'run.allowed').value;
+  for (const item of Array.isArray(current) ? current : []) {
+    if (chips.some((chip) => JSON.stringify(chip.value) === JSON.stringify(item))) continue;
+    const harness = allowedHarness(item);
+    const model =
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? (item as { model?: unknown }).model
+        : undefined;
+    chips.push({
+      value: item,
+      label: harness
+        ? allowedLabel(env, workspace, harness, typeof model === 'string' ? model : undefined)
+        : typeof item === 'string'
+          ? item
+          : JSON.stringify(item),
+    });
+  }
+  return chips;
+}
+
+function keepCurrentRun(choices: RunChoices, value: unknown): RunChoices {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return choices;
+  const run = value as { harness?: unknown; model?: unknown; effort?: unknown };
+  if (typeof run.harness !== 'string' || typeof run.model !== 'string') return choices;
+  const harness = choices.harnesses.find((item) => item.id === run.harness);
+  if (!harness) return choices;
+  let model = harness.models.find((item) => item.id === run.model);
+  const effort =
+    typeof run.effort === 'string' && (EFFORTS as readonly string[]).includes(run.effort)
+      ? (run.effort as (typeof EFFORTS)[number])
+      : undefined;
+  if (!model) {
+    model = {
+      id: run.model,
+      label: run.model,
+      efforts: effort ? [effort] : [],
+    };
+    harness.models.push(model);
+  } else if (effort && !model.efforts.includes(effort)) {
+    model.efforts.push(effort);
+  }
+  return choices;
+}
+
+function runChoices(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  kind: boolean,
+  catalogues: Partial<Record<string, EditorCatalogue>> = {},
+): RunChoices {
+  try {
+    const choices = editorRunChoices(env, loadedWorkspace(env, workspace), catalogues, false);
+    choices.empty.start = null;
+    if (kind) choices.empty.harness = 'Same as default';
+    return choices;
+  } catch {
+    const resolved = resolvedOrDefault(env, workspace);
+    return {
+      empty: {
+        harness: kind ? 'Same as default' : 'Harness default',
+        model: 'Default',
+        effort: 'Default effort',
+        start: null,
+      },
+      harnesses: HARNESS_IDS.map((id) => ({
+        id,
+        label: id === 'claude-code' ? 'Claude Code' : 'Grok Build',
+        off: resolved.values.get(`harness.${id}.enabled`) === false,
+        models: [],
+      })),
+      starts: null,
+    };
+  }
 }
 
 function equivalentsRows(value: unknown): { from: string; to: string }[] {
@@ -1221,6 +1352,7 @@ function rowOf(
   workspace: string | undefined,
   row: CatalogRow,
   live?: HarnessLive,
+  catalogues: Partial<Record<string, EditorCatalogue>> = {},
 ): SettingRow {
   const page = workspace !== undefined;
   if (row.control === 'key' && row.keyId) {
@@ -1283,7 +1415,7 @@ function rowOf(
     category: row.category,
     group: row.group,
     control: row.control,
-    values: valuesOf(env, workspace, row),
+    values: valuesOf(env, workspace, row, catalogues),
     value: shown,
     source: (row.control === 'login' || row.control === 'env'
       ? { level: 'global', origin: 'key' }
@@ -1328,7 +1460,10 @@ function rowOf(
           ]
         : null),
     fixed: row.control === 'records' ? false : null,
-    choices: row.control === 'run' ? runChoices(env, workspace, row.key !== 'run.default') : null,
+    choices:
+      row.control === 'run'
+        ? keepCurrentRun(runChoices(env, workspace, row.key !== 'run.default', catalogues), shown)
+        : null,
     reading: null,
     sourceText:
       row.control === 'login' || row.control === 'env'
@@ -1396,7 +1531,9 @@ export function settingsList(env: NodeJS.ProcessEnv, params: PageLive) {
     global: workspace ? { path: globalPath, broken: globalBroken } : null,
     writable: !broken && !globalBroken,
     categories: CATEGORIES.filter((category) => (workspace ? category.workspace : category.global)),
-    settings: rowsFor(env, workspace).map((row) => rowOf(env, workspace, row, params.live)),
+    settings: rowsFor(env, workspace).map((row) =>
+      rowOf(env, workspace, row, params.live, params.catalogues),
+    ),
   };
   return SettingsListResultSchema.parse(result);
 }
@@ -1406,6 +1543,7 @@ function applyChange(
   workspace: string | undefined,
   key: string,
   value: unknown,
+  catalogues: Partial<Record<string, EditorCatalogue>> = {},
 ): { setting: SettingRow; undo: string; message: string } {
   refuseBroken(env, workspace);
   const row = findRow(env, workspace, key);
@@ -1413,6 +1551,8 @@ function applyChange(
   if (row.control === 'login' || row.control === 'env') {
     throw new RucherError('CONFIG_INVALID', `${key} is not a config setting`);
   }
+  if (key === 'run.allowed' && value !== REMOVE) refuseNewOffAllowed(env, workspace, value);
+  if (row.control === 'run' && value !== REMOVE) refuseNewOffRun(env, workspace, key, value);
   const file = fileOf(env, workspace);
   const before = liveText(file.path);
   const written = deliverWrite(env, workspace, row, value, before);
@@ -1437,7 +1577,7 @@ function applyChange(
     after: stamp(next),
   });
   return {
-    setting: rowOf(env, workspace, row),
+    setting: rowOf(env, workspace, row, undefined, catalogues),
     undo: token,
     message:
       value === REMOVE
@@ -1452,24 +1592,30 @@ function applyChange(
 
 export function settingsSet(
   env: NodeJS.ProcessEnv,
-  params: Page & { key: string; value: unknown },
+  params: PageLive & { key: string; value: unknown },
 ) {
   const row = findRow(env, params.workspace, params.key);
-  return applyChange(env, params.workspace, params.key, parseValue(row, params.value));
+  return applyChange(
+    env,
+    params.workspace,
+    params.key,
+    parseValue(row, params.value),
+    params.catalogues,
+  );
 }
 
-export function settingsReset(env: NodeJS.ProcessEnv, params: Page & { key: string }) {
+export function settingsReset(env: NodeJS.ProcessEnv, params: PageLive & { key: string }) {
   const row = findRow(env, params.workspace, params.key);
   if (row.control === 'key' && row.keyId) {
     refuseBroken(env, params.workspace);
     keysSet(env, { id: row.keyId, value: '' });
     return {
-      setting: rowOf(env, params.workspace, row),
+      setting: rowOf(env, params.workspace, row, params.live, params.catalogues),
       undo: null,
       message: 'Key removed.',
     };
   }
-  return applyChange(env, params.workspace, params.key, REMOVE);
+  return applyChange(env, params.workspace, params.key, REMOVE, params.catalogues);
 }
 
 function pageDeliver(text: string): Record<string, unknown> {
@@ -1566,7 +1712,7 @@ function deliverWrite(
   return { path: ['deliver'], value: own };
 }
 
-export function settingsUndo(env: NodeJS.ProcessEnv, params: Page & { token: string }) {
+export function settingsUndo(env: NodeJS.ProcessEnv, params: PageLive & { token: string }) {
   const record = undos.get(params.token);
   if (!record) throw new RucherError('CONFIG_INVALID', 'Nothing to undo');
   if (record.workspace !== (params.workspace ?? null)) {
@@ -1590,7 +1736,7 @@ export function settingsUndo(env: NodeJS.ProcessEnv, params: Page & { token: str
   else keepValidGlobal(env, written);
   undos.delete(params.token);
   return {
-    setting: rowOf(env, params.workspace, row),
+    setting: rowOf(env, params.workspace, row, params.live, params.catalogues),
     undo: null,
     message: 'Undone.',
   };

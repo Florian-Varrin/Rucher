@@ -188,16 +188,23 @@ function flip(): void {
   void write(props.row.value !== true);
 }
 
-function toggleChip(value: unknown): void {
+function toggleChip(choice: { value: unknown; label: string }): void {
   if (blocked.value) return;
   const current = chips.value;
-  const same = (item: unknown) => JSON.stringify(item) === JSON.stringify(value);
-  const next = current.some(same) ? current.filter((item) => !same(item)) : [...current, value];
+  const same = (item: unknown) => JSON.stringify(item) === JSON.stringify(choice.value);
+  if (!current.some(same) && chipOff(choice)) return;
+  const next = current.some(same)
+    ? current.filter((item) => !same(item))
+    : [...current, choice.value];
   void write(next);
 }
 
 function chipOn(value: unknown): boolean {
   return chips.value.some((item) => JSON.stringify(item) === JSON.stringify(value));
+}
+
+function chipOff(choice: { label: string }): boolean {
+  return choice.label.endsWith(' (off)');
 }
 
 function setHarness(event: Event): void {
@@ -222,6 +229,15 @@ function setEffort(event: Event): void {
     model: run.value.model,
     effort: (select.value || undefined) as SettingRun['effort'],
   });
+}
+
+function effortChoices(): string[] {
+  const listed =
+    props.row.choices?.harnesses
+      .find((item) => item.id === run.value.harness)
+      ?.models.find((item) => item.id === run.value.model)?.efforts ?? [];
+  const current = run.value.effort;
+  return current && !listed.includes(current) ? [...listed, current] : listed;
 }
 
 function addRecord(): void {
@@ -373,13 +389,7 @@ function removeKey(): void {
           @change="setEffort"
         >
           <option value="">{{ row.choices?.empty.effort }}</option>
-          <option
-            v-for="effort in row.choices?.harnesses
-              .find((item) => item.id === run.harness)
-              ?.models.find((item) => item.id === run.model)?.efforts ?? []"
-            :key="effort"
-            :value="effort"
-          >
+          <option v-for="effort in effortChoices()" :key="effort" :value="effort">
             {{ effort }}
           </option>
         </select>
@@ -391,9 +401,9 @@ function removeKey(): void {
           :key="JSON.stringify(choice.value)"
           type="button"
           :aria-pressed="chipOn(choice.value)"
-          :disabled="blocked"
+          :disabled="blocked || (chipOff(choice) && !chipOn(choice.value))"
           :class="{ on: chipOn(choice.value) }"
-          @click="toggleChip(choice.value)"
+          @click="toggleChip(choice)"
         >
           {{ choice.label }}
         </button>

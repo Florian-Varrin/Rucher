@@ -1562,6 +1562,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
   }
 
+  const catalogues = () =>
+    Object.fromEntries(
+      runners.harnesses().map((harness) => [
+        harness.id,
+        {
+          models: harness.models,
+          efforts: (model: string) =>
+            harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
+        },
+      ]),
+    ) as Partial<Record<string, EditorCatalogue>>;
+
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
       connection.client = params.client;
@@ -2586,21 +2598,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         await readHarnessLive();
         return lastHarnessLive;
       },
+      catalogues,
     ),
-    ...presetHandlers(
-      env,
-      () =>
-        Object.fromEntries(
-          runners.harnesses().map((harness) => [
-            harness.id,
-            {
-              models: harness.models,
-              efforts: (model: string) =>
-                harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
-            },
-          ]),
-        ) as Partial<Record<string, EditorCatalogue>>,
-    ),
+    ...presetHandlers(env, catalogues),
     ...instructionHandlers(env, (workspace) =>
       broadcast('instructions.changed', { workspace }, true),
     ),

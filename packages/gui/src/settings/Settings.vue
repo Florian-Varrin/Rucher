@@ -411,7 +411,16 @@ function changedCount(id: SettingCategory): string {
           <DefinitionEditor
             v-else-if="state.category === 'agents' || state.category === 'presets'"
             :settings="settings"
-          />
+          >
+            <SettingRow
+              v-for="row in frameRows"
+              :key="row.key"
+              :row="row"
+              :settings="settings"
+              :disabled="settings.locked()"
+              @reset="settings.reset(row.key)"
+            />
+          </DefinitionEditor>
           <InstructionsPane v-else-if="state.category === 'instructions'" :settings="settings" />
           <p v-else class="muted">
             The editor for this item comes later. The list is here so it can be reached.

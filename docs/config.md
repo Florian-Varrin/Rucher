@@ -28,8 +28,8 @@ A write from the settings screen changes only its key and keeps the rest of the 
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.
   - `run.effort` sets the effort of every agent whose entry names none.
-  - `run.allowed` lists the models a job owner may pick when nothing else names a run. Empty by default: the kind's default is used.
-  - Harnesses: `claude-code` and `grok-build`. A harness turned off in the global config is offered nowhere. When `ANTHROPIC_API_KEY` is set, the Harnesses page names that variable: it replaces the Claude subscription.
+  - `run.allowed` lists the models a job owner may pick when nothing else names a run. Empty by default: the kind's default is used. The Settings page offers one chip per catalogue model, labelled `harness/model`. A harness that is off is marked `(off)` and cannot be added; an entry already in the list stays removable, including one the catalogue no longer knows.
+  - Harnesses: `claude-code` and `grok-build`. A harness turned off in the global config is offered nowhere. A run row cannot be switched to a harness that is off; a row already on that harness can still change its model or effort. When `ANTHROPIC_API_KEY` is set, the Harnesses page names that variable: it replaces the Claude subscription.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "permissions", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
 - **`deliver`:** how far an isolated agent's code goes, as a level (`isolated`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.

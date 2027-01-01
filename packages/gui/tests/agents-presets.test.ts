@@ -795,3 +795,269 @@ test(
     }, LONG);
   },
 );
+
+test('a type page shows its run and deliver rows', async () => {
+  const page = structuredClone(settingsListGlobal.response.result as Page);
+  const run = structuredClone(page.settings.find((row) => row.key === 'run.review')!);
+  run.key = 'run.plan';
+  run.item = 'plan';
+  run.label = 'Plan';
+  const list = structuredClone(page.settings.find((row) => row.key === 'run.effort')!);
+  page.settings.push(
+    run,
+    {
+      ...list,
+      key: 'deliver.kinds.plan.level',
+      item: 'plan',
+      label: 'How far the code goes',
+      values: [
+        { value: 'apply', label: 'apply' },
+        { value: 'commit', label: 'commit' },
+      ],
+      value: 'apply',
+      default: 'apply',
+      inherited: 'apply',
+    },
+    {
+      ...list,
+      key: 'deliver.kinds.plan.target',
+      item: 'plan',
+      label: 'Where the code goes',
+      values: [
+        { value: 'main', label: 'main' },
+        { value: 'own', label: 'own' },
+      ],
+      value: 'main',
+      default: 'main',
+      inherited: 'main',
+    },
+  );
+  const base = fakeClient();
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') return structuredClone(page);
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setCategory('agents');
+  await settings.load();
+  await flush();
+  host.querySelector<HTMLElement>('[data-testid="frame-plan"]')!.click();
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-setting="run.plan"]')).toBeTruthy();
+    expect(host.querySelector('[data-setting="deliver.kinds.plan.level"]')).toBeTruthy();
+    expect(host.querySelector('[data-setting="deliver.kinds.plan.target"]')).toBeTruthy();
+  }, LONG);
+});
+
+test('a run row shows an effort set without a model', async () => {
+  const page = structuredClone(settingsListGlobal.response.result as Page);
+  const run = page.settings.find((row) => row.key === 'run.default')!;
+  run.value = { harness: 'claude-code', effort: 'high' };
+  const base = fakeClient();
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') return structuredClone(page);
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setCategory('agents');
+  await settings.load();
+  await flush();
+  const effort = host.querySelector<HTMLSelectElement>(
+    '[data-testid="run-run.default"] select[aria-label="Default effort"]',
+  )!;
+  expect([...effort.options].map((option) => option.value)).toContain('high');
+  expect(effort.value).toBe('high');
+});
+
+test('a harness that is off is marked in run.allowed and cannot be added', async () => {
+  const page = structuredClone(settingsListGlobal.response.result as Page);
+  const allowed = page.settings.find((row) => row.key === 'run.allowed')!;
+  allowed.value = [{ harness: 'grok-build', model: 'grok-4.7' }];
+  const writes: unknown[] = [];
+  const base = fakeClient();
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') return structuredClone(page);
+      if (method === 'settings.set') {
+        writes.push(params.value);
+        allowed.value = params.value;
+        return {
+          setting: structuredClone(allowed),
+          undo: 'run.allowed:1',
+          message: 'Saved to config.json.',
+        };
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setCategory('agents');
+  await settings.load();
+  await flush();
+  const chips = [
+    ...host.querySelectorAll<HTMLButtonElement>('[data-testid="chips-run.allowed"] button'),
+  ];
+  const off = chips.find((chip) => chip.textContent?.includes('(off)'))!;
+  expect(off).toBeTruthy();
+  expect(off.disabled).toBe(false);
+  off.click();
+  await vi.waitFor(() => expect(writes).toEqual([[]]), LONG);
+  await settings.load();
+  await flush();
+  const again = [
+    ...host.querySelectorAll<HTMLButtonElement>('[data-testid="chips-run.allowed"] button'),
+  ].find((chip) => chip.textContent?.includes('(off)'))!;
+  expect(again.disabled).toBe(true);
+  again.click();
+  await flush();
+  expect(writes).toEqual([[]]);
+});
+
+function mixedClient() {
+  const page = structuredClone(settingsListGlobal.response.result as Page);
+  const kind = structuredClone(kindsShow.response.result as KindShow);
+  kind.kind = { ...kind.kind!, layer: 'user' };
+  kind.path = '/home/dev/.config/rucher/kinds/plan.md';
+  kind.chain = [{ name: 'plan', layer: 'user', path: kind.path }];
+  kind.file = { extends: null, fields: { abbr: 'pl' }, body: 'Plan text.' };
+  kind.raw = '---\nname: plan\n---\nPlan text.\n';
+  let instruction = 'Plan first\n';
+  let revision = '1';
+  const saved: { name: string; body: string }[] = [];
+  const client = {
+    saved,
+    textOf: () => instruction,
+    isClosed: false,
+    close() {},
+    onClose() {},
+    on() {
+      return () => {};
+    },
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.list') return structuredClone(page);
+      if (method === 'kinds.list') {
+        return { defaults: {}, kinds: [{ name: 'plan', layer: 'user', abbr: 'pl' }] };
+      }
+      if (method === 'presets.list') return { presets: [], problems: [], warnings: [] };
+      if (method === 'instructions.list') {
+        return {
+          files: [
+            {
+              id: 'rules/plan.md',
+              path: '/tmp/rules/plan.md',
+              label: 'plan',
+              editable: true,
+              group: 'Rules for every agent',
+              note: 'Global',
+              exists: true,
+            },
+          ],
+        };
+      }
+      if (method === 'instructions.show') {
+        return {
+          id: 'rules/plan.md',
+          path: '/tmp/rules/plan.md',
+          label: 'plan',
+          editable: true,
+          group: 'Rules for every agent',
+          note: 'Global',
+          exists: true,
+          text: instruction,
+          revision,
+        };
+      }
+      if (method === 'instructions.save') {
+        instruction = String(params.text);
+        revision = `${revision}+`;
+        return { path: '/tmp/rules/plan.md', revision };
+      }
+      if (method === 'kinds.show') return structuredClone(kind);
+      if (method === 'kinds.check') {
+        return { problems: [], resolved: null, sources: null, preview: '', warnings: [] };
+      }
+      if (method === 'kinds.save') {
+        const body = typeof params.body === 'string' ? params.body : '';
+        saved.push({ name: String(params.name), body });
+        if (kind.file) kind.file = { ...kind.file, body };
+        return {
+          name: String(params.name),
+          layer: 'user',
+          path: kind.path,
+          created: false,
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  return client as unknown as Client & typeof client;
+}
+
+test('saving a type drops the Undo of an instruction', async () => {
+  const client = mixedClient();
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  await settings.setCategory('instructions');
+  settings.setDraft('Plan twice\n');
+  expect(await settings.saveInstruction()).toBe(true);
+  expect(settings.state.undo).toBeTruthy();
+  await settings.setCategory('agents');
+  await settings.select('plan');
+  await settings.setField('abbr', 'zz');
+  expect(settings.state.message).toBe('Saved.');
+  expect(settings.state.undo).toBeNull();
+  await settings.undo();
+  expect(client.textOf()).toBe('Plan twice\n');
+});
+
+test('undo of an instruction from Agents leaves the type and the typed prompt', async () => {
+  const client = mixedClient();
+  const settings = createSettings(device());
+  settings.attach(client);
+  const host = document.createElement('div');
+  document.body.append(host);
+  createApp(Settings, { settings, pages: ['shop'] }).mount(host);
+  await settings.show();
+  await settings.setCategory('instructions');
+  settings.setDraft('Plan twice\n');
+  expect(await settings.saveInstruction()).toBe(true);
+  await settings.setCategory('agents');
+  await settings.select('plan');
+  await flush();
+  const prompt = host.querySelector<HTMLTextAreaElement>('[data-testid="settings-prompt"]')!;
+  prompt.value = 'Typed prompt.';
+  prompt.dispatchEvent(new Event('input'));
+  await settings.undo();
+  await flush();
+  expect(settings.state.selected).toBe('plan');
+  expect(settings.state.category).toBe('agents');
+  expect(host.querySelector<HTMLTextAreaElement>('[data-testid="settings-prompt"]')!.value).toBe(
+    'Typed prompt.',
+  );
+  expect(client.textOf()).toBe('Plan first\n');
+  await settings.hide();
+  expect(client.saved.at(-1)).toMatchObject({ name: 'plan', body: 'Typed prompt.' });
+});

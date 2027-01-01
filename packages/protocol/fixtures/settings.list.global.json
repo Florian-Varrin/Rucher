@@ -344,7 +344,7 @@
                 "harness": "grok-build",
                 "model": "grok-4.7"
               },
-              "label": "grok-build/grok-4.7"
+              "label": "grok-build/grok-4.7 (off)"
             }
           ],
           "version": null,

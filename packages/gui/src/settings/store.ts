@@ -184,6 +184,7 @@ export function createSettings(
   let epoch = 0;
   let shownAsk = 0;
   let refuseHold = 0;
+  let showFailed = false;
   let shownPage: string | null | undefined;
   let queued: Promise<void> = Promise.resolve();
   const drafts = new Map<string, DefinitionDraft>();
@@ -335,13 +336,18 @@ export function createSettings(
             ? { text: shown.text, revision: shown.revision }
             : null;
         rememberDraft();
+        if (showFailed) state.error = heldRefusal();
+        showFailed = false;
         return;
       }
       state.instruction = shown;
       state.instructionPage = workspace;
       state.draft = shown.text;
       state.disk = null;
+      if (showFailed) state.error = heldRefusal();
+      showFailed = false;
     } catch (error) {
+      showFailed = true;
       state.error = (error as Error).message;
     }
   }
@@ -651,7 +657,7 @@ export function createSettings(
         state.undo = null;
         state.message = 'Undone.';
         if (state.page === instruction.workspace) {
-          state.selected = instruction.id;
+          if (state.category === 'instructions') state.selected = instruction.id;
           await loadFrames();
         }
       } catch (error) {
@@ -796,6 +802,9 @@ export function createSettings(
         void loadFrames();
       });
       next.on('harness.login', () => {
+        if (state.open) void load();
+      });
+      next.on('harnesses.changed', () => {
         if (state.open) void load();
       });
     },
@@ -986,10 +995,7 @@ export function createSettings(
           id: file.id,
           to: `rules/${trimmed}.md`,
         });
-        if (state.undo) {
-          const held = instructionUndos.get(state.undo);
-          if (held?.id === file.id) held.id = saved.id;
-        }
+        state.undo = null;
         instructionDrafts.delete(instructionKey(null, file.id));
         state.selected = saved.id;
         state.message = `Renamed to ${saved.path}.`;
@@ -1059,8 +1065,8 @@ export function createSettings(
     locked,
     frame: () => !state.query.trim() && EDITORS.includes(state.category),
     async select(id) {
-      if (state.category === 'instructions' && id !== state.selected) {
-        if (!(await leaveInstruction())) return;
+      if (state.category === 'instructions') {
+        if (id !== state.selected && !(await leaveInstruction())) return;
         state.selected = id;
         await showInstruction();
         return;
@@ -1084,6 +1090,7 @@ export function createSettings(
           layer: layer(),
         });
         epoch += 1;
+        state.undo = null;
         state.message = 'Your version is ready.';
         state.error = null;
         await load();
@@ -1127,6 +1134,7 @@ export function createSettings(
         }
         state.selected = name;
         epoch += 1;
+        state.undo = null;
         state.message = 'Saved.';
         state.error = null;
         await load();
@@ -1145,6 +1153,7 @@ export function createSettings(
         const id = draftKey();
         if (id) drafts.delete(id);
         epoch += 1;
+        state.undo = null;
         state.message = 'Removed.';
         state.error = null;
         await load();
@@ -1190,6 +1199,7 @@ export function createSettings(
       try {
         await client.request(method, { ...params(), name: state.selected, choice });
         epoch += 1;
+        state.undo = null;
         state.message = choice === 'keep' ? 'Your text is kept.' : 'Back to the text of Rucher.';
         state.error = null;
         state.showDiff = false;
@@ -1258,6 +1268,7 @@ export function createSettings(
         if (id) drafts.delete(id);
         state.selected = saved.name;
         epoch += 1;
+        state.undo = null;
         state.message = 'Saved.';
         state.error = null;
         await load();
@@ -1334,6 +1345,7 @@ export function createSettings(
         }
       }
       epoch += 1;
+      state.undo = null;
       state.message = 'Saved.';
       state.error = null;
       await load();
@@ -1390,6 +1402,7 @@ export function createSettings(
         }
       }
       epoch += 1;
+      state.undo = null;
       state.message = 'Saved.';
       state.error = null;
       await load();
@@ -1429,6 +1442,7 @@ export function createSettings(
       const draft = draftOf(pageSent, category, name);
       if (draft && draft.raw === raw) draft.dirtyRaw = false;
       epoch += 1;
+      state.undo = null;
       state.message = 'Saved.';
       state.error = null;
       await load();
