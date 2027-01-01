@@ -189,6 +189,17 @@ test('a copy of the built-in text is not warned about', () => {
   expect(replaced(load())).toEqual([]);
 });
 
+test('a built-in name with no text at all is warned about', () => {
+  const { preset, load } = setup();
+  preset('feature', '---\nkind: plan\n---\n');
+  const dropped = [expect.stringMatching(/^feature user text: has none, so the built-in text/)];
+  expect(replaced(load())).toEqual(dropped);
+  preset('bare', '---\nkind: plan\n---\n');
+  preset('feature', '---\nextends: bare\n---\n');
+  expect(load().problems).toEqual([]);
+  expect(replaced(load())).toEqual(dropped);
+});
+
 test('keys alone, or another name, replace no built-in text', () => {
   const { preset, shared, load } = setup();
   preset('feature', '---\nextends: feature\nrun: { model: opus }\n---\n');

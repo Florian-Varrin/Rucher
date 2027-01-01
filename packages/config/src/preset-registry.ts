@@ -42,6 +42,8 @@ export type PresetWarning = LayerProblem & {
 const TEXT_REPLACED =
   'replaces the built-in text and its final verify step: ask for a verify step in yours if you want one';
 
+const TEXT_DROPPED = 'has none, so the built-in text and its final verify step are gone';
+
 /** Slash command names, each with what holds it. */
 export interface PresetCommandNames {
   /** No preset resolves under one of these. */
@@ -157,9 +159,10 @@ export function loadPresets(
     }
     const source = textSource(resolved);
     const builtIn = builtIns.get(name);
-    if (builtIn !== undefined && source && source.body.trim() !== builtIn) {
-      const { layer, path } = source;
-      found.push({ about: 'text', name, layer, path, message: `text: ${TEXT_REPLACED}` });
+    if (builtIn !== undefined && source?.body.trim() !== builtIn) {
+      const { layer, path } = source ?? resolved;
+      const message = `text: ${source ? TEXT_REPLACED : TEXT_DROPPED}`;
+      found.push({ about: 'text', name, layer, path, message });
     }
     return found;
   });
