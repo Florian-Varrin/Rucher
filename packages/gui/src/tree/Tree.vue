@@ -197,13 +197,13 @@ function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
   void act(run);
 }
 
-const renaming = ref<{ session: string; name: string; busy: boolean } | null>(null);
+const renaming = ref<{ session: string; name: string } | null>(null);
 
 const rowOf = (session: string) =>
   root.value?.querySelector<HTMLElement>(`[data-session="${session}"]`);
 
 function startRename(session: TreeSession): void {
-  renaming.value = { session: session.id, name: session.name, busy: false };
+  renaming.value = { session: session.id, name: session.name };
   void nextTick(() => {
     const input = rowOf(session.id)?.querySelector('input');
     input?.focus();
@@ -245,25 +245,16 @@ onUpdated(() => {
 
 // Only a focus the user takes elsewhere in the app gives the edit up, not another window.
 function renameBlur(): void {
-  if (patching || renaming.value?.busy || !document.hasFocus()) return;
+  if (patching || !document.hasFocus()) return;
   endRename(false);
 }
 
-async function rename(session: TreeSession): Promise<void> {
+function rename(session: TreeSession): void {
   const current = renaming.value;
-  if (!current || current.busy) return;
+  if (!current) return;
   const name = current.name.trim();
-  if (!name || name === session.name) return endRename(true);
-  current.busy = true;
-  try {
-    await props.desk.renameSession(session.id, name);
-    if (renaming.value?.session !== session.id) return;
-    const field = renameField();
-    endRename(document.activeElement === field || document.activeElement === document.body);
-  } catch (error) {
-    state.error = (error as Error).message;
-    current.busy = false;
-  }
+  endRename(true);
+  if (name && name !== session.name) void act(() => props.desk.renameSession(session.id, name));
 }
 
 function menuItem(session: TreeSession, action: SessionAction): MenuItem {
@@ -421,7 +412,7 @@ function isSelected(session: string): boolean {
 
 // A past session with nothing going on takes one line.
 function isShort(session: TreeSession, level: 1 | 2): boolean {
-  return level === 2 && !session.settling && rowState(session).tone === 'idle';
+  return level === 2 && !session.settling && !session.saying && rowState(session).tone === 'idle';
 }
 
 function selectSession(session: TreeSession): void {
@@ -650,7 +641,7 @@ function key(
             :aria-level="entry.level"
             :class="{ indented: entry.level === 2 }"
             :aria-selected="isSelected(session.id)"
-            :aria-label="`Session ${session.name}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
+            :aria-label="`Session ${session.name}, ${session.saying ?? rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
             :tabindex="tabIndex(session.id, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
             :data-session="session.id"
@@ -675,7 +666,6 @@ function key(
                   class="rename"
                   aria-label="Session name"
                   data-testid="tree-rename"
-                  :readonly="renaming.busy"
                   @click.stop
                   @keydown.enter.exact.prevent="rename(session)"
                   @keydown.esc.stop.prevent="endRename(true)"
@@ -746,7 +736,7 @@ function key(
                 <span
                   class="name"
                   :data-testid="session.waiting > 0 ? 'tree-waiting' : 'tree-state'"
-                  >{{ rowState(session).text }}</span
+                  >{{ session.saying ?? rowState(session).text }}</span
                 >
                 <span class="time" data-testid="tree-time">{{
                   timeLabel(session.lastActiveAt, now)

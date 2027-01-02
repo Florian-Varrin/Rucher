@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
 import { type JobStepView, type Level, LEVEL_WORDS, LEVELS } from '@rucher/protocol';
 import { graphOf } from '../src/modal/graph.ts';
+import { fakeEarly } from './fake-early.ts';
 import { createPlanView, type Load, type StepFields, type StepLoad } from '../src/modal/plan.ts';
 import PlanGraph from '../src/modal/PlanGraph.vue';
 import { createModal } from '../src/modal/store.ts';
@@ -99,12 +100,12 @@ function desk(stepEdit: { refused?: string } | undefined) {
     const versions = [{ n: 1, author: 'agent', at: '' }];
     return { version: 1, author: 'agent', content: 'text', frozen: false, stepEdit, versions };
   }) as never;
-  return { request, sent };
+  return { request, sent, early: fakeEarly() };
 }
 
 test('a load is written as a word through plan.setStep', async () => {
   const { request, sent } = desk({});
-  const plan = createPlanView({ request }, createModal(storage), 's1', 'cart');
+  const plan = createPlanView({ request, early: fakeEarly() }, createModal(storage), 's1', 'cart');
   await plan.load();
   await plan.choose('s1');
   expect(plan.state.load).toEqual({ step: 's1', ...LOAD });

@@ -10,7 +10,14 @@ import type {
 import { later } from '../chat/seen.ts';
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
-import { type EarlyState, hasLeft } from '../desk/early.ts';
+import {
+  type EarlyState,
+  earlyValue,
+  earlyWords,
+  hasLeft,
+  sessionSubject,
+  type SessionChange,
+} from '../desk/early.ts';
 import { entriesOf } from '../desk/jobs.ts';
 import { computed, type ComputedRef, isReactive } from 'vue';
 
@@ -33,6 +40,10 @@ export interface TreeSession {
   waiting: number;
   // Its last item is on its way: what it does now is not known before the next read.
   settling?: true;
+  // What a change on its way says of the row.
+  saying?: string;
+  // Hidden, as far as the gesture goes: it has no row unless selected.
+  left?: true;
   // What waits, in the server's order.
   pending: PendingItem[];
   // What agents that ask nothing still take.
@@ -62,6 +73,26 @@ export function treeOf(state: Listed): TreeWorkspace[] {
   let tree = trees.get(state);
   if (!tree) trees.set(state, (tree = computed(() => buildTree(state))));
   return tree.value;
+}
+
+// A gesture on the session, shown before the server says what it made of it.
+function withChange(early: EarlyState | undefined, session: TreeSession): TreeSession {
+  if (!early) return session;
+  const at = (what: SessionChange): string => sessionSubject(session.id, what);
+  const pinned = earlyValue(early, at('pin')) as boolean | undefined;
+  const name = earlyValue(early, at('name')) as string | undefined;
+  const saying = (['pin', 'name', 'done', 'hide'] as const)
+    .map((what) => earlyWords(early[at(what)]))
+    .find((words) => words !== null);
+  const left = hasLeft(early, at('hide'));
+  if (pinned === undefined && name === undefined && !saying && !left) return session;
+  return {
+    ...session,
+    ...(pinned === undefined ? {} : { pinned }),
+    ...(name === undefined ? {} : { name }),
+    ...(saying ? { saying } : {}),
+    ...(left ? { left } : {}),
+  };
 }
 
 function withEarly(early: EarlyState | undefined, session: TreeSession): TreeSession {
@@ -104,7 +135,7 @@ function buildTree(state: Listed): TreeWorkspace[] {
   const add = (workspace: string, session: TreeSession) => {
     if (!order.includes(workspace)) order.push(workspace);
     const list = byWorkspace.get(workspace) ?? [];
-    list.push(withEarly(state.early, session));
+    list.push(withChange(state.early, withEarly(state.early, session)));
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();
@@ -283,6 +314,7 @@ export function groupSessions(
 ): SessionGroups {
   const needle = filter.trim().toLowerCase();
   const matches = (session: TreeSession) =>
+    (!session.left || session.id === selected) &&
     (!needle || session.name.toLowerCase().includes(needle)) &&
     (show === 'all' ||
       rowState(session).tone === show ||

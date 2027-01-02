@@ -19,7 +19,17 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
-import { createEarly, type EarlyEffects, type EarlyState, NOT_CONNECTED } from './early.ts';
+import {
+  createEarly,
+  type EarlyEffects,
+  type EarlyState,
+  earlyValue,
+  type Effect,
+  hasLeft,
+  NOT_CONNECTED,
+  type SessionChange,
+  sessionSubject,
+} from './early.ts';
 import { type Applies, type AppliesState, createApplies } from './applies.ts';
 import { createJobDone, emptyJobDone, type JobDone, type JobDoneState } from './job-done.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
@@ -598,13 +608,40 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     await connect();
   }
 
+  // Shows the change of a session at once; it throws when the server refuses.
+  async function change(
+    session: string,
+    what: SessionChange,
+    effect: Effect,
+    request: (client: Client) => Promise<unknown>,
+  ): Promise<void> {
+    const current = connected();
+    const subject = sessionSubject(session, what);
+    try {
+      await early.send(subject, effect, async () => request(current));
+    } catch (error) {
+      early.clear(subject);
+      throw error;
+    }
+  }
+
+  const onItsWay = (session: string, what: SessionChange): boolean =>
+    state.early[sessionSubject(session, what)]?.effect !== undefined;
+
   // The row after this one in its workspace's list, else the one before.
   function beside(session: string): SessionSummary | undefined {
     const workspace = state.sessions.find((item) => item.id === session)?.workspace;
+    const pinned = (item: SessionSummary): number =>
+      Number(earlyValue(state.early, sessionSubject(item.id, 'pin')) ?? item.pinned === true);
     const rows = (['recent', 'past'] as const).flatMap((age) =>
       state.sessions
-        .filter((item) => item.workspace === workspace && item.age === age)
-        .toSorted((a, b) => Number(b.pinned === true) - Number(a.pinned === true)),
+        .filter(
+          (item) =>
+            item.workspace === workspace &&
+            item.age === age &&
+            (item.id === session || !hasLeft(state.early, sessionSubject(item.id, 'hide'))),
+        )
+        .toSorted((a, b) => pinned(b) - pinned(a)),
     );
     const at = rows.findIndex((item) => item.id === session);
     return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
@@ -737,33 +774,45 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await Promise.all([refresh(), refreshSessions()]);
     },
     async renameSession(session, name) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.rename', { session, name });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(session, 'name', { type: 'value', value: name }, (current) =>
+        current.request('session.rename', { session, name }),
+      );
     },
     async doneSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.done', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      if (onItsWay(session, 'done')) return;
+      await change(session, 'done', { type: 'works', text: 'Done' }, (current) =>
+        current.request('session.done', { session }),
+      );
     },
     async pinSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.pin', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(session, 'pin', { type: 'value', value: true }, (current) =>
+        current.request('session.pin', { session }),
+      );
     },
     async unpinSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.unpin', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(session, 'pin', { type: 'value', value: false }, (current) =>
+        current.request('session.unpin', { session }),
+      );
     },
     async hideSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
+      if (onItsWay(session, 'hide')) return;
       const next = beside(session);
-      await client.request('session.hide', { session });
-      if (state.selected?.session === session) {
-        state.selected = next ? { session: next.id, agent: null } : null;
+      const was = state.selected;
+      const sending = change(session, 'hide', { type: 'leaves' }, (current) =>
+        current.request('session.hide', { session }),
+      );
+      const selected =
+        was?.session === session ? (next ? { session: next.id, agent: null } : null) : undefined;
+      if (selected !== undefined) state.selected = selected;
+      try {
+        await sending;
+      } catch (error) {
+        // Back on it, unless the user went elsewhere meanwhile.
+        if (selected !== undefined && state.selected?.session === selected?.session) {
+          state.selected = was;
+        }
+        throw error;
       }
-      await Promise.all([refresh(), refreshSessions()]);
     },
     async find(params) {
       return connected().request('find', params);

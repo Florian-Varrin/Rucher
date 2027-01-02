@@ -572,7 +572,7 @@ test('Enter then Tab saves a text once, so Undo brings back the value before it'
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
   );
   field().dispatchEvent(new Event('change'));
-  await flush();
+  await vi.waitFor(() => expect(settings.state.undo).toBeTruthy(), LONG);
   expect(saved).toEqual(['pnpm once']);
 
   await settings.undo();
@@ -646,7 +646,10 @@ test('a refused edit drops Saved and Undo, and a broken file shows its banner', 
   expect(host.querySelector('[data-testid="settings-undo"]')).toBeNull();
   expect(host.querySelector('[data-testid="settings-banner"]')?.textContent).toContain('line 14');
   expect(host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!.value).toBe(
-    'pnpm test',
+    'pnpm lint',
+  );
+  expect(host.querySelector('[data-testid="setting-refused"]')?.textContent).toBe(
+    'The file is broken.',
   );
 
   broken = false;
@@ -709,8 +712,8 @@ test('a refusal stays on its page, and a later typing is not overwritten', async
     releaseList = resolve;
   });
   const again = settings.change('apply.check', 'nope');
-  await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
-  expect(settings.state.loading).toBe(true);
+  await vi.waitFor(() => expect(settings.state.loading).toBe(true), LONG);
+  expect(settings.state.error).toBe('The server refused.');
   const moved = settings.setPage('shop');
   releaseList();
   holdList = undefined;
@@ -748,6 +751,67 @@ test('a refusal keeps the page of the edit that was sent', async () => {
   await pending;
   expect(settings.state.page).toBe('shop');
   expect(settings.state.error).toBeNull();
+});
+
+test('a value shows at once, Saved and Undo once confirmed, a refused one stays', async () => {
+  let release: () => void = () => {};
+  let refuse = false;
+  let held = Promise.resolve();
+  const base = fakeClient(pageOf());
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') {
+        await held;
+        if (refuse) throw new Error('The server refused.');
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  await settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const field = () => host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  const row = () => settings.rows().find((item) => item.key === 'apply.check')!;
+  const type = (value: string) => {
+    field().value = value;
+    field().dispatchEvent(new Event('input'));
+    field().dispatchEvent(new Event('change'));
+  };
+  const status = () => host.querySelector('[data-testid="settings-status"]')!.textContent;
+
+  held = new Promise<void>((resolve) => (release = resolve));
+  type('pnpm lint');
+  await flush();
+  expect(row().value).toBe('pnpm lint');
+  expect(status()).toContain('Saving…');
+  expect(host.querySelector('[data-testid="settings-undo"]')).toBeNull();
+  release();
+  await vi.waitFor(() => expect(status()).toContain('Saved to config.json.'), LONG);
+  expect(host.querySelector('[data-testid="settings-undo"]')).toBeTruthy();
+
+  refuse = true;
+  held = new Promise<void>((resolve) => (release = resolve));
+  type('nope');
+  await flush();
+  expect(row().value).toBe('nope');
+  expect(status()).not.toContain('Saved');
+  release();
+  await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
+  await vi.waitFor(() => expect(settings.state.loading).toBe(false), LONG);
+  await flush();
+  expect(row().value).toBe('pnpm lint');
+  expect(field().value).toBe('nope');
+  expect(host.querySelector('[data-testid="setting-refused"]')?.textContent).toBe(
+    'The server refused.',
+  );
+  app.unmount();
 });
 
 test('a successful login clears a failed sign-in', async () => {

@@ -2,11 +2,11 @@
 import { computed, ref, watch } from 'vue';
 import type { SettingRow, SettingRun } from '@rucher/protocol';
 import { useRoom } from './room.ts';
-import type { Settings } from './store.ts';
+import type { Settings, ShownRow } from './store.ts';
 import Select from '../ui/Select.vue';
 
 const props = defineProps<{
-  row: SettingRow;
+  row: ShownRow;
   settings: Settings;
   disabled: boolean;
 }>();
@@ -18,6 +18,7 @@ interface RecordRow {
   added: boolean;
 }
 
+const refusal = computed(() => props.settings.refusal(props.row.key));
 const room = useRoom(props);
 const roomShown = room.shown;
 const draft = ref(textOf(props.row));
@@ -40,8 +41,12 @@ watch(
     ) {
       return;
     }
-    draft.value = textOf(row);
-    triple.value = partsOf(row);
+    // A refused value stays in its field, and what is typed past a value on its way too.
+    const early = row.pending === true || previous?.pending === true;
+    if (!(previous?.pending && refusal.value !== undefined)) {
+      if (!early || draft.value === textOf(previous!)) draft.value = textOf(row);
+      if (!early || same(triple.value, partsOf(previous!))) triple.value = partsOf(row);
+    }
     if (row.fixed !== true || !previous) {
       records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
     } else if (!saving) {
@@ -190,11 +195,15 @@ let sending: string | null = null;
 
 function saveText(): void {
   const sent = draft.value;
-  if (blocked.value || sent === (sending ?? textOf(props.row))) return;
+  if (blocked.value) return;
+  if (sent === (sending ?? textOf(props.row))) {
+    // Typed back to what holds: nothing left to say of the refused one.
+    if (sending === null) props.settings.clearRefusal(props.row.key);
+    return;
+  }
   sending = sent;
-  void write(sent).then((ok) => {
+  void write(sent).then(() => {
     if (sending === sent) sending = null;
-    if (!ok && draft.value === sent) draft.value = textOf(props.row);
   });
 }
 
@@ -202,11 +211,7 @@ function saveTriple(): void {
   if (blocked.value) return;
   const next = { ...triple.value };
   if (JSON.stringify(next) === JSON.stringify(partsOf(props.row))) return;
-  void write(next).then((ok) => {
-    if (!ok && JSON.stringify(triple.value) === JSON.stringify(next)) {
-      triple.value = partsOf(props.row);
-    }
-  });
+  void write(next);
 }
 
 function filled(record: RecordRow): boolean {
@@ -384,6 +389,7 @@ function removeKey(): void {
       </p>
       <p v-if="row.locked" class="lock">{{ row.locked }}</p>
       <p v-if="row.error" class="error" role="alert">{{ row.error }}</p>
+      <p v-if="refusal" class="error" role="alert" data-testid="setting-refused">{{ refusal }}</p>
       <p v-if="row.reading" class="reading">{{ row.reading }}</p>
       <div v-if="row.room && roomShown" class="reading" data-testid="room-told">
         <p v-if="!row.room.custom">{{ row.room.automatic }}</p>

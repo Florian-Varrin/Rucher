@@ -585,7 +585,7 @@ export function createHost(context: HostContext) {
     },
     async renameSession(name) {
       const session = context.session();
-      if (session) await desk.request('session.rename', { session: session.id, name });
+      if (session) await desk.renameSession(session.id, name);
       return null;
     },
   };

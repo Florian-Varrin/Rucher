@@ -13,6 +13,12 @@ export interface Early {
   refused?: string;
 }
 
+export type SessionChange = 'pin' | 'name' | 'done' | 'hide';
+
+export function sessionSubject(session: string, change: SessionChange): string {
+  return `session/${session}/${change}`;
+}
+
 // By subject.
 export type EarlyState = Record<string, Early>;
 
@@ -148,6 +154,12 @@ export function createEarly({ state, online, read }: EarlyOptions) {
 }
 
 export type EarlyEffects = ReturnType<typeof createEarly>;
+
+// What a pending value effect shows, undefined when none does.
+export function earlyValue(state: EarlyState | undefined, subject: string): unknown {
+  const effect = state?.[subject]?.effect;
+  return effect?.type === 'value' ? effect.value : undefined;
+}
 
 // Whether the subject is not to be drawn in its list.
 export function hasLeft(state: EarlyState | undefined, subject: string): boolean {

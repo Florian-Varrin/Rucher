@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
+import { earlyValue } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
 import { coalesced } from './read.ts';
@@ -44,18 +45,45 @@ interface ErrorData {
 }
 
 export function createPlanView(
-  desk: Pick<Desk, 'request'>,
+  desk: Pick<Desk, 'request' | 'early'>,
   modal: Pick<Modal, 'state'>,
   session: string,
   agent: string,
 ) {
   const key = planKey(session, agent);
+  const subject = `plan/${session}/${agent}`;
+  // The choices not yet read back, by step and field.
+  const pending = (): Record<string, string | null> | undefined =>
+    earlyValue(desk.early.state, subject) as Record<string, string | null> | undefined;
+  const choice = <T extends { value: string | null }>(
+    step: string,
+    field: RunField,
+    read: T,
+  ): T => {
+    const values = pending();
+    const at = `${step}\n${field}`;
+    return values && at in values ? { ...read, value: values[at]! } : read;
+  };
   const state = reactive({
     plan: null as Plan | null,
     questions: [] as MethodResult<'questions.list'>['questions'],
     dropped: null as Dropped | null,
-    choices: null as { step: string; fields: StepFields } | null,
-    load: null as StepLoad | null,
+    read: {
+      choices: null as { step: string; fields: StepFields } | null,
+      load: null as StepLoad | null,
+    },
+    get choices(): { step: string; fields: StepFields } | null {
+      const read = this.read.choices;
+      if (!read) return null;
+      return {
+        step: read.step,
+        fields: read.fields.map((field) => choice(read.step, field.field, field)),
+      };
+    },
+    get load(): StepLoad | null {
+      const read = this.read.load;
+      return read && choice(read.step, 'load', read);
+    },
     // Lines the latest edit changed against the agent's own last version.
     edited: null as { author: Plan['author']; lines: LineDiff } | null,
     error: null as string | null,
@@ -112,69 +140,134 @@ export function createPlanView(
   }
 
   let asking = 0;
-  async function choose(step: string | null): Promise<void> {
+  // The step whose choices were last asked for, and that request.
+  let asked: string | null = null;
+  let choosing = Promise.resolve();
+
+  function choose(step: string | null): Promise<void> {
+    asked = step;
+    choosing = readChoices(step);
+    return choosing;
+  }
+
+  async function readChoices(step: string | null): Promise<void> {
     const turn = ++asking;
-    if (state.choices?.step !== step) state.choices = null;
-    if (state.load?.step !== step) state.load = null;
+    const { read } = state;
+    if (read.choices?.step !== step) read.choices = null;
+    if (read.load?.step !== step) read.load = null;
     const edits = state.plan?.stepEdit;
     const editable = edits !== undefined && edits.refused === undefined;
-    if (!editable) state.choices = null;
+    if (!editable) read.choices = null;
     if (step === null || !state.plan) return;
     try {
       const { fields, load } = await desk.request('plan.stepChoices', { session, agent, step });
       if (turn !== asking) return;
-      if (editable) state.choices = { step, fields };
-      state.load = load ? { step, ...load } : null;
+      if (editable) read.choices = { step, fields };
+      read.load = load ? { step, ...load } : null;
     } catch (error) {
       // An amendment may hold no such step any more: one only read goes without its load.
       if (turn === asking && editable) state.error = (error as Error).message;
     }
   }
 
+  // Also waits for a request made while waiting.
+  async function chosen(): Promise<void> {
+    void choose(asked);
+    let last;
+    do {
+      last = choosing;
+      await last;
+    } while (last !== choosing);
+  }
+
+  // Step changes on their way, the version the last one made, and how often the plan moved under one.
+  let changes = 0;
+  let made: number | null = null;
+  let moved = 0;
+  let changing: Promise<void> | null = null;
+
   async function setStep(step: string, field: RunField, value: string | null): Promise<void> {
     const { plan } = state;
     if (!plan || edit() || state.saving) return;
-    state.saving = true;
+    const seen = plan.version;
+    const since = moved;
     state.saveError = null;
     state.updated = null;
-    try {
-      const { version } = await desk.request('plan.setStep', {
-        session,
-        agent,
-        base: plan.version,
-        step,
-        field,
-        value,
-      });
-      written = version;
-      if (version !== plan.version) {
-        modal.state.saved = { session, agent, version, base: plan.version };
-      }
-    } catch (error) {
-      const data = (error as { data?: ErrorData }).data;
-      // Both texts side by side, as for an edit of the text.
-      if (data?.code === 'PLAN_CHANGED' && data.yours !== undefined && !edit()) {
-        const current = { version: data.version!, content: data.content! };
-        modal.state.edits[key] = {
+    changes += 1;
+
+    async function request(): Promise<void> {
+      const base = made ?? seen;
+      try {
+        // Made on a version the user was since shown to be stale.
+        if (since !== moved) throw new Error('Not sent');
+        const { version } = await desk.request('plan.setStep', {
           session,
           agent,
-          text: data.yours,
-          base: current.version,
-          original: current.content,
-          refused: current,
-        };
+          base,
+          step,
+          field,
+          value,
+        });
+        written = made = version;
+        if (version !== base) modal.state.saved = { session, agent, version, base };
+      } catch (error) {
+        if (since === moved) refuse(error);
+        throw error;
+      } finally {
+        changes -= 1;
+        // Only the last one reads, before what it shows is given up.
+        if (changes === 0) {
+          await load();
+          await chosen();
+          if (changes === 0) made = null;
+        }
       }
-      state.saveError = (error as Error).message;
     }
-    // Busy until the version the next change is made on is read.
-    await load();
-    state.saving = false;
+
+    const sending = desk.early.send(
+      subject,
+      { type: 'value', value: { ...pending(), [`${step}\n${field}`]: value } },
+      request,
+    );
+    const done = sending.then(
+      () => undefined,
+      () => desk.early.clear(subject),
+    );
+    changing = done;
+    await done;
+    if (changing === done) changing = null;
+  }
+
+  function refuse(error: unknown): void {
+    const data = (error as { data?: ErrorData }).data;
+    if (data?.code === 'PLAN_CHANGED') moved += 1;
+    // Both texts side by side, as for an edit of the text.
+    if (data?.code === 'PLAN_CHANGED' && data.yours !== undefined && !edit()) {
+      const current = { version: data.version!, content: data.content! };
+      modal.state.edits[key] = {
+        session,
+        agent,
+        text: data.yours,
+        base: current.version,
+        original: current.content,
+        refused: current,
+      };
+    }
+    state.saveError = (error as Error).message;
   }
 
   // A step's choice answers the item that waits, as the item itself would.
   async function answer(item: string, option: string): Promise<void> {
     if (state.saving) return;
     state.saving = true;
+    // It must not start on what a change still on its way replaces.
+    if (changing) {
+      await changing;
+      if (state.saveError) {
+        state.saving = false;
+        return;
+      }
+    }
     state.saveError = null;
     try {
       await desk.request('pending.reply', { session, item, option }, { timeoutMs: 10 * 60_000 });

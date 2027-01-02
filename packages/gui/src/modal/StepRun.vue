@@ -6,7 +6,7 @@ import type { RunField, RunRow } from './plan.ts';
 const props = defineProps<{
   title: string;
   fields: readonly RunRow[];
-  // A change is on its way: nothing is picked until it is read back.
+  // The plan is being written: nothing is picked until it is read back.
   busy?: boolean | undefined;
 }>();
 const emit = defineEmits<{ set: [field: RunField, value: string | null]; leave: [] }>();

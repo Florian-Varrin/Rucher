@@ -6,6 +6,7 @@ import { createChat } from '../src/chat/store.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { droppedEdit, lineDiff } from '../src/modal/diff.ts';
 import Modal from '../src/modal/Modal.vue';
+import { fakeEarly } from './fake-early.ts';
 import { coveredRun, createPlanView } from '../src/modal/plan.ts';
 import { createModal } from '../src/modal/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -59,7 +60,7 @@ function planServer(first: string) {
     }) as never,
   };
   return {
-    desk,
+    desk: { ...desk, early: fakeEarly() },
     versions,
     add,
     fail: (error: Error | null) => (failure = error),

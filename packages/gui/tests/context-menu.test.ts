@@ -223,7 +223,7 @@ test('Pin brings a past session to the top of the list, and Unpin lets it go', a
   await unfold();
   await rightClick(row('old-search'));
   await pick('pin');
-  await until(() => session('old-search').pinned === true);
+  await until(() => session('old-search').age === 'recent');
   await nextTick();
   expect(element.querySelector('[data-testid^="tree-session-"]')).toBe(row('old-search'));
   expect(row('old-search').querySelector('[data-testid="tree-pinned"]')).not.toBeNull();

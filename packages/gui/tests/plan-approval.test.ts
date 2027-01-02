@@ -4,6 +4,7 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import type { JobStepView, PendingItem, PendingOption } from '@rucher/protocol';
 import ItemDock from '../src/item/ItemDock.vue';
 import { createModal } from '../src/modal/store.ts';
+import { fakeEarly } from './fake-early.ts';
 
 const option = (id: string): PendingOption => ({
   id,
@@ -85,6 +86,7 @@ async function show(
   const sent: { method: string; params: Record<string, unknown> }[] = [];
   const modal = extra.modal ?? createModal(storage);
   const desk = {
+    early: fakeEarly(),
     state: { runners: [], snapshot: { harnesses: [] }, connection: 'open' },
     request: (async (method: string, params: Record<string, unknown>) => {
       sent.push({ method, params });
