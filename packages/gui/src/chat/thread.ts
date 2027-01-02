@@ -8,6 +8,7 @@ import {
   shownMessage,
 } from '@rucher/protocol';
 import type { InjectionKey } from 'vue';
+import { earlyWords, type EarlyState, hasLeft } from '../desk/early.ts';
 import { numbersOf } from './marks.ts';
 import type { ToolCall } from './tools.ts';
 
@@ -36,6 +37,8 @@ export interface MessageItem {
   sentAt?: string;
   // Only on a line sent from this client: history has the marks in the text, not the images.
   images?: ChatImage[];
+  // What is said while the server does not have it.
+  words?: string;
 }
 
 // Consecutive calls, shown as one line.
@@ -166,6 +169,21 @@ export interface QueuedMessage {
   label?: string;
   timing?: EventPayload<'chat.queued'>['timing'];
   notice?: EventPayload<'chat.queued'>['notice'];
+  // What is said while a gesture on it waits for the server.
+  words?: string;
+  // The server does not list it yet: nothing can be done to it.
+  unsent?: boolean;
+}
+
+// Sent from here and not told by the server yet.
+export interface OutgoingMessage {
+  id: string;
+  text: string;
+  images?: ChatImage[];
+  state: QueuedMessage['state'];
+  // Shown in the queue rather than the thread.
+  queued: boolean;
+  at: string;
 }
 
 // What the model has begun to write, since this client saw it begin.
@@ -178,6 +196,9 @@ export interface Progress {
 export interface Thread {
   items: ThreadItem[];
   queued: QueuedMessage[];
+  outgoing: OutgoingMessage[];
+  // What is shown before the server says so, by message id.
+  early: EarlyState;
   mode: StreamMode;
   // A compaction was asked of an idle runner, which has not started it yet.
   compactAsked: boolean;
@@ -222,6 +243,8 @@ export function newThread(mode: StreamMode): Thread {
   return {
     items: [],
     queued: [],
+    outgoing: [],
+    early: {},
     mode,
     compactAsked: false,
     history: 'none',
@@ -262,6 +285,71 @@ export function restartThread(thread: Thread, page: HistoryPage): void {
   resetThread(thread);
   thread.items = live;
   loadHistory(thread, page);
+}
+
+// The server tells of it: its copy takes the place of the one shown meanwhile.
+export function dropOutgoing(thread: Thread, id: string): void {
+  const at = thread.outgoing.findIndex((each) => each.id === id);
+  if (at < 0) return;
+  thread.outgoing.splice(at, 1);
+  delete thread.early[id];
+}
+
+function dropListed(thread: Thread, page: HistoryPage): void {
+  for (const { id } of page.messages) dropOutgoing(thread, id);
+  for (const { messageId } of page.queued ?? []) dropOutgoing(thread, messageId);
+}
+
+// The items with what is on its way, each with its words.
+export function withOutgoing(thread: Thread, items: ThreadItem[]): ThreadItem[] {
+  const said = items.map((item) => {
+    const words = earlyWords(thread.early[item.id]);
+    return words && item.kind === 'message' ? { ...item, words } : item;
+  });
+  const sent = thread.outgoing
+    .filter((each) => !each.queued)
+    .map((each): MessageItem => {
+      const words = earlyWords(thread.early[each.id]);
+      return {
+        kind: 'message',
+        id: each.id,
+        role: 'user',
+        text: each.text,
+        streaming: false,
+        reasoning: null,
+        time: each.at,
+        ...(each.images ? { images: each.images } : {}),
+        ...(words ? { words } : {}),
+      };
+    });
+  return [...said, ...sent];
+}
+
+// The queue as it shows: withdrawn rows gone, rewritten ones new, those on their way last.
+export function queueOf(thread: Thread): QueuedMessage[] {
+  const rows = thread.queued.flatMap((row): QueuedMessage[] => {
+    if (hasLeft(thread.early, row.id)) return [];
+    const early = thread.early[row.id];
+    if (!early) return [row];
+    const value = early.effect?.type === 'value' ? (early.effect.value as object) : {};
+    const words = earlyWords(early);
+    return [{ ...row, ...value, ...(words ? { words } : {}) }];
+  });
+  const sent = thread.outgoing
+    .filter((each) => each.queued)
+    .map(({ id, text, images, state, at }): QueuedMessage => {
+      const words = earlyWords(thread.early[id]);
+      return {
+        id,
+        text,
+        state,
+        at,
+        unsent: true,
+        ...(images ? { images, imageCount: images.length } : {}),
+        ...(words ? { words } : {}),
+      };
+    });
+  return [...rows, ...sent];
 }
 
 function findMessage(thread: Thread, id: string): MessageItem | undefined {
@@ -413,6 +501,8 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     }
     case 'message': {
       taken(thread, event);
+      dropOutgoing(thread, event.messageId);
+      delete thread.early[event.messageId];
       if (event.kind === 'event') {
         const waited = thread.queued.find((each) => each.id === event.messageId)?.at;
         thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
@@ -444,6 +534,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     }
     case 'queued': {
       taken(thread, event);
+      dropOutgoing(thread, event.messageId);
       const known = thread.queued.find((each) => each.id === event.messageId);
       // Rewritten elsewhere: what was held here is out of date.
       if (known?.images && !stillHeld(known, event.text)) delete known.images;
@@ -459,6 +550,8 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         thread.nextImage = firstImage;
       }
       thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
+      dropOutgoing(thread, event.messageId);
+      delete thread.early[event.messageId];
       removeItem(thread, event.messageId);
       if (event.reason === 'stopped') {
         addNotice(
@@ -530,6 +623,8 @@ export function answeredPermission(thread: Thread, id: string): void {
 // The turn ended: what was still streaming is final, and calls never answered stay as they were.
 export function endTurn(thread: Thread): void {
   thread.compactAsked = false;
+  // One the server took and never told of would stay for good.
+  thread.outgoing = thread.outgoing.filter((each) => thread.early[each.id]);
   for (const item of thread.items) {
     if (item.kind === 'message') item.streaming = false;
   }
@@ -893,6 +988,7 @@ function received(thread: Thread, page: HistoryPage): void {
 // lines keep theirs): what the live stream already shows is dropped from the history's tail.
 export function loadHistory(thread: Thread, page: HistoryPage): void {
   readNextImage(thread, page);
+  dropListed(thread, page);
   const entries = pageEntries(page);
   let keep = entries.length;
   if (thread.fromHistory.size === 0) {
@@ -991,6 +1087,7 @@ function insert(thread: Thread, item: ThreadItem, after: readonly HistoryEntry[]
 // command), for a live thread: the rest it already has from the stream.
 export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
   readNextImage(thread, page);
+  dropListed(thread, page);
   const seen = new Set(thread.items.map((item) => item.id));
   for (const [index, { entry, items }] of pageEntries(page).entries()) {
     if (entry.kind === undefined || seen.has(entry.id)) continue;
@@ -1007,6 +1104,7 @@ export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
 // take their status.
 export function appendHistory(thread: Thread, page: HistoryPage): void {
   readNextImage(thread, page);
+  dropListed(thread, page);
   const entries = pageEntries(page);
   for (const call of entries.flatMap((each) => each.items.flatMap(callsOf))) {
     const known = findTool(thread, call.id);
@@ -1035,7 +1133,7 @@ function callsOf(item: ThreadItem): ToolCall[] {
 
 // What the messages view keeps: the text of each message.
 export function visibleItems(thread: Thread): ViewItem[] {
-  const items = withoutReplaced(thread.items, thread.replaced);
+  const items = withOutgoing(thread, withoutReplaced(thread.items, thread.replaced));
   if (thread.mode === 'full') return items;
   return items.filter(
     (item) =>

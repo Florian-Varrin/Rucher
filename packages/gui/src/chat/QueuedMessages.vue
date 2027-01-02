@@ -21,6 +21,7 @@ const onHold = computed(() => props.session && (!props.running || props.held));
 // Only the session's queue goes out one message per turn.
 const first = computed(() => props.messages.find((message) => message.state === 'queued')?.id);
 function stateOf(message: QueuedMessage): string {
+  if (message.words) return message.words;
   if (message.timing?.chosen === 'now') return 'Sending now';
   if (message.state === 'forced') return 'Sending after this call';
   if (!props.session || onHold.value) return 'Queued';
@@ -128,6 +129,7 @@ watch(
           alt="attached image"
         />
         <button
+          v-if="!message.unsent"
           type="button"
           class="remove"
           data-testid="queued-cancel"
