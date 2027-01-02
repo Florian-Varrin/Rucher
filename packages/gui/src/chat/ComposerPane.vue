@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onUnmounted, ref, toRef, watch } from 'vue'
 import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
+import { digitRow, isAnswerKey } from '../item/series.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
@@ -58,6 +59,8 @@ const props = defineProps<{
   target: Target | null;
   thread: Thread | undefined;
   targetName: string;
+  // Whether an answer key may still be meant for what the composer replaced.
+  guarded?: (() => boolean) | undefined;
   recipient: string;
   interactive: boolean;
   served: boolean;
@@ -717,7 +720,7 @@ async function advance(shown: ThreadTarget, id: string): Promise<void> {
 // Ctrl+Enter: what is written goes into the running turn; a queued message changes moment.
 async function steer(): Promise<void> {
   const shown = target.value;
-  if (!shown || offline()) return;
+  if (!shown || offline() || props.guarded?.()) return;
   if (draftsOpen.value) {
     const item = draftList.value.find((each) => each.id === draftPick.value);
     if (item) await sendDraft(item, 'steer');
@@ -735,6 +738,14 @@ async function steer(): Promise<void> {
     const first = queued.value.find((each) => each.state === 'forced') ?? queued.value[0]!;
     await advance(shown, first.id);
   }
+}
+
+// Before the editor, which would send or type them.
+function guard(event: KeyboardEvent): void {
+  if (event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!(isAnswerKey(event) || digitRow(event) !== null) || !props.guarded?.()) return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 // The keys that do more than edit the text; the field keeps the focus throughout.
@@ -1129,6 +1140,7 @@ const addressee = computed(() => {
     @dragover="over"
     @drop="drop"
     @paste.capture="paste"
+    @keydown.capture="guard"
   >
     <Composer
       ref="composer"

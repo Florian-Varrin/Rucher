@@ -279,6 +279,7 @@ defineExpose({
           :served="served"
           :running="running"
           :item-open="item !== null"
+          :guarded="series?.guarded"
           :attach="attachToServer"
           @sent="threadPane?.followBottom()"
         />

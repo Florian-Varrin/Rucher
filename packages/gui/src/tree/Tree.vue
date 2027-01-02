@@ -421,7 +421,7 @@ function isSelected(session: string): boolean {
 
 // A past session with nothing going on takes one line.
 function isShort(session: TreeSession, level: 1 | 2): boolean {
-  return level === 2 && rowState(session).tone === 'idle';
+  return level === 2 && !session.settling && rowState(session).tone === 'idle';
 }
 
 function selectSession(session: TreeSession): void {
@@ -739,7 +739,7 @@ function key(
                 <span
                   class="dot"
                   :class="rowState(session).tone"
-                  :title="`${session.activity} · ${session.mode}`"
+                  :title="session.settling ? session.mode : `${session.activity} · ${session.mode}`"
                   data-testid="tree-attach"
                   aria-hidden="true"
                 ></span>

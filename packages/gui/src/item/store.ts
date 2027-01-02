@@ -184,6 +184,8 @@ export function createSeries({
   const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
   const early = desk.early;
+  // Each refused item as it was answered, which is all its refusal is about.
+  const refusedOn = new Map<string, PendingItem>();
   // Counts the person's own moves between items.
   let moves = 0;
   // The plan versions the person saved, by session and agent, each with the one it was made from.
@@ -227,6 +229,17 @@ export function createSeries({
     typed.at = Math.min(Math.max(typed.at, 0), Math.max(last, 0));
     return typed;
   };
+
+  function forgetRefusal(at: string): void {
+    refusedOn.delete(at);
+    early?.clear(at);
+  }
+  function dropOutdated(at: string, item: PendingItem): void {
+    const was = refusedOn.get(at);
+    if (!was || sameChoice(was, item)) return;
+    forgetRefusal(at);
+    if (at === key(state.item?.id ?? '')) state.error = null;
+  }
 
   // What was typed for items that left without it goes to the drafts.
   async function keep(session = state.session!): Promise<void> {
@@ -283,6 +296,7 @@ export function createSeries({
     if (walksQuestions(item)) fit(item.id);
     state.option = item.options[recommendedRow(item.options)]?.id ?? null;
     state.frozen = null;
+    dropOutdated(key(item.id), item);
     state.error = early?.state[key(item.id)]?.refused ?? null;
     state.revision += 1;
   }
@@ -382,6 +396,7 @@ export function createSeries({
     if (state.session === null || state.busy) return;
     if (items(state.session) === undefined) return;
     const waiting = listed();
+    for (const item of waiting.values()) dropOutdated(key(item.id), item);
     if (state.item) {
       collect();
       const current = state.item.id;
@@ -474,13 +489,16 @@ export function createSeries({
 
     const back = (reason: string): void => {
       answered.delete(item.id);
+      refusedOn.set(at, item);
       notice?.show(`Not answered, ${item.title}: ${reason}`);
       if (state.session === session && state.item?.id === item.id) state.error = reason;
     };
     try {
       const outcome = await sending;
       if (outcome.lost) {
-        if (!listed(session).has(item.id)) spend(at, input, written);
+        // Unknown: neither taken nor refused, so what was typed stays.
+        if (items(session) === undefined) answered.delete(item.id);
+        else if (!listed(session).has(item.id)) spend(at, input, written);
         else {
           early.refuse(at, LOST_ERROR);
           back(LOST_ERROR);
@@ -493,9 +511,10 @@ export function createSeries({
       } else {
         spend(at, input, written);
         const { next } = outcome.result;
-        if (next && !state.item) {
-          void outcome.confirmed.then(() => follow(session, next, ids, since));
-        }
+        void outcome.confirmed.then(() => {
+          if (next) follow(session, next, ids, since);
+          return keep(session);
+        });
       }
     } catch (error) {
       back((error as Error).message);
@@ -573,6 +592,8 @@ export function createSeries({
     },
     leave,
     sync,
+    // Whether a key may still be meant for the item the composer just replaced.
+    guarded: (): boolean => !state.item && now() < state.armedAt,
     holdsAnswer,
     // Where the item on screen stands in the series.
     position(): { at: number; of: number } {
@@ -590,6 +611,7 @@ export function createSeries({
       const { session, item: asked } = state;
       if (state.busy || !session || !asked || state.frozen || now() < state.armedAt) return;
       if (early?.state[key(asked.id)]?.checking) return;
+      forgetRefusal(key(asked.id));
       state.error = null;
       const asks = asked.type === 'question' || asked.type === 'session-question';
       // The next item takes keys meanwhile, so this path is never busy.

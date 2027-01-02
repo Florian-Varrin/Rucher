@@ -31,6 +31,8 @@ export interface TreeSession {
   lastActiveAt: string | null;
   // How many items wait on the supervisor, as the server counts them.
   waiting: number;
+  // Its last item is on its way: what it does now is not known before the next read.
+  settling?: true;
   // What waits, in the server's order.
   pending: PendingItem[];
   // What agents that ask nothing still take.
@@ -76,7 +78,16 @@ function withEarly(early: EarlyState | undefined, session: TreeSession): TreeSes
     return items.length > 0 ? [{ ...entry, items, count: items.length }] : [];
   });
   const gone = session.entries.length - entries.length;
-  return { ...session, pending, aside, entries, waiting: Math.max(session.waiting - gone, 0) };
+  const waiting = Math.max(session.waiting - gone, 0);
+  const settling = session.activity === 'waiting' && session.waiting > 0 && waiting === 0;
+  return {
+    ...session,
+    pending,
+    aside,
+    entries,
+    waiting,
+    ...(settling ? { settling } : {}),
+  };
 }
 
 // The session list gives every open session, the status view their agents: the view leaves out a
@@ -230,7 +241,7 @@ export interface RowState {
 
 // The second line of a session row.
 export function rowState(
-  session: Pick<TreeSession, 'waiting' | 'activity'> & {
+  session: Pick<TreeSession, 'waiting' | 'activity' | 'settling'> & {
     view: Pick<SessionView, 'turn'> | null;
   },
 ): RowState {
@@ -238,6 +249,7 @@ export function rowState(
   const waits = session.waiting > 0 ? `${session.waiting} waiting` : null;
   const told = [waits, failed].filter(Boolean).join(' · ');
   if (told) return { text: told, tone: 'waiting' };
+  if (session.settling) return { text: '…', tone: 'idle' };
   if (session.activity === 'waiting') return { text: 'waiting', tone: 'waiting' };
   return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
 }

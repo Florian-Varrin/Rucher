@@ -652,3 +652,25 @@ test("the server's next opens once read, when the series had ended, and never ov
     expect(series.state.item?.id ?? null).toBe(composing ? null : 'b');
   }
 });
+
+test('a text begun beside a chosen option goes to the drafts once the answer is confirmed', async () => {
+  const { series, listed, kept } = world(['a', 'b']);
+  listed[0] = leaving('a');
+  series.open('s1');
+  series.write('a', 'not now');
+  await series.reply({ option: 'a' });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect([kept, series.textOf('a')]).toEqual([['not now'], '']);
+});
+
+test('the composer is guarded only right after it replaces an answered item', async () => {
+  const { series, listed, later } = world(['a']);
+  listed[0] = leaving('a');
+  series.open('s1');
+  expect(series.guarded()).toBe(false);
+  const replied = series.reply({ option: 'a' });
+  expect(series.guarded()).toBe(true);
+  later();
+  expect(series.guarded()).toBe(false);
+  await replied;
+});

@@ -22,9 +22,12 @@ export function sameChoice(shown: PendingItem, listed: PendingItem): boolean {
   return choice(shown) === choice(listed);
 }
 
+export const isAnswerKey = (event: Pick<KeyboardEvent, 'key'>): boolean =>
+  /^(Enter|[a1-9])$/.test(event.key);
+
 // A key held on the last answer would also answer what opens after it.
 export function isHeldPick(event: KeyboardEvent): boolean {
-  return event.repeat && /^(Enter|[a1-9])$/.test(event.key);
+  return event.repeat && isAnswerKey(event);
 }
 
 // The next item still waiting after `current`, going round; null when it is the only one.

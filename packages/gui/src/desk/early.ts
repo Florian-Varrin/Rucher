@@ -98,6 +98,10 @@ export function createEarly({ state, online, read }: EarlyOptions) {
     refuse(subject: string, reason: string): void {
       state[subject] = { refused: reason };
     },
+    // Forgets why the subject came back.
+    clear(subject: string): void {
+      if (state[subject]?.refused !== undefined) delete state[subject];
+    },
   };
 }
 

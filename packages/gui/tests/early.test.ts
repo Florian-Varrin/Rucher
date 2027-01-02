@@ -2,7 +2,7 @@ import { ERROR_CODES, type PendingItem, ProtocolError } from '@rucher/protocol';
 import { expect, test } from 'vite-plus/test';
 import { createEarly, type EarlyState, earlyWords, hasLeft } from '../src/desk/early.ts';
 import { createSeries, LOST_ERROR, OFFLINE_ERROR } from '../src/item/store.ts';
-import { treeOf } from '../src/tree/tree.ts';
+import { rowState, treeOf } from '../src/tree/tree.ts';
 
 const LEAVES = { type: 'leaves' } as const;
 
@@ -135,7 +135,7 @@ function answering(online = true, storage?: Storage) {
     early.reading('sessions')();
   };
   series.open('s');
-  return { series, state, listed, request, notices, read };
+  return { series, state, listed, request, notices, read, early };
 }
 
 const lost = new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'Connection closed');
@@ -210,4 +210,71 @@ test('the list and the counts leave out an item on its way', () => {
   ]).toEqual([['b'], 1, 1]);
   early['s/b'] = { effect: LEAVES };
   expect([shown().pending, shown().entries, shown().waiting]).toEqual([[], [], 0]);
+});
+
+test.each([
+  ['another reply starts', false],
+  ['the item changed', true],
+])('a refusal is forgotten once %s', async (_, changed) => {
+  const { series, state, listed, request } = answering();
+  const replied = series.reply({ text: 'ioredis' });
+  request.reject(new Error('it changed'));
+  await replied;
+  expect(state['s/a']?.refused).toBe('it changed');
+  if (changed) {
+    listed[0] = { ...listed[0]!, text: 'another question' };
+    series.sync();
+  } else {
+    series.open('s', 'a');
+    // No effect, so the reply takes the ordinary path.
+    delete listed[0]!.options[0]!.effect;
+    void series.reply({ option: 'yes' });
+  }
+  expect([state['s/a'], series.state.error]).toEqual([undefined, null]);
+});
+
+test('after a lost connection, a list not known keeps the typed text', async () => {
+  const state: EarlyState = {};
+  let known = true;
+  const early = createEarly({ state, online: () => true, read: () => {} });
+  const series = createSeries({
+    desk: {
+      early,
+      request: (() => Promise.reject(lost)) as never,
+      refresh: () => Promise.resolve(),
+    },
+    chat: { keepUnsent: async () => {} },
+    items: () => (known ? [item('a')].filter((one) => !hasLeft(state, `s/${one.id}`)) : undefined),
+  });
+  series.open('s');
+  series.write('a', 'ioredis');
+  const replied = series.reply({ text: 'ioredis' });
+  await flush();
+  known = false;
+  early.reading('state')();
+  early.reading('sessions')();
+  await replied;
+  expect(series.textOf('a')).toBe('ioredis');
+});
+
+test('a row whose last item is on its way says neither waiting nor another activity', () => {
+  const view = {
+    id: 's',
+    name: 'shop',
+    title: 'shop',
+    mode: 'server',
+    can: {},
+    activity: 'waiting',
+    age: 'recent',
+    archivedAt: null,
+    waitingCount: 1,
+    pending: [item('a')],
+    entries: [{ id: 'question:cart', items: ['a'], count: 1, blocking: 0 }],
+  };
+  const session = treeOf({
+    snapshot: { workspaces: [{ workspace: 'shop', sessions: [view] }] },
+    sessions: [],
+    early: { 's/a': { effect: LEAVES } },
+  } as never)[0]!.sessions[0]!;
+  expect(rowState(session)).toEqual({ text: '…', tone: 'idle' });
 });
