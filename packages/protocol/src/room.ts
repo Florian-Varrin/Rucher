@@ -91,6 +91,8 @@ export const RoomCommandSchema = z.object({
   agent: z.object({ id: z.number().int().positive(), name: z.string() }).nullable(),
   // Set on an `apply.check`: of its agent's work, or of all that a commit takes.
   check: z.enum(['apply', 'commit']).optional(),
+  // Its agent, its check or the session, in words; absent on an older server.
+  whose: z.string().optional(),
   command: z.string(),
   points,
   state: z.enum(['waiting', 'running']),

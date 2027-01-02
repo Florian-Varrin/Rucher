@@ -729,6 +729,7 @@ function move(event: KeyboardEvent): void {
             v-for="command in looseCommands"
             :key="command.id"
             :command="command"
+            apart
             :now="now"
             :starting="startingCommands.has(command.id)"
             :told="toldOf(command.id)"

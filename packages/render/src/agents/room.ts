@@ -14,7 +14,7 @@ import {
 import { ROOM_FULL } from './machine.ts';
 import { formatDuration } from './resources.ts';
 
-type Untold<Told> = Omit<Told, 'text' | 'share' | 'heavy' | 'wait'>;
+type Untold<Told> = Omit<Told, 'text' | 'share' | 'heavy' | 'wait' | 'whose'>;
 
 /** The room as measured and decided, before it is put in words. */
 export interface RoomData extends Omit<
@@ -223,7 +223,7 @@ export function waitSentence(
   return `Waiting for room: ${said}.`;
 }
 
-function whose({ agent, check }: Pick<RoomCommand, 'agent' | 'check'>): string {
+function whoseCommand({ agent, check }: Pick<RoomCommand, 'agent' | 'check'>): string {
   if (check === 'commit') return 'check before the commit';
   if (check) return agent ? `apply check of ${agent.name}` : 'apply check';
   return agent?.name ?? 'the session';
@@ -237,10 +237,9 @@ function commandWords(data: RoomData, command: RoomData['commands'][number]) {
       ? waitSentence(data, { reason, reduced: reduced === true, command: true })
       : undefined;
   const reserved = told.share === undefined ? undefined : `${told.share}%`;
-  const text = [whose(command), told.heavy?.word, reserved, wait ?? state]
-    .filter(Boolean)
-    .join(' · ');
-  return { ...told, ...(wait ? { wait } : {}), text };
+  const whose = whoseCommand(command);
+  const text = [whose, told.heavy?.word, reserved, wait ?? state].filter(Boolean).join(' · ');
+  return { ...told, whose, ...(wait ? { wait } : {}), text };
 }
 
 export const START_QUESTION = 'Start it without waiting? The machine may slow down or get hot.';

@@ -194,6 +194,11 @@ test('the check of an apply says so', () => {
     'apply check · heavy · 50% · running',
     'check before the commit · heavy · 50% · running',
   ]);
+  expect(commands.map(({ whose }) => whose)).toEqual([
+    'apply check of cart',
+    'apply check',
+    'check before the commit',
+  ]);
 });
 
 test('the fixture reads as the server would word it', () => {

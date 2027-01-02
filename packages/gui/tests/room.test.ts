@@ -108,7 +108,7 @@ test('a command with no row of its own is listed apart', async () => {
   const sentence = 'Waiting for room: another heavy command is running.';
   room.commands = [
     { ...running!, id: 'main', agent: null, state: 'waiting', wait: sentence },
-    { ...running!, id: 'commit', check: 'commit' },
+    { ...running!, id: 'commit', check: 'commit', whose: 'check before the commit' },
     { ...running!, id: 'closed', agent: { id: 999, name: 'gone' } },
     { ...running!, id: 'own', check: 'apply' },
   ];
@@ -121,6 +121,11 @@ test('a command with no row of its own is listed apart', async () => {
     'under',
   ]);
   expect(html).toContain(sentence);
+  expect(html.match(/(?<=data-testid="command-whose"[^>]*>)[^<]*/g)).toEqual([
+    'redis-client',
+    'check before the commit',
+    'redis-client',
+  ]);
 });
 
 test('what a command hides shows as escapes, in its row, its tooltip and its name', async () => {

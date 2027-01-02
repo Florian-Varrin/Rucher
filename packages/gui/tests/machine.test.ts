@@ -133,8 +133,8 @@ test('the details tell the room, the real use, who reserves it and who waits', a
   const { open, text, root } = await opened('detail');
   await open();
   expect(text('machine-room')).toBe('100% reserved, nothing free');
-  expect(text('machine-use')).toContain('of 16 threads');
-  expect(text('machine-use')).toContain('of 32 GiB');
+  expect(text('machine-use')).toMatch(/ \d+ of 16 threads/);
+  expect(text('machine-use')).toMatch(/ \d+ of 32 GiB/);
   expect(text('machine-use')).toContain('other programs 9 GiB');
   const holders = [...root.querySelectorAll('[data-testid^="holder-"]')].map(words);
   expect(holders).toEqual([
@@ -144,6 +144,17 @@ test('the details tell the room, the real use, who reserves it and who waits', a
     expect.stringMatching(/^cache-review cache .*10%$/),
   ]);
   expect(text('machine-waiting')).toContain('redis-client and pnpm test are heavy');
+});
+
+test('the details say whose check a command is', async () => {
+  const { room } = mockSituations().detail;
+  const { open, text, emit } = await opened('detail');
+  await open();
+  const check = { check: 'apply', whose: 'apply check of search-routes' } as const;
+  emit({ ...room, commands: room.commands.map((one) => ({ ...one, ...check })) });
+  await vi.waitFor(() =>
+    expect(text('machine-holders')).toContain('apply check of search-routes · cache · uses 8.4'),
+  );
 });
 
 test('an agent and a command that wait start once confirmed', async () => {

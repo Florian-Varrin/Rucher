@@ -136,6 +136,7 @@ const command = (
   heavy: { word: 'heavy' },
   state,
   since: minutesAgo(2),
+  whose: agent.name,
   text,
   ...(state === 'waiting'
     ? {

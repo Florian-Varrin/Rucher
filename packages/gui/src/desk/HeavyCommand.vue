@@ -11,6 +11,8 @@ const props = defineProps<{
   now: number;
   // A forced start is under way.
   starting?: boolean | undefined;
+  // Not under its agent's row: says whose it is.
+  apart?: boolean | undefined;
   // What the server said of the last one.
   told?: string | null | undefined;
   // Takes the focus when the offer goes; the command itself without one.
@@ -37,6 +39,7 @@ const line = computed(() => visible(props.command.command));
       <HeavyTag v-if="command.heavy" :heavy="command.heavy" />
       <span class="state">{{ commandState(command, now) }}</span>
     </p>
+    <p v-if="apart && command.whose" data-testid="command-whose">{{ command.whose }}</p>
     <p v-if="command.wait" class="wait">{{ command.wait }}</p>
     <StartNow
       v-if="command.forceStart && !starting"
@@ -67,8 +70,9 @@ p {
 }
 .line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  column-gap: 6px;
 }
 .text {
   min-width: 0;

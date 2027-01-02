@@ -55,14 +55,17 @@ const holders = computed(() => {
       .map((command) => {
         const used = use.value?.commands.find(({ id }) => id === command.id);
         const session = nameOf(command.session);
-        const whose = command.agent ? `for ${command.agent.name} · ${session}` : `for ${session}`;
+        const owner = command.agent ? `for ${command.agent.name}` : undefined;
+        const whose = command.check ? (command.whose ?? owner) : owner;
         return {
           key: `command-${command.id}`,
           name: visible(command.command),
           command: true,
           share: command.share,
           heavy: command.heavy,
-          detail: [whose, used && holderUse(used)].filter(Boolean).join(' · '),
+          detail: [whose, whose ? session : `for ${session}`, used && holderUse(used)]
+            .filter(Boolean)
+            .join(' · '),
         };
       }),
   ];
@@ -98,7 +101,13 @@ const waiting = computed(() => [
       share: command.share,
       heavy: command.heavy,
       detail: command.wait
-        ? [nameOf(command.session), command.agent?.name, command.wait].filter(Boolean).join(' · ')
+        ? [
+            nameOf(command.session),
+            command.check ? command.whose : command.agent?.name,
+            command.wait,
+          ]
+            .filter(Boolean)
+            .join(' · ')
         : command.text,
       offer: undefined,
       held: command,
@@ -173,7 +182,7 @@ async function start(key: string, gesture: () => Promise<string[]>): Promise<voi
           </div>
           <span v-if="row.share !== undefined" class="share">
             <span class="mini" aria-hidden="true"><i :style="{ width: `${row.share}%` }" /></span>
-            {{ row.share }}%
+            <span class="percent">{{ row.share }}%</span>
           </span>
         </li>
       </ul>
@@ -218,7 +227,7 @@ async function start(key: string, gesture: () => Promise<string[]>): Promise<voi
             <span class="mini need" aria-hidden="true">
               <i :style="{ width: `${row.share}%` }" />
             </span>
-            {{ row.share }}%
+            <span class="percent">{{ row.share }}%</span>
           </span>
         </li>
       </ul>
@@ -285,10 +294,13 @@ button:hover {
 }
 .use {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-columns: 76px minmax(0, 1fr) 124px;
   align-items: center;
   column-gap: 12px;
   margin-top: 6px;
+}
+.amount {
+  text-align: right;
 }
 .use-track {
   display: flex;
@@ -369,6 +381,10 @@ li {
   justify-content: flex-end;
   gap: 8px;
   width: 120px;
+}
+.percent {
+  min-width: 4ch;
+  text-align: right;
 }
 .mini {
   flex: 1;

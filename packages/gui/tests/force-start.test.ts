@@ -87,6 +87,26 @@ test('a confirmed start leaves the focus on the row', async () => {
   expect(document.activeElement).toBe(own());
 });
 
+test('Escape takes the question back, and nothing around it', async () => {
+  const { element, started } = row();
+  let passed = 0;
+  element.addEventListener('keydown', () => passed++);
+  const escape = () => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await press(find(element, 'start-big'));
+  expect(escape()).toBe(true);
+  await nextTick();
+  await nextTick();
+  expect(find(element, 'start-question-big')).toBeNull();
+  expect(document.activeElement).toBe(find(element, 'start-big'));
+  expect([passed, started()]).toEqual([0, 0]);
+  expect(escape()).toBe(false);
+  expect(passed).toBe(1);
+});
+
 test('an offer withdrawn during the question gives the row the focus and asks nothing later', async () => {
   const { element, own, offer } = row();
   await press(find(element, 'start-big'));

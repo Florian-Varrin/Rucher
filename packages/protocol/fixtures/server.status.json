@@ -129,6 +129,7 @@
             "heavy": {
               "word": "heavy"
             },
+            "whose": "redis-client",
             "text": "redis-client · heavy · 40% · running"
           },
           {
@@ -147,6 +148,7 @@
               "question": "Start it without waiting? The machine may slow down or get hot."
             },
             "share": 20,
+            "whose": "the session",
             "text": "the session · 20% · Waiting for room: another heavy command is running."
           }
         ],

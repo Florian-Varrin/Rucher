@@ -83,14 +83,19 @@ export interface UseLine {
   rest: number;
 }
 
-function useLine(label: string, use: Use, said: (value: number) => string): UseLine {
+function useLine(
+  label: string,
+  use: Use,
+  said: (value: number) => string,
+  figure = amount,
+): UseLine {
   const { total, used, rucher, others } = use;
   const apart = rucher !== undefined && others !== undefined;
   const mine = apart ? rucher : (used ?? 0);
   const theirs = apart ? others : 0;
   return {
     label,
-    text: used === undefined ? 'not measured' : `${said(used)} of ${said(total)}`,
+    text: used === undefined ? 'not measured' : `${figure(used)} of ${said(total)}`,
     ...(apart ? { split: `Rucher ${said(rucher)} · other programs ${said(others)}` } : {}),
     rucher: mine,
     others: theirs,
@@ -101,7 +106,7 @@ function useLine(label: string, use: Use, said: (value: number) => string): UseL
 export function useLines({ processors, memory }: MachineUseResult): UseLine[] {
   return [
     ...(processors ? [useLine('Processor', processors, threads)] : []),
-    ...(memory ? [useLine('Memory', memory, gibibytes)] : []),
+    ...(memory ? [useLine('Memory', memory, gibibytes, (bytes) => amount(bytes / GIB))] : []),
   ];
 }
 

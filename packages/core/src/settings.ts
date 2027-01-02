@@ -43,6 +43,7 @@ import {
   type HarnessLoginStatus,
   type RunChoices,
 } from '@rucher/protocol';
+import { loadChoiceLabel } from '@rucher/render';
 import { exists, lstat, readFile, realPath, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { createHash } from 'node:crypto';
 import { globalConfigProblem, keepValidGlobal, keepValidWorkspace } from './config-store.ts';
@@ -716,13 +717,13 @@ function machineRows(): CatalogRow[] {
       globalOnly: true,
       input: 'text',
     },
-    ...(['1', '2', '3', '4'] as const).map((level): CatalogRow => ({
+    ...LEVELS.map((level): CatalogRow => ({
       key: `machine.levels.${level}`,
-      path: ['machine', 'levels', level],
-      label: `Level ${level}`,
-      explanation: 'What this level means, given to whoever chooses one.',
+      path: ['machine', 'levels', String(level)],
+      label: loadChoiceLabel(level),
+      explanation: 'What this load means, given to whoever chooses one.',
       category: 'machine',
-      group: 'Levels',
+      group: 'Meaning of each load',
       control: 'text',
       globalOnly: true,
       input: 'text',

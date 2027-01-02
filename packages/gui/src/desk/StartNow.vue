@@ -31,10 +31,18 @@ async function ask(wanted: boolean): Promise<void> {
   await nextTick();
   (wanted ? cancel : offer).value?.focus();
 }
+
+// Only the question closes, not the window it may be in.
+function escape(event: KeyboardEvent): void {
+  if (!asking.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void ask(false);
+}
 </script>
 
 <template>
-  <div ref="block" class="force">
+  <div ref="block" class="force" @keydown.esc="escape">
     <template v-if="asking">
       <p :data-testid="`start-question-${id}`">{{ question }}</p>
       <button type="button" :data-testid="`start-confirm-${id}`" @click="start">Start now</button>
