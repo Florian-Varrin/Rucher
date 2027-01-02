@@ -26,6 +26,7 @@ import {
   earlyValue,
   type Effect,
   hasLeft,
+  LOST,
   NOT_CONNECTED,
   type SessionChange,
   sessionSubject,
@@ -269,6 +270,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     state.jobDone,
     (method, params, options) => connected().request(method, params, options),
     early,
+    ({ session, job }) => {
+      const done = viewOf(session)?.jobs.find((one) => one.id === job)?.can?.done;
+      return done !== undefined && !done.underWay;
+    },
   );
   const readApplies = () => applies.read(state.selected?.session ?? null);
 
@@ -608,19 +613,48 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     await connect();
   }
 
+  // Opening a connection clears the error shown: one thrown before would be lost.
+  function whenOpen(): Promise<void> {
+    if (state.connection === 'open') return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = watch(
+        () => state.connection,
+        (connection) => {
+          if (connection !== 'open') return;
+          stop();
+          resolve();
+        },
+      );
+    });
+  }
+
   // Shows the change of a session at once; it throws when the server refuses.
   async function change(
     session: string,
     what: SessionChange,
     effect: Effect,
     request: (client: Client) => Promise<unknown>,
+    // Said when the reply is lost and the session, read again, is still `unchanged`.
+    lost: { reason: string; unchanged: (session: SessionSummary) => boolean },
   ): Promise<void> {
     const current = connected();
     const subject = sessionSubject(session, what);
+    const unchanged = (): boolean => {
+      const read = state.sessions.find((one) => one.id === session);
+      return read !== undefined && lost.unchanged(read);
+    };
     try {
-      await early.send(subject, effect, async () => request(current));
+      await early.sendOrSay(
+        subject,
+        effect,
+        async () => request(current),
+        unchanged,
+        undefined,
+        lost.reason,
+      );
     } catch (error) {
       early.clear(subject);
+      await whenOpen();
       throw error;
     }
   }
@@ -779,32 +813,52 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await Promise.all([refresh(), refreshSessions()]);
     },
     async renameSession(session, name) {
-      await change(session, 'name', { type: 'value', value: name }, (current) =>
-        current.request('session.rename', { session, name }),
+      await change(
+        session,
+        'name',
+        { type: 'value', value: name },
+        (current) => current.request('session.rename', { session, name }),
+        { reason: LOST.rename, unchanged: (read) => read.name !== name },
       );
     },
     async doneSession(session) {
       if (onItsWay(session, 'done')) return;
-      await change(session, 'done', { type: 'works', text: 'Done' }, (current) =>
-        current.request('session.done', { session }),
+      await change(
+        session,
+        'done',
+        { type: 'works', text: 'Done' },
+        (current) => current.request('session.done', { session }),
+        { reason: LOST.done, unchanged: (read) => read.age === 'recent' },
       );
     },
     async pinSession(session) {
-      await change(session, 'pin', { type: 'value', value: true }, (current) =>
-        current.request('session.pin', { session }),
+      await change(
+        session,
+        'pin',
+        { type: 'value', value: true },
+        (current) => current.request('session.pin', { session }),
+        { reason: LOST.pin, unchanged: (read) => read.pinned !== true },
       );
     },
     async unpinSession(session) {
-      await change(session, 'pin', { type: 'value', value: false }, (current) =>
-        current.request('session.unpin', { session }),
+      await change(
+        session,
+        'pin',
+        { type: 'value', value: false },
+        (current) => current.request('session.unpin', { session }),
+        { reason: LOST.unpin, unchanged: (read) => read.pinned === true },
       );
     },
     async hideSession(session) {
       if (onItsWay(session, 'hide')) return;
       const next = beside(session);
       const was = state.selected;
-      const sending = change(session, 'hide', { type: 'leaves' }, (current) =>
-        current.request('session.hide', { session }),
+      const sending = change(
+        session,
+        'hide',
+        { type: 'leaves' },
+        (current) => current.request('session.hide', { session }),
+        { reason: LOST.hide, unchanged: (read) => read.age === 'past' },
       );
       const selected =
         was?.session === session ? (next ? { session: next.id, agent: null } : null) : undefined;

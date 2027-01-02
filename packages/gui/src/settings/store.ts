@@ -1,6 +1,12 @@
 import { reactive } from 'vue';
-import type { Client, MethodResult, SettingCategory, SettingRow } from '@rucher/protocol';
-import { createEarly, earlyValue, type EarlyState, unanswered } from '../desk/early.ts';
+import {
+  type Client,
+  isTimeout,
+  type MethodResult,
+  type SettingCategory,
+  type SettingRow,
+} from '@rucher/protocol';
+import { createEarly, earlyValue, type EarlyState, LOST, unanswered } from '../desk/early.ts';
 import {
   interfaceRows,
   interfaceValue,
@@ -227,13 +233,31 @@ export function createSettings(
   let undoSeq = 0;
   let saveLock = Promise.resolve();
   const sending = new Set<Promise<unknown>>();
-  // A confirmed row is put in the list by its request, so nothing is left to read.
+  const attached = new Set<() => void>();
+  // The page being read again after a reply was lost.
+  let rereading: Promise<void> | null = null;
+
+  function reread(lost: Client, error: unknown): void {
+    // A dropped connection is read on the next one; a timeout leaves this one.
+    const dropped = !isTimeout(error) && client === lost;
+    const back = dropped ? new Promise<void>((resolve) => attached.add(resolve)) : undefined;
+    const done: Promise<void> = (back ? back.then(load) : load()).then(() => {
+      if (rereading === done) rereading = null;
+    });
+    rereading = done;
+  }
+
+  // A confirmed row is put in the list by its request, so only a lost reply leaves some to read.
   const early = createEarly({
     state: state.early,
     online: () => true,
     read: () => {
-      early.reading('state')();
-      early.reading('sessions')();
+      const over = (): void => {
+        early.reading('state')();
+        early.reading('sessions')();
+      };
+      if (rereading) void rereading.then(over);
+      else over();
     },
   });
   const subject = (key: string): string => `${state.page ?? ''}|${key}`;
@@ -822,22 +846,47 @@ export function createSettings(
   ): Promise<boolean> {
     const pageSent = state.page;
     const at = subject(key);
-    state.message = 'Saving…';
-    const saving = early.send(at, { type: 'value', value }, async () => {
-      try {
-        const result = await request();
-        if (state.page === pageSent) apply(result.setting);
-        return result;
-      } catch (error) {
-        // Refused like any other, so the reason is there as the value goes back.
-        throw unanswered(error) ? new Error((error as Error).message) : error;
+    const used = client!;
+    const held = () => {
+      const row = state.list?.settings.find((item) => item.key === key);
+      return { value: JSON.stringify(row?.value), typed: row?.typed };
+    };
+    const before = held();
+    // Neither what was sent nor anything else new: it was not saved.
+    const unsaved = (): boolean => {
+      const now = held();
+      if (state.page !== pageSent) return false;
+      if (now.value === JSON.stringify(value) || (value !== null && now.typed === value)) {
+        return false;
       }
-    });
+      return now.value === before.value && now.typed === before.typed;
+    };
+    state.message = 'Saving…';
+    const saving = early.sendOrSay(
+      at,
+      { type: 'value', value },
+      async () => {
+        try {
+          const result = await request();
+          if (state.page === pageSent) apply(result.setting);
+          return result;
+        } catch (error) {
+          if (unanswered(error)) reread(used, error);
+          throw error;
+        }
+      },
+      unsaved,
+      undefined,
+      LOST.setting,
+    );
     const settled = saving.catch(() => undefined);
     sending.add(settled);
     try {
       const sent = await saving;
-      if (sent.lost) return false;
+      if (sent.lost) {
+        if (state.page === pageSent) state.message = '';
+        return true;
+      }
       const { result } = sent;
       epoch += 1;
       state.undo = result.undo;
@@ -1054,6 +1103,8 @@ export function createSettings(
     state,
     attach(next) {
       client = next;
+      for (const done of attached) done();
+      attached.clear();
       next.on('settings.changed', (event) => {
         if (!state.open) return;
         if ((event.workspace ?? null) !== state.page && event.workspace !== null) return;

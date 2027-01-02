@@ -113,6 +113,9 @@ watch(
         <div v-if="message.notice" class="notice" data-testid="queued-notice">
           <strong data-testid="queued-from">{{ message.notice.title }}</strong>
           <p data-testid="queued-said">{{ message.notice.text }}</p>
+          <span v-if="message.words" class="state" data-testid="queued-state">{{
+            message.words
+          }}</span>
           <details v-if="message.notice.details" data-testid="queued-details">
             <summary>{{ message.notice.details.label }}</summary>
             <pre tabindex="0">{{ message.notice.details.text }}</pre>

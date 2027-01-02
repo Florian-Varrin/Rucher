@@ -1,6 +1,6 @@
 import { getCurrentScope, onScopeDispose, reactive } from 'vue';
-import type { MethodResult } from '@rucher/protocol';
-import { type EarlyEffects, earlyValue } from '../desk/early.ts';
+import { ERROR_CODES, type MethodResult, ProtocolError } from '@rucher/protocol';
+import { type EarlyEffects, earlyValue, LOST, NOT_CONNECTED, unanswered } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import { choiceEarly, type ChoiceDesk, sendChoice } from './choose.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
@@ -57,6 +57,8 @@ interface Changes {
   moved: number;
   refusals: number;
   refusal: string | null;
+  // The value last asked of each step and field.
+  asked: Record<string, string | null>;
   // Over once the last change is confirmed or refused.
   settled: Promise<void> | null;
   // The version a view wrote: its arrival is no news.
@@ -78,6 +80,7 @@ function changesOf(early: EarlyEffects, subject: string): Changes {
       moved: 0,
       refusals: 0,
       refusal: null,
+      asked: {},
       settled: null,
       written: null,
       readers: new Set(),
@@ -240,7 +243,11 @@ export function createPlanView(
     const since = shared.moved;
     state.saveError = null;
     state.updated = null;
-    const change = { [`${step}\n${field}`]: value };
+    const target = `${step}\n${field}`;
+    const change = { [target]: value };
+    shared.asked[target] = value;
+    let cut = false;
+    let base = seen;
     // The server drops the model and effort of a step that changes harness.
     if (field === 'harness') {
       const read = state.choices?.step === step ? state.choices.fields : [];
@@ -258,7 +265,7 @@ export function createPlanView(
     const entry = shared.values[at]!;
 
     async function request(): Promise<void> {
-      const base = Math.max(shared.made ?? 0, seen);
+      base = Math.max(shared.made ?? 0, seen);
       try {
         // Made on a version the user was since shown to be stale.
         if (since !== shared.moved) throw new Error('Not sent');
@@ -274,6 +281,9 @@ export function createPlanView(
         if (version !== base) modal.state.saved = { session, agent, version, base };
       } catch (error) {
         shared.values.splice(shared.values.indexOf(entry), 1);
+        cut = unanswered(error) || (error as Error).message === NOT_CONNECTED;
+        // Sent behind a lost one, it finds no connection: lost all the same.
+        if (cut) throw new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, NOT_CONNECTED);
         shared.refusals += 1;
         if (since === shared.moved) refuse(error);
         throw error;
@@ -281,7 +291,7 @@ export function createPlanView(
         shared.sending -= 1;
         // Only the last one reads, before what it shows is given up.
         if (shared.sending === 0) {
-          await Promise.all([...shared.readers].map((one) => one()));
+          if (!cut) await rereadAll();
           if (shared.sending === 0) {
             shared.made = null;
             shared.values.length = 0;
@@ -290,15 +300,51 @@ export function createPlanView(
       }
     }
 
-    const done = desk.early.send(subject, { type: 'value', value: shared.values }, request).then(
-      (sent) => (sent.lost ? undefined : sent.confirmed),
+    const sent = desk.early.send(subject, { type: 'value', value: shared.values }, request).then(
+      (one) => {
+        if (!one.lost) return one.confirmed;
+        // A later change of the same field speaks for this one.
+        if (shared.asked[target] !== value) return;
+        return checkCut(step, field, value, base);
+      },
       () => desk.early.clear(subject),
     );
+    const done = Promise.all([shared.settled, sent]).then(() => undefined);
     shared.settled = done;
     void done.then(() => {
       if (shared.settled === done) shared.settled = null;
     });
     await done;
+  }
+
+  const rereadAll = () => Promise.all([...shared.readers].map((one) => one()));
+
+  // Whether the plan, read again, holds the change whose reply was lost.
+  async function checkCut(
+    step: string,
+    field: RunField,
+    value: string | null,
+    base: number,
+  ): Promise<void> {
+    let there = false;
+    try {
+      const { fields, load } = await desk.request('plan.stepChoices', { session, agent, step });
+      const now = field === 'load' ? load : fields.find((one) => one.field === field);
+      there = now?.value === value;
+      const { version } = await show();
+      // The version this change made: no news, here or on the item.
+      if (there && version === base + 1) {
+        shared.written = version;
+        modal.state.saved = { session, agent, version, base };
+      }
+    } catch {
+      // Nothing says it was saved.
+    }
+    await rereadAll();
+    if (!there) {
+      shared.refusals += 1;
+      state.saveError = shared.refusal = LOST.step;
+    }
   }
 
   // Null when no step change is on its way; else whether all of them were taken.

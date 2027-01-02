@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PermissionView } from '@rucher/protocol';
-import { computed } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { earlyWords, hasLeft } from './early.ts';
 import type { Desk } from './store.ts';
 
@@ -11,7 +11,10 @@ const props = defineProps<{
   // Given before any job: the next one takes them.
   waiting?: boolean;
 }>();
-const emit = defineEmits<{ failed: [message: string] }>();
+const emit = defineEmits<{ failed: [message: string]; lost: [] }>();
+const list = ref<HTMLElement | null>(null);
+const buttonOf = (id: number) =>
+  list.value?.querySelector<HTMLElement>(`[data-testid="permission-${id}"] button`);
 
 const subject = (id: number): string => `${props.session}/grant:${id}`;
 const shown = computed(() =>
@@ -25,16 +28,32 @@ const shown = computed(() =>
 
 async function cancel(id: number): Promise<void> {
   if (props.desk.state.early?.[subject(id)]?.effect) return;
+  const focused = document.activeElement;
+  const held = focused !== null && focused === buttonOf(id);
+  const at = shown.value.findIndex((one) => one.id === id);
+  const sent = props.desk.cancelPermission(props.session, id);
+  // The row leaves with the focus on its button.
+  let moved: Element | null = null;
+  if (held) {
+    await nextTick();
+    const next = shown.value[at] ?? shown.value[at - 1];
+    if (next) buttonOf(next.id)?.focus();
+    else emit('lost');
+    moved = document.activeElement;
+  }
   try {
-    await props.desk.cancelPermission(props.session, id);
+    await sent;
   } catch (error) {
     emit('failed', (error as Error).message);
+    await nextTick();
+    const active = document.activeElement;
+    if (held && (active === moved || active === document.body)) buttonOf(id)?.focus();
   }
 }
 </script>
 
 <template>
-  <ul class="permissions" :class="{ waiting }">
+  <ul ref="list" class="permissions" :class="{ waiting }">
     <li v-for="one in shown" :key="one.id" :data-testid="`permission-${one.id}`">
       <p>
         May {{ one.acts.join(' and ') }} without asking,

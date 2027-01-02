@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import { createApp, nextTick } from 'vue';
 import { afterEach, expect, test } from 'vite-plus/test';
-import type { JobStepView, PendingItem, PendingOption } from '@rucher/protocol';
+import {
+  ERROR_CODES,
+  type JobStepView,
+  type PendingItem,
+  type PendingOption,
+  ProtocolError,
+} from '@rucher/protocol';
 import ItemDock from '../src/item/ItemDock.vue';
 import { createModal } from '../src/modal/store.ts';
 import { fakeEarly } from './fake-early.ts';
@@ -82,6 +88,7 @@ async function show(
     modal?: ReturnType<typeof createModal>;
     versions?: Record<number, Record<string, unknown>>;
     write?: () => Promise<unknown>;
+    chosen?: () => string | null;
   } = {},
 ) {
   const sent: { method: string; params: Record<string, unknown> }[] = [];
@@ -98,7 +105,7 @@ async function show(
             {
               field: 'model',
               label: 'Model',
-              value: null,
+              value: extra.chosen?.() ?? null,
               choices: [
                 { value: null, label: 'Default · sonnet' },
                 { value: 'opus', label: 'Opus' },
@@ -211,6 +218,40 @@ test('choosing a model on a step writes it through plan.setStep', async () => {
   expect(sent.some((one) => one.method === 'plan.setStep' && one.params.field === 'model')).toBe(
     true,
   );
+});
+
+test.each([
+  ['before the server had it', false],
+  ['after the server had it', true],
+])('an approval waiting on a step change says so, cut %s', async (_, had) => {
+  let cut = () => {};
+  let chosen: string | null = null;
+  const { host, find, replies } = await show(
+    { steps: [step('s1', 'Cart store')] },
+    {
+      chosen: () => chosen,
+      write: () =>
+        new Promise((_, reject) => {
+          cut = () => {
+            if (had) chosen = 'opus';
+            reject(new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'Connection closed'));
+          };
+        }),
+    },
+  );
+  host.querySelector<HTMLElement>('[data-step="s1"]')?.click();
+  await viWait();
+  [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opus')!.click();
+  await nextTick();
+  key(find('item-dock')!, 'Enter');
+  await nextTick();
+  expect(find('item-doing')?.textContent).toBe('Saving the step change first…');
+  cut();
+  await viWait();
+  expect(find('item-doing')).toBeNull();
+  expect(replies).toEqual(had ? [{ option: 'approve:1' }] : []);
+  expect(host.textContent?.includes('the step change was not saved')).toBe(!had);
+  expect(host.textContent).not.toContain('Connection closed');
 });
 
 test('an unchanged edit left in the modal does not block a step change', async () => {

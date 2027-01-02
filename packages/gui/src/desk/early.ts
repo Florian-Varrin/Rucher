@@ -27,7 +27,9 @@ export type EarlyState = Record<string, Early>;
 // The parts of the state a read renews.
 export type Source = 'state' | 'sessions';
 
-export type Sent<T> = { lost: true } | { lost: false; result: T; confirmed: Promise<void> };
+export type Sent<T> =
+  | { lost: true; reason?: string }
+  | { lost: false; result: T; confirmed: Promise<void> };
 
 export interface EarlyOptions {
   state: EarlyState;
@@ -40,6 +42,18 @@ export const CHECKING = 'Checking…';
 export const NOT_CONNECTED = 'Not connected to a Rucher server';
 export const LOST_ERROR = 'Connection lost: answer again';
 export const LOST_WORKS_ERROR = 'Connection lost: it may still be under way';
+export const LOST = {
+  pin: 'Connection lost: not pinned',
+  unpin: 'Connection lost: not unpinned',
+  rename: 'Connection lost: not renamed',
+  done: 'Connection lost: not marked done',
+  hide: 'Connection lost: not hidden',
+  job: 'Connection lost: the job is not marked done',
+  step: 'Connection lost: the step change was not saved',
+  setting: 'Connection lost: not saved',
+  withdraw: 'Connection lost: not removed',
+  discuss: 'Connection lost: the discussion did not open',
+};
 const RETRY_MS = 2_000;
 
 // Work the server carries out may still be running: asking again would start it twice.
@@ -100,6 +114,8 @@ export function createEarly({ state, online, read }: EarlyOptions) {
     effect: Effect,
     request: () => Promise<T>,
     about?: unknown,
+    // Why a subject whose reply was lost is back, once read again.
+    why?: () => string | undefined,
   ): Promise<Sent<T>> {
     const token = ++clock;
     latest.set(subject, token);
@@ -131,8 +147,14 @@ export function createEarly({ state, online, read }: EarlyOptions) {
       }
       if (latest.get(subject) === token) state[subject] = { effect, checking: true };
       await readAgain();
-      drop();
-      return { lost: true };
+      const reason = latest.get(subject) === token ? why?.() : undefined;
+      // In one step, so that a view never sees the subject back without its reason.
+      if (reason === undefined) {
+        drop();
+        return { lost: true };
+      }
+      refuse(subject, reason, about);
+      return { lost: true, reason };
     }
   }
 
@@ -162,20 +184,20 @@ export function createEarly({ state, online, read }: EarlyOptions) {
       for (const one of waiting) one.check();
     },
     send,
-    // For a gesture with no reply to act on: one whose reply is lost, and whose subject is still
-    // there once read again, throws why.
-    async sendOrSay(
+    // A gesture whose reply is lost, and whose subject is still `there` once read again, throws why.
+    async sendOrSay<T>(
       subject: string,
       effect: Effect,
-      request: () => Promise<unknown>,
+      request: () => Promise<T>,
       there: () => boolean,
       about?: unknown,
-    ): Promise<void> {
-      const sent = await send(subject, effect, request, about);
-      if (!sent.lost || state[subject] || !there()) return;
-      const reason = lostReason(effect);
-      refuse(subject, reason, about);
-      throw new Error(reason);
+      reason = lostReason(effect),
+    ): Promise<Sent<T>> {
+      const sent = await send(subject, effect, request, about, () =>
+        there() ? reason : undefined,
+      );
+      if (sent.lost && sent.reason !== undefined) throw new Error(sent.reason);
+      return sent;
     },
     refuse,
     // Forgets why the subject came back.

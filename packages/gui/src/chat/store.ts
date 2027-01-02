@@ -13,7 +13,7 @@ import {
   shownMessage,
   type SendMoment,
 } from '@rucher/protocol';
-import type { Early, Effect } from '../desk/early.ts';
+import { type Early, type Effect, LOST } from '../desk/early.ts';
 import type { Target } from '../desk/store.ts';
 import {
   createDrafts,
@@ -465,6 +465,22 @@ export function createChat(
         () => undefined,
       );
     });
+  }
+
+  // Says on the row that it was not removed, once the queue read again still holds it.
+  async function checkWithdrawal(
+    cut: Client | undefined,
+    target: ThreadTarget,
+    id: string,
+    checking: Early,
+  ): Promise<void> {
+    const on = thread(target);
+    const used = await nextClient(cut, Date.now() + CHECK_WAIT_MS);
+    const page = used && (await load(used, target, { limit: 1 }).catch(() => undefined));
+    if (toRaw(on.early[id]) !== checking) return;
+    if (page?.queued?.some((each) => each.messageId === id)) {
+      on.early[id] = { refused: LOST.withdraw };
+    } else delete on.early[id];
   }
 
   function failed(target: ThreadTarget, error: unknown): void {
@@ -1013,13 +1029,18 @@ export function createChat(
         return 'kept';
       } catch (error) {
         clear();
-        failed(target, error);
-        const unanswered =
+        const gone =
           used?.isClosed ||
-          isTimeout(error) ||
-          invalidResultMethod(error) !== null ||
           (error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE);
-        return unanswered ? 'unanswered' : 'kept';
+        if (used && (gone || isTimeout(error))) {
+          const checking: Early = { effect: { type: 'leaves' }, checking: true };
+          const on = thread(target);
+          on.early[id] = checking;
+          void checkWithdrawal(gone ? used : undefined, target, id, checking);
+          return 'unanswered';
+        }
+        failed(target, error);
+        return invalidResultMethod(error) !== null ? 'unanswered' : 'kept';
       }
     },
     async interrupt(target) {

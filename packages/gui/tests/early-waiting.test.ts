@@ -219,7 +219,11 @@ test('opening a discussion waits for the reply', async () => {
   const discuss = option('discuss', { role: 'discuss', effect: STAYS });
   const { series, state, request } = world(item('a', { options: [discuss] }));
   const replied = series.reply({ option: 'discuss' });
-  expect([series.state.item?.id, series.state.busy, state]).toEqual(['a', true, {}]);
+  expect([series.state.item?.id, series.state.busy, state]).toEqual([
+    'a',
+    true,
+    { 's/a': { effect: { type: 'value', value: null } } },
+  ]);
   request().reject(new Error('no'));
   await replied;
   expect(series.state.error).toBe('no');

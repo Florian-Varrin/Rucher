@@ -1500,6 +1500,8 @@ test('a refused reset puts the value in force back in its field', async () => {
 test('a value typed as the connection drops stays in its field', async () => {
   const window = await applyCheck(() => new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'gone'));
   window.type('typed');
+  await flush();
+  window.settings.attach(fakeClient(pageOf()));
   await window.refused();
   await flush();
   expect(window.field().value).toBe('typed');

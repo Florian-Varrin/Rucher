@@ -86,9 +86,13 @@ function withChange(early: EarlyState | undefined, session: TreeSession): TreeSe
     .find((words) => words !== null);
   const left = hasLeft(early, at('hide'));
   if (pinned === undefined && name === undefined && !saying && !left) return session;
+  // The menu follows the pin shown.
+  const { can } = session;
+  const pinnable = can.pin === true || can.unpin === true;
   return {
     ...session,
     ...(pinned === undefined ? {} : { pinned }),
+    ...(pinned === undefined || !pinnable ? {} : { can: { ...can, pin: !pinned, unpin: pinned } }),
     ...(name === undefined ? {} : { name }),
     ...(saying ? { saying } : {}),
     ...(left ? { left } : {}),

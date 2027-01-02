@@ -97,11 +97,16 @@ watchEffect(() => {
 });
 const position = computed(() => props.series.position());
 const early = computed(() => props.desk.state.early?.[`${props.session}/${props.item.id}`]);
-const doing = computed(() =>
-  early.value?.checking || early.value?.effect?.type === 'works' ? earlyWords(early.value) : null,
-);
 // An answer held until the plan's step changes are over.
 const holding = ref(false);
+// The item whose discussion was asked for.
+const opening = ref<string | null>(null);
+const doing = computed(() => {
+  if (early.value?.checking || early.value?.effect?.type === 'works')
+    return earlyWords(early.value);
+  if (holding.value) return 'Saving the step change first…';
+  return state.busy && opening.value === props.item.id ? 'Opening…' : null;
+});
 const locked = computed(
   () => holding.value || state.busy || state.frozen !== null || early.value?.effect !== undefined,
 );
@@ -269,8 +274,11 @@ function pick(index: number): void {
 }
 
 async function answerOption(option: string, fields?: Record<string, string>): Promise<void> {
-  const send = (id: string): void =>
+  const send = (id: string): void => {
+    const discuss = props.item.options.find((each) => each.id === id)?.role === 'discuss';
+    opening.value = discuss && !props.item.thread ? props.item.id : null;
     void props.series.reply({ option: id, ...(fields ? { fields } : {}) });
+  };
   const changes = planApproval.value?.settled();
   if (!changes) return send(option);
   const item = props.item.id;

@@ -5,7 +5,7 @@ import type {
   MethodResult,
   RequestOptions,
 } from '@rucher/protocol';
-import { answered, type EarlyEffects, NOT_CONNECTED } from './early.ts';
+import { answered, type EarlyEffects, LOST, NOT_CONNECTED } from './early.ts';
 
 export interface JobRef {
   session: string;
@@ -58,7 +58,13 @@ export const emptyJobDone = (): JobDoneState => ({
   asks: {},
 });
 
-export function createJobDone(state: JobDoneState, request: Request, early: EarlyEffects): JobDone {
+export function createJobDone(
+  state: JobDoneState,
+  request: Request,
+  early: EarlyEffects,
+  // Whether the end can still be asked for, as last read.
+  offered: (ref: JobRef) => boolean = () => false,
+): JobDone {
   const close = (key: string) => {
     if (state.open && jobKey(state.open) === key) state.open = null;
   };
@@ -87,7 +93,7 @@ export function createJobDone(state: JobDoneState, request: Request, early: Earl
       delete state.missing[key];
       delete state.asks[key];
       const summary = state.drafts[key]?.trim();
-      const sent = await early.send(subject, { type: 'works', text: busy }, () =>
+      const ask = () =>
         answered(() =>
           request(
             'job.done',
@@ -100,8 +106,23 @@ export function createJobDone(state: JobDoneState, request: Request, early: Earl
             },
             GESTURE,
           ),
-        ),
-      );
+        );
+      let sent;
+      try {
+        sent = await early.sendOrSay(
+          subject,
+          { type: 'works', text: busy },
+          ask,
+          () => offered(ref),
+          undefined,
+          LOST.job,
+        );
+      } catch (error) {
+        early.clear(subject);
+        state.missing[key] = { points: [{ text: (error as Error).message }] };
+        close(key);
+        return 'lost';
+      }
       if (sent.lost) {
         close(key);
         return 'lost';

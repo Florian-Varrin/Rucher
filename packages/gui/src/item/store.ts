@@ -7,7 +7,7 @@ import type {
   PendingItem,
 } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
-import { type Effect, type EarlyEffects, LOST_ERROR, lostReason } from '../desk/early.ts';
+import { type Effect, type EarlyEffects, LOST, LOST_ERROR, lostReason } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -753,7 +753,19 @@ export function createSeries({
       state.busy = true;
       try {
         const written = state.typed[key(item)]?.text;
-        const result = await post(session, item, input);
+        let result: Awaited<ReturnType<typeof post>>;
+        if (early && effect) {
+          const sent = await early.sendOrSay(
+            key(item),
+            { type: 'value', value: null },
+            () => post(session, item, input),
+            () => !listed().get(item)?.thread,
+            asked,
+            LOST.discuss,
+          );
+          if (sent.lost) return;
+          result = sent.result;
+        } else result = await post(session, item, input);
         spend(key(item), input, written);
         await desk.refresh().catch(() => undefined);
         // A discussion keeps the item open, with the options the reply itself changed.
@@ -775,6 +787,7 @@ export function createSeries({
           await desk.refresh().catch(() => undefined);
           if (state.item?.id === item) state.frozen = 'gone';
         } else state.error = (error as Error).message;
+        early?.clear(key(item));
       } finally {
         state.busy = false;
         sync();

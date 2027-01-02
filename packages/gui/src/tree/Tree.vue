@@ -198,12 +198,14 @@ function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
 }
 
 const renaming = ref<{ session: string; name: string } | null>(null);
+// A name that did not go, for the next rename to start from.
+const unsentNames = new Map<string, string>();
 
 const rowOf = (session: string) =>
   root.value?.querySelector<HTMLElement>(`[data-session="${session}"]`);
 
 function startRename(session: TreeSession): void {
-  renaming.value = { session: session.id, name: session.name };
+  renaming.value = { session: session.id, name: unsentNames.get(session.id) ?? session.name };
   void nextTick(() => {
     const input = rowOf(session.id)?.querySelector('input');
     input?.focus();
@@ -215,6 +217,11 @@ function endRename(refocus: boolean): void {
   const session = renaming.value?.session;
   renaming.value = null;
   if (refocus && session) void nextTick(() => rowOf(session)?.focus());
+}
+
+function cancelRename(): void {
+  if (renaming.value) unsentNames.delete(renaming.value.session);
+  endRename(true);
 }
 
 // A refresh may move the row being renamed, which takes the focus from its field.
@@ -254,7 +261,16 @@ function rename(session: TreeSession): void {
   if (!current) return;
   const name = current.name.trim();
   endRename(true);
-  if (name && name !== session.name) void act(() => props.desk.renameSession(session.id, name));
+  unsentNames.delete(session.id);
+  if (!name || name === session.name) return;
+  void act(async () => {
+    try {
+      await props.desk.renameSession(session.id, name);
+    } catch (error) {
+      unsentNames.set(session.id, name);
+      throw error;
+    }
+  });
 }
 
 function menuItem(session: TreeSession, action: SessionAction): MenuItem {
@@ -668,7 +684,7 @@ function key(
                   data-testid="tree-rename"
                   @click.stop
                   @keydown.enter.exact.prevent="rename(session)"
-                  @keydown.esc.stop.prevent="endRename(true)"
+                  @keydown.esc.stop.prevent="cancelRename"
                   @blur="renameBlur"
                 />
                 <span

@@ -564,6 +564,7 @@ function move(event: KeyboardEvent): void {
       <section v-if="jobs.length > 0 || unclaimed.length > 0" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>
         <Permissions
+          @lost="root?.focus({ preventScroll: true })"
           v-if="unclaimed.length > 0"
           :desk="desk"
           :session="session!.id"
@@ -600,6 +601,7 @@ function move(event: KeyboardEvent): void {
             {{ job.progress.text }}
           </p>
           <Permissions
+            @lost="root?.focus({ preventScroll: true })"
             v-if="job.view?.permissions"
             :desk="desk"
             :session="session!.id"
