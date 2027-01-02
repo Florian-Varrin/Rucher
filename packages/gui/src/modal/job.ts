@@ -24,15 +24,16 @@ export function createJobView(desk: ChoiceDesk, session: string, job: number) {
   async function answer(item: string, option: string): Promise<void> {
     if (state.busy || choiceEarly(desk, session, item)?.effect) return;
     state.replyError = null;
-    const { shown, sent } = sendChoice(desk, session, item, option);
+    const { shown, sent } = sendChoice(desk, session, item, option, load);
     if (!shown) state.busy = true;
     try {
       await sent;
     } catch (error) {
       state.replyError = (error as Error).message;
     }
+    if (shown) return;
     await load();
-    if (!shown) state.busy = false;
+    state.busy = false;
   }
 
   return { state, load, answer };

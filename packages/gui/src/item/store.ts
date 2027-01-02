@@ -7,7 +7,7 @@ import type {
   PendingItem,
 } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
-import type { Effect, EarlyEffects } from '../desk/early.ts';
+import { type Effect, type EarlyEffects, LOST_ERROR, lostReason } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -17,6 +17,7 @@ import {
   sameChoice,
   skipped,
   walksQuestions,
+  wasTaken,
 } from './series.ts';
 import { isMine } from '../desk/jobs.ts';
 
@@ -28,7 +29,7 @@ export type ReplyInput = Pick<
 export const GONE_NOTICE = 'That item no longer waits. Alt+N for the next one, Esc to close.';
 export const CHANGED_NOTICE = 'That item changed. Alt+N to read it again.';
 export const OFFLINE_ERROR = 'Not connected to a Rucher server';
-export const LOST_ERROR = 'Connection lost: answer again';
+export { LOST_ERROR };
 
 interface Typed {
   text: string;
@@ -42,12 +43,18 @@ interface Typed {
   stamp: string;
   // Once sent, the text is saved until the server has it.
   sent?: boolean;
+  // The message on its way, out of the field.
+  going?: string;
 }
+
+const joined = (...parts: (string | undefined)[]): string =>
+  parts.filter((part) => part?.trim()).join('\n\n');
 
 const ANSWERS_KEY = 'rucher.gui.answers';
 
 interface KeptAnswers {
   text?: string;
+  going?: string;
   picks: Record<number, string[]>;
   free: Record<number, string>;
   at: number;
@@ -65,7 +72,7 @@ function readAnswers(storage: Pick<Storage, 'getItem'> | undefined): Record<stri
 }
 
 function keptOf(one: Typed): boolean {
-  if (one.sent && one.text.trim()) return true;
+  if (one.going?.trim() || (one.sent && one.text.trim())) return true;
   return Boolean(
     one.stamp &&
     (one.at > 0 ||
@@ -84,8 +91,15 @@ function writeAnswers(
   for (const at of touched) {
     const one = typed[at];
     if (one && keptOf(one)) {
-      const { picks, free, at: question, stamp, sent, text } = one;
-      kept[at] = { picks, free, at: question, stamp, ...(sent ? { text } : {}) };
+      const { picks, free, at: question, stamp, sent, text, going } = one;
+      kept[at] = {
+        picks,
+        free,
+        at: question,
+        stamp,
+        ...(sent ? { text } : {}),
+        ...(going === undefined ? {} : { going }),
+      };
     } else delete kept[at];
   }
   try {
@@ -184,8 +198,8 @@ export function createSeries({
   const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
   const early = desk.early;
-  // Each refused item as it was answered, which is all its refusal is about.
-  const refusedOn = new Map<string, PendingItem>();
+  // The items whose own message is on its way, which changes what they offer.
+  const saying = new Set<string>();
   // Counts the person's own moves between items.
   let moves = 0;
   // The plan versions the person saved, by session and agent, each with the one it was made from.
@@ -197,8 +211,9 @@ export function createSeries({
   const persist = (): void => writeAnswers(storage, touched, state.typed);
   const restore = (at: string, one: KeptAnswers): void => {
     state.typed[at] = {
-      text: one.text ?? '',
-      ...(one.text === undefined ? {} : { sent: true }),
+      // A message cut off on its way is offered again.
+      text: joined(one.going, one.text),
+      ...(one.text === undefined && one.going === undefined ? {} : { sent: true }),
       fields: {},
       picks: one.picks ?? {},
       free: one.free ?? {},
@@ -230,15 +245,21 @@ export function createSeries({
     return typed;
   };
 
-  function forgetRefusal(at: string): void {
-    refusedOn.delete(at);
-    early?.clear(at);
-  }
-  function dropOutdated(at: string, item: PendingItem): void {
-    const was = refusedOn.get(at);
-    if (!was || sameChoice(was, item)) return;
-    forgetRefusal(at);
+  // A refusal is about the item as it was then.
+  function dropOutdated(at: string, item: PendingItem | undefined): void {
+    const was = early?.state[at]?.about as PendingItem | undefined;
+    if (!was || (item && sameChoice(was, item))) return;
+    early!.clear(at);
     if (at === key(state.item?.id ?? '')) state.error = null;
+  }
+
+  function forgetOutdated(): void {
+    for (const [at, one] of Object.entries(early?.state ?? {})) {
+      if (!one.about) continue;
+      const slash = at.indexOf('/');
+      const session = at.slice(0, slash);
+      if (items(session) !== undefined) dropOutdated(at, listed(session).get(at.slice(slash + 1)));
+    }
   }
 
   // What was typed for items that left without it goes to the drafts.
@@ -263,10 +284,12 @@ export function createSeries({
       delete saved[at];
       touched.add(at);
       persist();
-      const text = [typed.text, ...Object.values(typed.fields), ...Object.values(typed.free)]
-        .map((part) => part.trim())
-        .filter(Boolean)
-        .join('\n\n');
+      const { going, text: begun, fields, free } = typed;
+      const text = joined(
+        ...[going, begun, ...Object.values(fields), ...Object.values(free)].map((part) =>
+          part?.trim(),
+        ),
+      );
       if (text) kept.push(chat.keepUnsent({ session, agent: null }, { text, images: [] }));
     }
     await Promise.all(kept);
@@ -280,8 +303,8 @@ export function createSeries({
       ),
     );
     await Promise.all([...sessions].map((session) => keep(session)));
-    return Object.values(state.typed).some(({ text, fields, picks, free }) => {
-      if ([text, ...Object.values(fields)].some((part) => part.trim())) return true;
+    return Object.values(state.typed).some(({ text, going, fields, picks, free }) => {
+      if ([text, going ?? '', ...Object.values(fields)].some((part) => part.trim())) return true;
       // Question answers are on disk when a storage is given.
       if (storage) return false;
       return (
@@ -350,11 +373,13 @@ export function createSeries({
     void keep();
   }
 
+  const onItsWay = (id: string): boolean => early?.state[key(id)]?.effect !== undefined;
+
   // Goes on to `next`, else to what arrived meanwhile; with neither, the composer comes back.
   function advance(next: string | null): void {
     const waiting = listed();
     collect();
-    const open = (id: string) => waiting.has(id) && !answered.has(id);
+    const open = (id: string) => waiting.has(id) && !answered.has(id) && !onItsWay(id);
     moveTo(next && open(next) ? next : state.ids.find((id) => open(id) && !visited.has(id)));
     state.armedAt = now() + ARM_MS;
   }
@@ -393,15 +418,16 @@ export function createSeries({
 
   // Follows the list, without ever putting other options under the person's keys.
   function sync(): void {
+    forgetOutdated();
     if (state.session === null || state.busy) return;
     if (items(state.session) === undefined) return;
     const waiting = listed();
-    for (const item of waiting.values()) dropOutdated(key(item.id), item);
     if (state.item) {
       collect();
       const current = state.item.id;
       const item = waiting.get(current);
       if (!item) state.frozen = 'gone';
+      else if (saying.has(key(current))) state.frozen = null;
       else if (ownSave(item)) {
         const at = state.item.options.findIndex((option) => option.id === state.option);
         state.option = item.options[at]?.id ?? null;
@@ -426,10 +452,14 @@ export function createSeries({
     desk.request('pending.reply', { session, item, ...input }, { timeoutMs: 10 * 60_000 });
 
   // The server has what was typed.
-  function spend(at: string, input: ReplyInput, written: string | undefined): void {
+  // `written`: what the field held, when the message did not leave it.
+  function spend(at: string, input: ReplyInput, written?: string): void {
     const typed = state.typed[at];
     if (!typed) return;
-    if (input.text !== undefined && typed.text === written) typed.text = '';
+    if (input.text !== undefined) {
+      delete typed.going;
+      if (typed.text === written) typed.text = '';
+    }
     if (input.fields) typed.fields = {};
     if (input.answers) {
       typed.picks = {};
@@ -445,11 +475,30 @@ export function createSeries({
     }
   }
 
+  // The message leaves the field, and stays saved until the server has it.
+  function depart(at: string, typed: Typed): void {
+    typed.going = typed.text;
+    typed.text = '';
+    typed.sent = true;
+    touched.add(at);
+    persist();
+  }
+
+  // What did not go comes back, what was typed meanwhile after it.
+  function unsend(at: string): void {
+    const typed = state.typed[at];
+    if (typed?.going === undefined) return;
+    typed.text = joined(typed.going, typed.text);
+    delete typed.going;
+    touched.add(at);
+    persist();
+  }
+
   // The item the server names next, when the series ended before it was listed.
   function follow(session: string, next: string, ids: string[], since: number): void {
     if (state.item || state.session !== session || moves !== since || composing()) return;
     const item = listed().get(next);
-    if (!item || answered.has(next)) return;
+    if (!item || answered.has(next) || onItsWay(next)) return;
     state.ids = ids.includes(next) ? ids : [...ids, next];
     show(item);
     state.armedAt = now() + ARM_MS;
@@ -476,42 +525,44 @@ export function createSeries({
     }
     const at = key(item.id);
     const typed = state.typed[at];
-    const written = typed?.text;
-    if (typed && input.text !== undefined) {
-      typed.sent = true;
-      touched.add(at);
-      persist();
-    }
+    if (typed && input.text !== undefined) depart(at, typed);
     answered.add(item.id);
-    const sending = early.send(at, effect, () => send(session, item.id, input));
+    const sending = early.send(at, effect, () => send(session, item.id, input), item);
     collect();
     const ids = [...state.ids];
     advance(null);
     const since = moves;
 
-    const back = (reason: string): void => {
+    const back = (reason: string, said = `Not answered, ${item.title}`): void => {
+      unsend(at);
       answered.delete(item.id);
-      refusedOn.set(at, item);
-      notice?.show(`Not answered, ${item.title}: ${reason}`);
+      notice?.show(`${said}: ${reason}`);
       if (state.session === session && state.item?.id === item.id) state.error = reason;
     };
     try {
       const outcome = await sending;
       if (outcome.lost) {
         // Unknown: neither taken nor refused, so what was typed stays.
-        if (items(session) === undefined) answered.delete(item.id);
-        else if (taken(session, item, effect)) spend(at, input, written);
-        else {
-          early.refuse(at, LOST_ERROR);
-          back(LOST_ERROR);
+        if (items(session) === undefined) {
+          unsend(at);
+          answered.delete(item.id);
+        } else if (wasTaken(item, listed(session).get(item.id), effect)) {
+          // Gone tells nothing of whether the message arrived.
+          if (!listed(session).has(item.id)) unsend(at);
+          spend(at, input);
+        } else {
+          const reason = lostReason(effect);
+          early.refuse(at, reason, item);
+          back(reason, effect.type === 'works' ? item.title : undefined);
         }
         await keep(session);
       } else if (!outcome.result) {
         notice?.show(`${item.title}: that item no longer waits`);
+        unsend(at);
         await outcome.confirmed;
         await keep(session);
       } else {
-        spend(at, input, written);
+        spend(at, input);
         const { next } = outcome.result;
         void outcome.confirmed.then(() => {
           if (next) follow(session, next, ids, since);
@@ -522,12 +573,6 @@ export function createSeries({
       back((error as Error).message);
       sync();
     }
-  }
-
-  // An item that stays while it is taken tells it by what it offers.
-  function taken(session: string, item: PendingItem, effect: Effect): boolean {
-    const after = listed(session).get(item.id);
-    return !after || (effect.type !== 'leaves' && !sameChoice(item, after));
   }
 
   // A message in the item's thread: the item stays open, the text shown as said.
@@ -542,43 +587,49 @@ export function createSeries({
       return;
     }
     const at = key(item.id);
-    const typed = typedFor(item.id);
-    const written = typed.text;
-    typed.sent = true;
-    touched.add(at);
-    persist();
+    depart(at, typedFor(item.id));
+    saying.add(at);
     const input = { text };
-    const sending = early.send(at, { type: 'value', value: text }, () =>
-      send(session, item.id, input),
+    const sending = early.send(
+      at,
+      { type: 'value', value: text },
+      () => send(session, item.id, input),
+      item,
     );
     const here = (): boolean => state.session === session && state.item?.id === item.id;
+    // Nothing came of it: the text is the person's again.
+    const unsaid = (): void => {
+      saying.delete(at);
+      unsend(at);
+    };
     const back = (reason: string): void => {
-      // What was typed meanwhile follows what did not go.
-      if (typed.text !== written) {
-        typed.text = [written, typed.text].filter((part) => part.trim()).join('\n\n');
-        persist();
-      }
-      refusedOn.set(at, item);
+      unsaid();
       if (here()) state.error = reason;
-      else notice?.show(`Not answered, ${item.title}: ${reason}`);
+      // On an item that changed meanwhile, the reason does not stay with it.
+      const after = listed(session).get(item.id);
+      if (!here() || !after || !sameChoice(item, after)) {
+        notice?.show(`Not answered, ${item.title}: ${reason}`);
+      }
     };
     try {
       const outcome = await sending;
       if (outcome.lost) {
         // Delivered or not, nothing says: the text stays.
         if (listed(session).has(item.id)) {
-          early.refuse(at, LOST_ERROR);
+          early.refuse(at, LOST_ERROR, item);
           back(LOST_ERROR);
-        }
+        } else unsaid();
         await keep(session);
       } else if (!outcome.result) {
         notice?.show(`${item.title}: that item no longer waits`);
+        unsaid();
         await outcome.confirmed;
         await keep(session);
       } else {
-        spend(at, input, written);
+        spend(at, input);
         // The options the reply itself changed are not news to the person.
         void outcome.confirmed.then(() => {
+          saying.delete(at);
           const after = listed(session).get(item.id);
           if (after && here() && !sameChoice(state.item!, after)) {
             put(after);
@@ -594,12 +645,7 @@ export function createSeries({
 
   return {
     state,
-    // Nothing while what was typed is on its way.
-    textOf(item: string): string {
-      const text = state.typed[key(item)]?.text ?? '';
-      const effect = early?.state[key(item)]?.effect;
-      return effect?.type === 'value' && effect.value === text.trim() ? '' : text;
-    },
+    textOf: (item: string): string => state.typed[key(item)]?.text ?? '',
     write(item: string, text: string): void {
       const typed = typedFor(item);
       typed.text = text;
@@ -640,7 +686,9 @@ export function createSeries({
       moves += 1;
       const all = items(session) ?? [];
       const waiting = all.filter(isMine);
-      const target = [...all, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
+      const idle = waiting.find((each) => !early?.state[`${session}/${each.id}`]?.effect);
+      const target =
+        [...all, ...aside(session)].find((each) => each.id === id) ?? idle ?? waiting[0];
       if (!target) return;
       if (!state.item || state.session !== session) {
         leave();
@@ -661,13 +709,14 @@ export function createSeries({
       const waiting = listed();
       collect();
       const current = state.item.id;
-      const open = [...waiting.keys()].filter((id) => !early?.state[key(id)]?.effect);
+      const open = [...waiting.keys()].filter((id) => !onItsWay(id));
       const next = skipped(state.ids, current, new Set(open));
       if (next) moveTo(next);
       else if (state.frozen) leave();
     },
     leave,
     sync,
+    forgetOutdated,
     // Whether a key may still be meant for the item the composer just replaced.
     guarded: (): boolean => !state.item && now() < state.armedAt,
     holdsAnswer,
@@ -687,7 +736,7 @@ export function createSeries({
       const { session, item: asked } = state;
       if (state.busy || !session || !asked || state.frozen || now() < state.armedAt) return;
       if (early?.state[key(asked.id)]?.effect) return;
-      forgetRefusal(key(asked.id));
+      early?.clear(key(asked.id));
       state.error = null;
       const effect = effectOf(asked, input);
       // Nothing waits on the server on these paths, so they are never busy.

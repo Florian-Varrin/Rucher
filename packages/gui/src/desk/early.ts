@@ -11,6 +11,8 @@ export interface Early {
   // The outcome is unknown until the state is read again.
   checking?: true;
   refused?: string;
+  // What the refusal was about, for it to go once that changed.
+  about?: unknown;
 }
 
 export type SessionChange = 'pin' | 'name' | 'done' | 'hide';
@@ -36,7 +38,13 @@ export interface EarlyOptions {
 
 export const CHECKING = 'Checking…';
 export const NOT_CONNECTED = 'Not connected to a Rucher server';
+export const LOST_ERROR = 'Connection lost: answer again';
+export const LOST_WORKS_ERROR = 'Connection lost: it may still be under way';
 const RETRY_MS = 2_000;
+
+// Work the server carries out may still be running: asking again would start it twice.
+export const lostReason = (effect: Effect): string =>
+  effect.type === 'works' ? LOST_WORKS_ERROR : LOST_ERROR;
 
 export const unanswered = (error: unknown): boolean =>
   isTimeout(error) ||
@@ -85,6 +93,54 @@ export function createEarly({ state, online, read }: EarlyOptions) {
     if (waiting.size > 0) readLater();
   }
 
+  // Shows the effect at once; the requests of one subject go one after the other. It throws when
+  // the server refuses.
+  async function send<T>(
+    subject: string,
+    effect: Effect,
+    request: () => Promise<T>,
+    about?: unknown,
+  ): Promise<Sent<T>> {
+    const token = ++clock;
+    latest.set(subject, token);
+    state[subject] = { effect };
+    const before = queues.get(subject);
+    const turn = before ? before.then(request) : request();
+    const settled = turn.catch(() => undefined);
+    queues.set(subject, settled);
+    void settled.then(() => {
+      if (queues.get(subject) === settled) queues.delete(subject);
+    });
+    const drop = (): void => {
+      if (latest.get(subject) === token) delete state[subject];
+    };
+    try {
+      const result = await turn;
+      // An item that left stays gone: the server has answered for it.
+      const check = (): void => {
+        if (effect.type !== 'works' || latest.get(subject) !== token) return;
+        state[subject] = { effect, checking: true };
+      };
+      return { lost: false, result, confirmed: readAgain(check).then(drop) };
+    } catch (error) {
+      if (!unanswered(error)) {
+        if (latest.get(subject) === token) {
+          state[subject] = { refused: (error as Error).message, about };
+        }
+        throw error;
+      }
+      if (latest.get(subject) === token) state[subject] = { effect, checking: true };
+      await readAgain();
+      drop();
+      return { lost: true };
+    }
+  }
+
+  // Says on the subject why it is back.
+  function refuse(subject: string, reason: string, about?: unknown): void {
+    state[subject] = { refused: reason, about };
+  }
+
   return {
     state,
     online,
@@ -105,47 +161,23 @@ export function createEarly({ state, online, read }: EarlyOptions) {
     lost(): void {
       for (const one of waiting) one.check();
     },
-    // Shows the effect at once; the requests of one subject go one after the other. It throws when
-    // the server refuses.
-    async send<T>(subject: string, effect: Effect, request: () => Promise<T>): Promise<Sent<T>> {
-      const token = ++clock;
-      latest.set(subject, token);
-      state[subject] = { effect };
-      const before = queues.get(subject);
-      const turn = before ? before.then(request) : request();
-      const settled = turn.catch(() => undefined);
-      queues.set(subject, settled);
-      void settled.then(() => {
-        if (queues.get(subject) === settled) queues.delete(subject);
-      });
-      const drop = (): void => {
-        if (latest.get(subject) === token) delete state[subject];
-      };
-      try {
-        const result = await turn;
-        // An item that left stays gone: the server has answered for it.
-        const check = (): void => {
-          if (effect.type !== 'works' || latest.get(subject) !== token) return;
-          state[subject] = { effect, checking: true };
-        };
-        return { lost: false, result, confirmed: readAgain(check).then(drop) };
-      } catch (error) {
-        if (!unanswered(error)) {
-          if (latest.get(subject) === token) {
-            state[subject] = { refused: (error as Error).message };
-          }
-          throw error;
-        }
-        if (latest.get(subject) === token) state[subject] = { effect, checking: true };
-        await readAgain();
-        drop();
-        return { lost: true };
-      }
+    send,
+    // For a gesture with no reply to act on: one whose reply is lost, and whose subject is still
+    // there once read again, throws why.
+    async sendOrSay(
+      subject: string,
+      effect: Effect,
+      request: () => Promise<unknown>,
+      there: () => boolean,
+      about?: unknown,
+    ): Promise<void> {
+      const sent = await send(subject, effect, request, about);
+      if (!sent.lost || state[subject] || !there()) return;
+      const reason = lostReason(effect);
+      refuse(subject, reason, about);
+      throw new Error(reason);
     },
-    // Says on the subject why it is back.
-    refuse(subject: string, reason: string): void {
-      state[subject] = { refused: reason };
-    },
+    refuse,
     // Forgets why the subject came back.
     clear(subject: string): void {
       if (state[subject]?.refused !== undefined) delete state[subject];

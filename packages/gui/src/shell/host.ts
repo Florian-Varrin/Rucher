@@ -20,6 +20,7 @@ import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
 import { isMine } from '../desk/jobs.ts';
 import type { AgentView } from '../desk/status.ts';
+import { hasLeft } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Series } from '../item/store.ts';
 import type { Launcher } from '../launch/store.ts';
@@ -475,11 +476,12 @@ export function createHost(context: HostContext) {
       await chat.compact(agent, focus.trim() || undefined, agentWorks(state, target.session, name));
       return null;
     },
-    requestedLaunches: () =>
-      requestedProposals(context.session()?.view ?? null).map((proposal) => ({
-        value: String(proposal.id),
-        detail: proposal.label,
-      })),
+    requestedLaunches: () => {
+      const session = context.session();
+      return requestedProposals(session?.view ?? null)
+        .filter((proposal) => !hasLeft(state.early, `${session!.id}/proposal:${proposal.id}`))
+        .map((proposal) => ({ value: String(proposal.id), detail: proposal.label }));
+    },
     async dismissLaunch(id) {
       const session = context.session();
       if (!session) return null;

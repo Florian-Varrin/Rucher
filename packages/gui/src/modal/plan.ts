@@ -342,15 +342,16 @@ export function createPlanView(
       if (!taken) return;
     }
     state.saveError = null;
-    const { shown, sent } = sendChoice(desk, session, item, option);
+    const { shown, sent } = sendChoice(desk, session, item, option, load);
     if (!shown) state.saving = true;
     try {
       await sent;
     } catch (error) {
       state.saveError = (error as Error).message;
     }
+    if (shown) return;
     await load();
-    if (!shown) state.saving = false;
+    state.saving = false;
   }
 
   function open(beside?: string): void {

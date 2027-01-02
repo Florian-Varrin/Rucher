@@ -2,11 +2,13 @@
 import {
   type AnswerEffect,
   encodeLine,
+  ERROR_CODES,
   failure,
   type JobStepView,
   memoryTransportPair,
   type PendingItem,
   type PendingOption,
+  ProtocolError,
 } from '@rucher/protocol';
 import { createApp, createSSRApp, nextTick, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
@@ -72,6 +74,7 @@ function world(first: PendingItem) {
   const listed = [first, item('next')];
   const sent: object[] = [];
   const notices: string[] = [];
+  const drafts: string[] = [];
   let request = held();
   const early = createEarly({ state, online: () => true, read: () => {} });
   const desk = {
@@ -86,7 +89,7 @@ function world(first: PendingItem) {
   };
   const series = createSeries({
     desk,
-    chat: { keepUnsent: async () => {} },
+    chat: { keepUnsent: async (_, content) => void drafts.push(content.text) },
     notice: { show: (line) => void notices.push(line) },
     items: () => listed.filter((one) => !hasLeft(state, `s/${one.id}`)),
   });
@@ -102,6 +105,8 @@ function world(first: PendingItem) {
     listed,
     sent,
     notices,
+    drafts,
+    early,
     read,
     ids: () => listed.filter((one) => !hasLeft(state, `s/${one.id}`)).map((one) => one.id),
     request: () => request,
@@ -280,6 +285,267 @@ test.each([
   expect(html.includes('data-testid="step-choice-go"')).toBe(offered);
   if (offered) expect(html).toContain('aria-disabled="true"');
   expect(html.includes(words)).toBe(true);
+});
+
+const closed = new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'Connection closed');
+
+const flush = async (): Promise<void> => {
+  for (let index = 0; index < 10; index++) await Promise.resolve();
+};
+
+test('a message whose item is gone is drafted with what was typed meanwhile', async () => {
+  const { series, listed, drafts, request, read } = world(discussed);
+  series.write('a', 'long message');
+  const replied = series.reply({ text: 'long message' });
+  series.write('a', 'more');
+  series.open('s', 'next');
+  request().reject(Object.assign(new Error('gone'), { data: { code: 'PENDING_GONE' } }));
+  await flush();
+  listed.shift();
+  read();
+  await replied;
+  expect(drafts).toEqual(['long message\n\nmore']);
+});
+
+test('a message whose reply is lost, its item no longer listed, is drafted', async () => {
+  const { series, listed, drafts, request, read } = world(discussed);
+  series.write('a', 'long message');
+  const replied = series.reply({ text: 'long message' });
+  series.write('a', 'more');
+  series.open('s', 'next');
+  request().reject(closed);
+  await flush();
+  listed.shift();
+  read();
+  await replied;
+  expect(drafts).toEqual(['long message\n\nmore']);
+});
+
+test('a free answer whose reply is lost, its item no longer listed, is drafted', async () => {
+  const { series, listed, drafts, request, read } = world(item('a'));
+  series.write('a', 'long answer');
+  const replied = series.reply({ text: 'long answer' });
+  request().reject(closed);
+  await flush();
+  listed.shift();
+  read();
+  await replied;
+  expect(drafts).toEqual(['long answer']);
+});
+
+test('what is typed while a message is on its way stays, even when it starts the same', () => {
+  const { series } = world(discussed);
+  series.write('a', 'yes');
+  void series.reply({ text: 'yes' });
+  series.write('a', 'yes');
+  expect(series.textOf('a')).toBe('yes');
+});
+
+test.each([
+  ['leaves', LEAVES, 'Connection lost: answer again'],
+  ['works', APPLYING, 'Connection lost: it may still be under way'],
+])('a lost commit or answer that %s says so', async (_, effect, words) => {
+  const { series, state, request, read } = world(
+    item('a', { options: [option('go', { effect })] }),
+  );
+  const replied = series.reply({ option: 'go' });
+  request().reject(closed);
+  await flush();
+  read();
+  await replied;
+  expect(state['s/a']?.refused).toBe(words);
+});
+
+test('an item on its way is not opened nor shown next', async () => {
+  const { series, listed, request, read } = world(
+    item('a', { options: [option('go', { effect: APPLYING })] }),
+  );
+  listed.push(item('last'));
+  void series.reply({ option: 'go' });
+  series.leave();
+  series.open('s');
+  expect(series.state.item?.id).toBe('next');
+  series.leave();
+  series.open('s', 'next');
+  const replied = series.reply({ option: 'go' });
+  series.open('s', 'next');
+  request().resolve({ next: null });
+  await replied;
+  read();
+  expect(series.state.item?.id).not.toBe('a');
+});
+
+test('the next item after an answer skips one on its way', async () => {
+  const { series, listed } = world(item('a', { options: [option('go', { effect: APPLYING })] }));
+  listed.push(item('last'));
+  void series.reply({ option: 'go' });
+  series.leave();
+  series.open('s', 'next');
+  await vi.waitFor(() => expect(series.state.armedAt).toBe(0), LONG);
+  void series.reply({ option: 'go' });
+  expect(series.state.item?.id).toBe('last');
+});
+
+test('the options its own message changes do not freeze the item', async () => {
+  const { series, listed, request, read } = world(discussed);
+  const replied = series.reply({ text: 'yes' });
+  listed[0] = { ...discussed, options: [option('other')] };
+  series.sync();
+  expect(series.state.frozen).toBeNull();
+  request().resolve({ next: 'a', thread: 1 });
+  await replied;
+  series.sync();
+  expect(series.state.frozen).toBeNull();
+  read();
+  await vi.waitFor(() => expect(series.state.item?.options[0]?.id).toBe('other'), LONG);
+  expect(series.state.frozen).toBeNull();
+});
+
+test.each([
+  ['changed', (listed: PendingItem[]) => (listed[0] = { ...listed[0]!, text: 'new' })],
+  ['left', (listed: PendingItem[]) => listed.shift()],
+])('a refusal from a step view goes once its item %s', async (_, change) => {
+  const first = item('step:1:a');
+  const { series, desk, state, listed, request } = world(first);
+  series.leave();
+  const view = createJobView(
+    {
+      early: desk.early,
+      state: { ...desk.state, snapshot: snapshot([first]) },
+      request: ((method: string, params: object) =>
+        method === 'pending.reply'
+          ? (desk.request as (method: string, params: object) => Promise<unknown>)(method, params)
+          : Promise.resolve({ steps: [] })) as never,
+    } as never,
+    's',
+    1,
+  );
+  const answered = view.answer(first.id, 'go');
+  request().reject(new Error('no'));
+  await answered;
+  expect(state['s/step:1:a']?.refused).toBe('no');
+  change(listed);
+  series.forgetOutdated();
+  expect(state['s/step:1:a']).toBeUndefined();
+});
+
+// A view of a step whose own read is held.
+function stepView(make: (desk: never) => ReturnType<typeof createJobView | typeof createPlanView>) {
+  const state: EarlyState = {};
+  const early = createEarly({ state, online: () => true, read: () => {} });
+  const reply = held();
+  const own = held();
+  const view = make({
+    early,
+    state: { early: state, snapshot: snapshot([item('step:1:a')]) },
+    request: (method: string) => {
+      if (method === 'pending.reply') return reply.promise;
+      return own.promise;
+    },
+  } as never);
+  const read = (): void => {
+    early.reading('state')();
+    early.reading('sessions')();
+  };
+  return { view, state, reply, own, read };
+}
+
+const views = [
+  ['the job window', (desk: never) => createJobView(desk, 's', 1)],
+  [
+    'the plan graph',
+    (desk: never) => createPlanView(desk, createModal(undefined, {}), 's', 'cart'),
+  ],
+] as const;
+
+test.each(views)('a choice of %s stays hidden until the view is read', async (_, make) => {
+  const { view, state, reply, own, read } = stepView(make);
+  const answered = view.answer('step:1:a', 'go');
+  reply.resolve({ next: null });
+  await flush();
+  read();
+  await flush();
+  expect(state['s/step:1:a']?.effect).toEqual(LEAVES);
+  own.reject(new Error('unread'));
+  await flush();
+  read();
+  await answered;
+  await vi.waitFor(() => expect(state).toEqual({}), LONG);
+});
+
+test.each(views)('a choice of %s whose reply is lost says so', async (_, make) => {
+  const { view, state, reply, own, read } = stepView(make);
+  const answered = view.answer('step:1:a', 'go');
+  own.reject(new Error('unread'));
+  reply.reject(closed);
+  await flush();
+  read();
+  await answered;
+  expect(state['s/step:1:a']?.refused).toBe('Connection lost: answer again');
+  expect(
+    'replyError' in view.state ? view.state.replyError : (view.state as never)['saveError'],
+  ).toBe('Connection lost: answer again');
+});
+
+// The mock server, holding one of each, one method of which loses its reply.
+function losing(method: string) {
+  let session = '';
+  const platform: Platform = {
+    id: 'web',
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server);
+      return Promise.resolve({
+        ...client,
+        onLine(next) {
+          client.onLine((line) => {
+            const message = JSON.parse(line);
+            const view = message.result?.workspaces?.[0]?.sessions?.[0];
+            if (!view?.proposals) return next(line);
+            session = view.id;
+            view.permissions = [
+              { id: 7, acts: ['commit'], words: 'go', at: '2026-12-02T00:00:00.000Z' },
+            ];
+            view.proposals.push({
+              id: 7,
+              status: 'requested',
+              request: { instruction: 'Audit.' },
+              label: 'Audit.',
+              fields: null,
+              problem: null,
+              createdAt: '2026-12-02T00:00:00.000Z',
+            });
+            next(encodeLine(message));
+          });
+        },
+        send(line) {
+          const asked = JSON.parse(line) as { id: number; method: string };
+          if (asked.method !== method) return client.send(line);
+          return false;
+        },
+      });
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+  };
+  return { platform, session: () => session };
+}
+
+test.each([
+  ['a permission given', 'permission.cancel', 'grant'],
+  ['a launch request', 'launch.dismiss', 'proposal'],
+])('cancelling %s whose reply is lost says so', async (_, method, kind) => {
+  const { platform, session } = losing(method);
+  const desk = createDesk(platform);
+  await desk.start();
+  await vi.waitFor(() => expect(session()).not.toBe(''), LONG);
+  const gone =
+    method === 'permission.cancel'
+      ? desk.cancelPermission(session(), 7)
+      : desk.dismissProposal(session(), 7);
+  await expect(gone).rejects.toThrow('Connection lost: answer again');
+  expect(desk.state.early[`${session()}/${kind}:7`]?.refused).toBe('Connection lost: answer again');
+  desk.stop();
 });
 
 // The mock server, one method of which is held to be refused.

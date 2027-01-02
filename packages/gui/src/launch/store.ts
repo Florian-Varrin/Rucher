@@ -82,7 +82,10 @@ export interface Launcher {
   ask(): Promise<number | null>;
 }
 
-export function createLauncher(): Launcher {
+// `dismissal` shows the request gone at once; without it, the window waits for the server.
+export function createLauncher(
+  dismissal?: (session: string, proposal: number) => Promise<void>,
+): Launcher {
   const state = reactive<LauncherState>({
     session: null,
     step: 'request',
@@ -336,12 +339,19 @@ export function createLauncher(): Launcher {
       if (!client || !session || proposal === null) return false;
       const sending = opening;
       try {
-        await client.request('launch.dismiss', { session, proposal });
+        if (dismissal) {
+          const sent = dismissal(session, proposal);
+          this.close();
+          await sent;
+        } else {
+          await client.request('launch.dismiss', { session, proposal });
+          if (sending === opening) state.session = null;
+        }
         edits.delete(`${session}/${proposal}`);
-        if (sending === opening) state.session = null;
         return true;
       } catch (error) {
-        if (sending === opening) state.error = (error as Error).message;
+        // A window already closed shows nothing: whoever gave `dismissal` says why.
+        if (!dismissal && sending === opening) state.error = (error as Error).message;
         return false;
       }
     },

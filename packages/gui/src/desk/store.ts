@@ -625,6 +625,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  const viewOf = (session: string) =>
+    state.snapshot?.workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((one) => one.id === session);
+
   const onItsWay = (session: string, what: SessionChange): boolean =>
     state.early[sessionSubject(session, what)]?.effect !== undefined;
 
@@ -825,16 +830,27 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await refresh();
     },
     async cancelPermission(session, id) {
-      await early.send(`${session}/grant:${id}`, { type: 'leaves' }, async () =>
-        connected().request('permission.cancel', { session, id }),
+      await early.sendOrSay(
+        `${session}/grant:${id}`,
+        { type: 'leaves' },
+        async () => connected().request('permission.cancel', { session, id }),
+        () => {
+          const view = viewOf(session);
+          return [view, ...(view?.jobs ?? [])].some((holder) =>
+            holder?.permissions?.some((one) => one.id === id),
+          );
+        },
       );
     },
     async agentContext(session, agent) {
       return connected().request('agent.context', { session, agent });
     },
     async dismissProposal(session, proposal) {
-      await early.send(`${session}/proposal:${proposal}`, { type: 'leaves' }, async () =>
-        connected().request('launch.dismiss', { session, proposal }),
+      await early.sendOrSay(
+        `${session}/proposal:${proposal}`,
+        { type: 'leaves' },
+        async () => connected().request('launch.dismiss', { session, proposal }),
+        () => viewOf(session)?.proposals.some((one) => one.id === proposal) === true,
       );
     },
     onChanges(listener) {

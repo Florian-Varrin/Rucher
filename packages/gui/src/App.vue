@@ -51,7 +51,12 @@ import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
 const chat = createChat();
-const launcher = createLauncher();
+const launcher = createLauncher((session, proposal) =>
+  desk.dismissProposal(session, proposal).catch((error: unknown) => {
+    notice.show(`Not dismissed: ${(error as Error).message}`);
+    throw error;
+  }),
+);
 const references = createReferences();
 const presets = createPresets();
 const specs = createSpecs();
@@ -306,6 +311,7 @@ watch(
   () => JSON.stringify([selectedSession.value?.pending, selectedSession.value?.aside]),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
+    else series.forgetOutdated();
   },
 );
 // What is read, like what is answered, belongs to the session in view.

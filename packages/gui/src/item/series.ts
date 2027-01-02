@@ -22,6 +22,15 @@ export function sameChoice(shown: PendingItem, listed: PendingItem): boolean {
   return choice(shown) === choice(listed);
 }
 
+// Whether a reply whose outcome is unknown was taken: an item that stays tells it by what it offers.
+export function wasTaken(
+  before: PendingItem,
+  after: PendingItem | undefined,
+  effect: { type: string },
+): boolean {
+  return !after || (effect.type !== 'leaves' && !sameChoice(before, after));
+}
+
 export const isAnswerKey = (event: Pick<KeyboardEvent, 'key'>): boolean =>
   /^(Enter|[a1-9])$/.test(event.key);
 
