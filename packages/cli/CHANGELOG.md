@@ -1,5 +1,26 @@
 # @rucher/cli
 
+## 0.9.0-beta.3
+
+### Minor Changes
+
+- a059fab: A command of a Claude Code session or agent on the server that reads its input no longer waits for ever.
+- a059fab: `context.compactAbove` is now a number of tokens, 200k by default, capped at 80 % of the harness's limit: an old percentage is ignored, with a warning. Above it, the server compacts an agent that starts as a fork, and compacts an agent or orchestrator before new work, keeping what its type needs, as Claude Code's own compaction of an agent now does too. A Grok Build agent also compacts where its sandbox cannot run, and keeps its context size across a restart.
+- a059fab: `context.harnessMemory` stays as you set it while the config file is broken.
+- a059fab: The app shows what you do at once, before the server confirms it: answers and other gestures on waiting items, messages, plan steps, settings, session changes, applies, commits and the end of a job. A refused one comes back with the reason, keeping what you typed, and a lost connection says what may not have happened.
+- a059fab: Ask a session of the Rucher server to have a job deliver to a branch of its own, such as a new one from `develop`: its agents and reviews read that branch's folder, and their work is applied and committed there, never in your checkout unless that is the one. Nothing is merged or pushed by itself. The app shows where the work lands.
+- a059fab: An agent's load reads `light`, `medium`, `heavy` or `very heavy` in plans, agent types, presets and settings, and you can change a step's load on the plan graph before you approve the plan.
+- a059fab: The maximum room now follows the size of your machine. Set it as a share of the machine in Settings or with a percentage in `machine.points`. Rucher offers to raise it in percent, up to 125 %, counting only the waits since it last changed.
+- a059fab: The room of the machine is told in shares of it and in words, never in points: a gauge in the app's top bar opens its details with the real use of processor and memory, and each agent and heavy command says why it waits or weighs a lot.
+- a059fab: A new hand-in no longer keeps the next step its agent had recommended before, and a compacted agent is told its name to read its brief again.
+- a059fab: A preset of yours with the name of a built-in one that replaces its text, or leaves it without any, is now warned about.
+- a059fab: An agent's open question stays in Waiting on you while its work is under review.
+- a059fab: A waiting message that the server wrote says in plain words what it is and what removing it loses, and send buttons show only when there is a choice.
+- a059fab: An answer given as a session closes now reaches its agent when resumed, a pause asked after a message holds, and replying no longer waits for the agent's process.
+- a059fab: Agents find what they need in a large spec: a long map is cut section by section, `spec_read` searches the attached files, and a review, verify or fix gets the spec pieces of the step it is about.
+- a059fab: The Specs panel sits at the bottom of the right column and lists one line per spec of the session or the workspace, with See all, Undo, and a confirmation when agents at work use the spec. A detached spec is kept, even through an archive or a purge, and can be reattached.
+- a059fab: Full test suites now run in verify steps only: implement agents run the tests linked to their change, and a verify is told which heavy commands already ran on its code and what earlier checks of the job found.
+
 ## 0.9.0-beta.2
 
 ### Minor Changes

@@ -1,5 +1,23 @@
 # @rucher/gui
 
+## 0.3.0-beta.3
+
+### Minor Changes
+
+- a059fab: Every dropdown of the app has the app's own style.
+- a059fab: `context.compactAbove` is now a number of tokens, 200k by default, capped at 80 % of the harness's limit: an old percentage is ignored, with a warning. Above it, the server compacts an agent that starts as a fork, and compacts an agent or orchestrator before new work, keeping what its type needs, as Claude Code's own compaction of an agent now does too. A Grok Build agent also compacts where its sandbox cannot run, and keeps its context size across a restart.
+- a059fab: The app shows what you do at once, before the server confirms it: answers and other gestures on waiting items, messages, plan steps, settings, session changes, applies, commits and the end of a job. A refused one comes back with the reason, keeping what you typed, and a lost connection says what may not have happened.
+- a059fab: Ask a session of the Rucher server to have a job deliver to a branch of its own, such as a new one from `develop`: its agents and reviews read that branch's folder, and their work is applied and committed there, never in your checkout unless that is the one. Nothing is merged or pushed by itself. The app shows where the work lands.
+- a059fab: An agent's load reads `light`, `medium`, `heavy` or `very heavy` in plans, agent types, presets and settings, and you can change a step's load on the plan graph before you approve the plan.
+- a059fab: The maximum room now follows the size of your machine. Set it as a share of the machine in Settings or with a percentage in `machine.points`. Rucher offers to raise it in percent, up to 125 %, counting only the waits since it last changed.
+- a059fab: The room of the machine is told in shares of it and in words, never in points: a gauge in the app's top bar opens its details with the real use of processor and memory, and each agent and heavy command says why it waits or weighs a lot.
+- a059fab: A plan waiting for your approval shows its graph on its card, where you can change how a step runs.
+- a059fab: A preset of yours with the name of a built-in one that replaces its text, or leaves it without any, is now warned about.
+- a059fab: The questions of a session show one at a time, and your answers are kept when you leave or reload the app.
+- a059fab: A waiting message that the server wrote says in plain words what it is and what removing it loses, and send buttons show only when there is a choice.
+- a059fab: The Specs panel sits at the bottom of the right column and lists one line per spec of the session or the workspace, with See all, Undo, and a confirmation when agents at work use the spec. A detached spec is kept, even through an archive or a purge, and can be reattached.
+- a059fab: A blue dot goes when you open its session or agent, and says on hover what is new.
+
 ## 0.3.0-beta.2
 
 ### Minor Changes

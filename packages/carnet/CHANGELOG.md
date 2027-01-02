@@ -1,5 +1,16 @@
 # @rucher/carnet
 
+## 0.9.0-beta.3
+
+### Minor Changes
+
+- a059fab: Ask a session of the Rucher server to have a job deliver to a branch of its own, such as a new one from `develop`: its agents and reviews read that branch's folder, and their work is applied and committed there, never in your checkout unless that is the one. Nothing is merged or pushed by itself. The app shows where the work lands.
+- a059fab: The maximum room now follows the size of your machine. Set it as a share of the machine in Settings or with a percentage in `machine.points`. Rucher offers to raise it in percent, up to 125 %, counting only the waits since it last changed.
+- a059fab: A new hand-in no longer keeps the next step its agent had recommended before, and a compacted agent is told its name to read its brief again.
+- a059fab: An agent's open question stays in Waiting on you while its work is under review.
+- a059fab: The Specs panel sits at the bottom of the right column and lists one line per spec of the session or the workspace, with See all, Undo, and a confirmation when agents at work use the spec. A detached spec is kept, even through an archive or a purge, and can be reattached.
+- a059fab: Full test suites now run in verify steps only: implement agents run the tests linked to their change, and a verify is told which heavy commands already ran on its code and what earlier checks of the job found.
+
 ## 0.9.0-beta.2
 
 ### Minor Changes
