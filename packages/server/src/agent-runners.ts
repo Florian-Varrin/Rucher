@@ -2465,7 +2465,8 @@ export class AgentRunners {
       this.catchingUp.set(id, new Promise((resolve) => (caughtUp = resolve)));
     }
     try {
-      await ahead;
+      // No wait without one: a start must list its runner before this yields.
+      if (ahead) await ahead;
       for (const row of earlier) {
         if (this.closeCount(session) !== since) break;
         const { input: before, silent, answered } = row.kept;

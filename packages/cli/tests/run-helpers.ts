@@ -75,6 +75,7 @@ export function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) 
     room,
     machine: {
       onReading: () => () => undefined,
+      reading: () => undefined,
       commands: () => running.marks.map((mark) => ({ mark })),
       usage: () => [],
       trackCommand: (_owner: unknown, mark: string, pid: number) => tracked.push({ mark, pid }),

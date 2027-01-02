@@ -956,7 +956,7 @@ const agentReport = defineTool({
   description:
     "Main only, on /rucher:next: summary of an agent's report, then the steps of its next action. Show the summary as is, follow the steps.",
   schema: z.object({
-    name: z.string().min(1).optional().describe('Name or its start; omit for the first waiting'),
+    name: z.string().min(1).optional().describe('Name or its start; default: first waiting'),
     session,
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
@@ -1101,10 +1101,7 @@ const reviewDecide = defineTool({
         }),
       )
       .min(1),
-    override: z
-      .boolean()
-      .optional()
-      .describe('Only to correct mistake: re-decide decided findings'),
+    override: z.boolean().optional().describe('Only for a mistake: re-decide decided ones'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     const result = carnet.findings.decideAndClose(
@@ -1147,7 +1144,7 @@ const refList = defineTool({
   act: said('listed the references', 'listing the references'),
   access: 'read',
   caller: 'any',
-  description: 'Session or agent reference documents: title, path, size. Read by path.',
+  description: 'Session or agent reference documents. Read by path.',
   schema: z.object({
     name: agentName.optional().describe('Agent: also own documents'),
   }),

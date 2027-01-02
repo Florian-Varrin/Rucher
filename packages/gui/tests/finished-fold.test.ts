@@ -35,8 +35,15 @@ function panel(running: string[], finished: string[], unread: string[] = [], vie
       jobDone: emptyJobDone(),
     },
   } as unknown as Desk;
-  const applies = { session: null, repos: [], running: [], reports: {} };
-  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, applies, snapshot });
+  const applies = { session: null, repos: [], reports: {}, held: {}, pending: {} };
+  Object.assign(desk.state, {
+    early: {},
+    activities: {},
+    contexts: {},
+    compactions: {},
+    applies,
+    snapshot,
+  });
 
   const sessionOf = (running: string[], finished: string[], id = view.id) => {
     const job: JobView = { ...view.jobs[0]!, agents: running, finished: finished.map(done) };

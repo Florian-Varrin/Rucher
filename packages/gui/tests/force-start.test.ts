@@ -136,8 +136,15 @@ test('a start under way offers no second one until what follows is read', async 
     },
     refresh: () => new Promise<void>((resolve) => (read = resolve)),
   } as unknown as Desk;
-  const applies = { session: null, repos: [], running: [], reports: {} };
-  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, applies, snapshot });
+  const applies = { session: null, repos: [], reports: {}, held: {}, pending: {} };
+  Object.assign(desk.state, {
+    early: {},
+    activities: {},
+    contexts: {},
+    compactions: {},
+    applies,
+    snapshot,
+  });
   const session = { id: view.id, view, pending: [], entries: [] } as unknown as TreeSession;
   const element = mount(() => h(JobsPanel, { desk, chat: createChat(), session }));
 
@@ -201,8 +208,15 @@ test('a focused command listed apart that goes leaves the focus in the panel', a
   const desk = {
     state: { connection: 'open', stops: { agents: [], resuming: [] }, sessions: [] },
   } as unknown as Desk;
-  const applies = { session: null, repos: [], running: [], reports: {} };
-  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, applies, snapshot });
+  const applies = { session: null, repos: [], reports: {}, held: {}, pending: {} };
+  Object.assign(desk.state, {
+    early: {},
+    activities: {},
+    contexts: {},
+    compactions: {},
+    applies,
+    snapshot,
+  });
   const session = { id: view.id, view, pending: [], entries: [] } as unknown as TreeSession;
   const element = mount(() => h(JobsPanel, { desk, chat: createChat(), session }));
 
