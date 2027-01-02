@@ -3,9 +3,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import JobDone from '../desk/JobDone.vue';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
+import { choiceEarly } from './choose.ts';
 import { createJobView } from './job.ts';
 import { movingOf } from './moving.ts';
 import PlanGraph from './PlanGraph.vue';
+import Destination from '../ui/Destination.vue';
 
 const props = defineProps<{
   desk: Desk;
@@ -57,6 +59,12 @@ defineExpose({ focus, head: { wide: true } });
 
 <template>
   <div class="view" data-testid="job-graph">
+    <Destination
+      v-if="view?.destination"
+      class="lands"
+      :destination="view.destination"
+      data-testid="job-graph-destination"
+    />
     <div class="news">
       <p v-if="state.replyError ?? state.error" class="error" role="alert">
         {{ state.replyError ?? state.error }}
@@ -82,6 +90,7 @@ defineExpose({ focus, head: { wide: true } });
       @select="selected = $event"
       @current="current = $event"
       @agent="emit('agent', $event, current)"
+      :early="(item) => choiceEarly(desk, session, item)"
       @choose="answer"
     />
     <div v-else ref="reading" class="reading" tabindex="-1">
@@ -92,6 +101,9 @@ defineExpose({ focus, head: { wide: true } });
 
 <style scoped src="./view.css"></style>
 <style scoped>
+.lands {
+  flex: none;
+}
 /* Its room is kept, so that what it says moves nothing. */
 .news {
   flex: none;

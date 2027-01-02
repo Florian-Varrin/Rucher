@@ -161,3 +161,8 @@ export async function readMemory({ procRoot, platform }: MachineRoots): Promise<
 export function processors(): number {
   return availableParallelism();
 }
+
+/** What the computer has: processor threads, and bytes of memory. */
+export function machineSize(): { processors: number; memory: number } {
+  return { processors: processors(), memory: totalmem() };
+}

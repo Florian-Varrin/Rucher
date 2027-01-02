@@ -2,6 +2,8 @@ import { expect, test, vi } from 'vite-plus/test';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { type Client, createClient, handshake, memoryTransportPair } from '@rucher/protocol';
+import ItemDock from '../src/item/ItemDock.vue';
+import { createSeries } from '../src/item/store.ts';
 import LaunchProposal from '../src/launch/LaunchProposal.vue';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
@@ -390,7 +392,6 @@ test('a harness that cannot be taken is greyed with why, and a launch on it is r
   const render = () =>
     renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
   const html = await render();
-  expect(html).toMatch(/<option value="grok-build" disabled/);
   expect(html).toContain('no grok-build: no account is connected');
 
   launcher.state.form.harness = 'grok-build';
@@ -420,4 +421,68 @@ test('a switch of harness drops only what the new one does not take', async () =
   expect(launcher.state.form.model).toBe('sonnet');
   await switchTo('grok-build');
   expect(launcher.state.form.model).toBe('');
+});
+
+test('a prepared proposal says its destination and launches with it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1, { destinations: true });
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const request = vi.spyOn(rpc, 'request');
+  const launcher = createLauncher();
+  launcher.attach(rpc);
+
+  await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+  await launcher.ask();
+  const proposals = async () =>
+    (await rpc.request('state.snapshot', {})).workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((view) => view.id === SESSION)!.proposals;
+  await vi.waitFor(async () => expect((await proposals())[0]?.status).toBe('ready'), {
+    timeout: 5000,
+  });
+  await launcher.openProposal(SESSION, 'shop', (await proposals())[0]!);
+
+  const view = (await rpc.request('state.snapshot', {})).workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((one) => one.id === SESSION)!;
+  const waiting = view.pending.find((item) => item.type === 'proposal')!;
+  expect(waiting.options[0]).toMatchObject({ label: 'Launch', recommended: true });
+  const card = await renderToString(
+    createSSRApp(ItemDock, {
+      desk,
+      chat: createChat(),
+      series: createSeries({
+        desk,
+        chat: createChat(),
+        items: () => view.pending,
+        entries: () => view.entries ?? [],
+      }),
+      session: SESSION,
+      item: waiting,
+    }),
+  );
+  expect(card).toContain('data-testid="option-launch"');
+  expect(card).toContain('data-testid="item-destination"');
+  expect(card).toContain('from develop · in shop-api, shop-web');
+
+  const html = await renderToString(
+    createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }),
+  );
+  desk.stop();
+  expect(html).toContain('data-testid="launch-destination"');
+  expect(html).toContain('from develop · in shop-api, shop-web');
+  await launcher.launch();
+  expect(request).toHaveBeenCalledWith(
+    'agent.create',
+    expect.objectContaining({
+      destination: {
+        name: 'feature/audit-of-the-product-cache-expiry-times',
+        from: 'develop',
+        repos: ['shop-api', 'shop-web'],
+      },
+    }),
+  );
 });

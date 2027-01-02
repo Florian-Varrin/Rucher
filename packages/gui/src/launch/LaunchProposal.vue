@@ -7,7 +7,10 @@ import type { Chat } from '../chat/store.ts';
 import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
+import type { Notice } from '../shell/notice.ts';
 import { treeOf } from '../tree/tree.ts';
+import Destination from '../ui/Destination.vue';
+import Select from '../ui/Select.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
@@ -27,7 +30,12 @@ import {
 } from './launch.ts';
 import type { Launcher } from './store.ts';
 
-const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
+const props = defineProps<{
+  desk: Desk;
+  chat: Chat;
+  launcher: Launcher;
+  notice?: Pick<Notice, 'show'>;
+}>();
 const state = props.launcher.state;
 const form = state.form;
 
@@ -51,6 +59,14 @@ const thenIndex = computed(() =>
   chains.value.findIndex((chain) => sameChain(chain.then, form.then)),
 );
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
+const destination = computed(() => {
+  if (!form.destination) return null;
+  const { name, from, repos } = form.destination;
+  const place = [from && `from ${from}`, repos && `in ${repos.join(', ')}`]
+    .filter(Boolean)
+    .join(' · ');
+  return { label: name, ...(place ? { place } : {}) };
+});
 const sources = computed(() => (suggestion.value ? sourcesLine(suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
@@ -72,6 +88,35 @@ const defaultEffort = computed(() => {
   const { effort, effortSource } = suggestion.value ?? {};
   return !form.effort && effort ? ` (${effort}, ${effortSource})` : '';
 });
+
+const targetList = computed(() => [
+  { value: '', label: 'none' },
+  ...targets.value.map((name) => ({ value: name, label: targetLabel(name) })),
+]);
+const thenList = computed(() => [
+  { value: -1, label: 'none' },
+  ...chains.value.map((chain, index) => ({ value: index, label: chain.label })),
+]);
+const harnessList = computed(() => [
+  { value: null, label: `default (${suggestion.value?.harness})` },
+  ...harnesses.value.map((harness) => ({
+    value: harness.id,
+    label: harness.id,
+    disabled: harness.unavailable !== undefined,
+  })),
+]);
+const modelList = computed(() => [
+  { value: '', label: `default (${suggestion.value?.runSource ?? 'the harness'})` },
+  ...models.value.map((model) => ({ value: model.id, label: model.label })),
+]);
+const effortList = computed(() => [
+  { value: null, label: `default${defaultEffort.value}` },
+  ...efforts.value.map((effort) => ({ value: effort, label: effort })),
+]);
+const repoList = computed(() => [
+  { value: null, label: 'Pick the repo of its worktree', disabled: true },
+  ...(suggestion.value?.repos ?? []).map((repo) => ({ value: repo, label: repo })),
+]);
 
 const options = computed(() => {
   const view = treeOf(props.desk.state)
@@ -188,7 +233,7 @@ function drop(event: DragEvent): void {
 }
 
 function submit(): void {
-  void submitLaunch(props.desk, props.launcher);
+  void submitLaunch(props.desk, props.launcher, props.notice);
 }
 
 async function dismiss(): Promise<void> {
@@ -254,12 +299,7 @@ function key(event: KeyboardEvent): void {
       event.preventDefault();
       submit();
     }
-  } else if (
-    event.key === 'Enter' &&
-    !requesting.value &&
-    !(target instanceof HTMLButtonElement) &&
-    !(target instanceof HTMLSelectElement)
-  ) {
+  } else if (event.key === 'Enter' && !requesting.value && !(target instanceof HTMLButtonElement)) {
     event.preventDefault();
     submit();
   } else if (event.key === 'e' && !requesting.value && !state.editing && !typing(target)) {
@@ -349,33 +389,27 @@ function key(event: KeyboardEvent): void {
         />
         <label v-if="showTarget" class="field">
           <span>Target</span>
-          <select
+          <Select
             :value="form.target ?? ''"
+            :options="targetList"
             data-testid="launch-target"
-            @change="
-              ((form.target = ($event.target as HTMLSelectElement).value || null),
-              launcher.changed())
-            "
-          >
-            <option value="">none</option>
-            <option v-for="name in targets" :key="name" :value="name">
-              {{ targetLabel(name) }}
-            </option>
-          </select>
+            @change="((form.target = $event || null), launcher.changed())"
+          />
         </label>
         <label v-if="chains.length > 0" class="field">
           <span>Then</span>
-          <select
+          <Select
             :value="thenIndex"
+            :options="thenList"
             data-testid="launch-then"
-            @change="setThen(Number(($event.target as HTMLSelectElement).value))"
-          >
-            <option :value="-1">none</option>
-            <option v-for="(chain, index) in chains" :key="chain.label" :value="index">
-              {{ chain.label }}
-            </option>
-          </select>
+            @change="setThen($event)"
+          />
         </label>
+        <Destination
+          v-if="destination"
+          :destination="destination"
+          data-testid="launch-destination"
+        />
         <p v-if="summary" class="summary" data-testid="launch-summary">
           <code>{{ summary }}</code>
         </p>
@@ -457,21 +491,12 @@ function key(event: KeyboardEvent): void {
           </div>
           <label class="field">
             <span>Harness</span>
-            <select
-              v-model="form.harness"
+            <Select
+              :value="form.harness"
+              :options="harnessList"
               data-testid="launch-harness"
-              @change="launcher.setHarness()"
-            >
-              <option :value="null">default ({{ suggestion?.harness }})</option>
-              <option
-                v-for="harness in harnesses"
-                :key="harness.id"
-                :value="harness.id"
-                :disabled="harness.unavailable !== undefined"
-              >
-                {{ harness.id }}
-              </option>
-            </select>
+              @change="((form.harness = $event), launcher.setHarness())"
+            />
             <span
               v-for="harness in refused"
               :key="harness.id"
@@ -482,19 +507,21 @@ function key(event: KeyboardEvent): void {
           </label>
           <label class="field">
             <span>Model</span>
-            <select v-model="form.model" data-testid="launch-model" @change="launcher.changed()">
-              <option value="">default ({{ suggestion?.runSource ?? 'the harness' }})</option>
-              <option v-for="model in models" :key="model.id" :value="model.id">
-                {{ model.label }}
-              </option>
-            </select>
+            <Select
+              :value="form.model"
+              :options="modelList"
+              data-testid="launch-model"
+              @change="((form.model = $event), launcher.changed())"
+            />
           </label>
           <label class="field">
             <span>Effort</span>
-            <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
-              <option :value="null">default{{ defaultEffort }}</option>
-              <option v-for="effort in efforts" :key="effort" :value="effort">{{ effort }}</option>
-            </select>
+            <Select
+              :value="form.effort"
+              :options="effortList"
+              data-testid="launch-effort"
+              @change="((form.effort = $event), launcher.changed())"
+            />
           </label>
           <div v-if="cold" class="field mission">
             <span>Mission</span>
@@ -511,12 +538,12 @@ function key(event: KeyboardEvent): void {
 
         <label v-if="needsRepo" class="field">
           <span>Repo</span>
-          <select v-model="form.repo" data-testid="launch-repo" @change="launcher.changed()">
-            <option :value="null" disabled>Pick the repo of its worktree</option>
-            <option v-for="repo in suggestion?.repos ?? []" :key="repo" :value="repo">
-              {{ repo }}
-            </option>
-          </select>
+          <Select
+            :value="form.repo"
+            :options="repoList"
+            data-testid="launch-repo"
+            @change="((form.repo = $event), launcher.changed())"
+          />
         </label>
       </template>
 
@@ -739,7 +766,7 @@ h2 {
   color: var(--muted-2, #9c9c96);
 }
 .field input:not([type]),
-.field select,
+.field .select,
 .field textarea,
 .doc input {
   flex: 1;
@@ -857,7 +884,7 @@ kbd {
 button:focus-visible,
 .list:focus-visible,
 input:focus-visible,
-select:focus-visible,
+.select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;

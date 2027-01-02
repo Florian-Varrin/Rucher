@@ -1,5 +1,7 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
+import { kindDefOf } from '@rucher/protocol';
 import {
+  compactionBriefText,
   compactionText,
   contextWarningText,
   type PromotedReport,
@@ -69,23 +71,58 @@ export function promotedReport(
 }
 
 /** What an agent whose context was compacted rereads before going on. */
-const LEAD_COMPACTED =
-  'Your context was compacted: read your contract and steps again with `agent_brief`.';
+const leadCompacted = (name: string) =>
+  `Your context was compacted: read your contract and steps again with \`agent_brief\` (name \`${name}\`).`;
 
 export function compactionReminder(
   workspace: RunDirectoryOwner | null,
   agent: Agent,
   specs = false,
 ): string {
-  if (agent.role === 'orchestrator') return LEAD_COMPACTED;
+  if (agent.role === 'orchestrator') return leadCompacted(agent.name);
   const path = workspace ? agentNotes(workspace, agent) : undefined;
   return compactionText({
+    name: agent.name,
     path,
     written: path !== undefined && isPlainFile(path),
     keepsNotes: agentAccess(agent) === 'read-only',
     promoted: agent.promotedFrom !== null,
     specs,
   });
+}
+
+/** What an agent keeps when its context is compacted, by its type. */
+export function compactionBrief(agent: Pick<Agent, 'role' | 'name' | 'kindDef'>): string {
+  if (agent.role === 'orchestrator') return compactionBriefText('orchestrator');
+  const def = kindDefOf(agent);
+  return compactionBriefText(def.root ?? def.name);
+}
+
+/** The built-in a kind follows, or `orchestrator`. */
+export function kindRoot(agent: Pick<Agent, 'role' | 'name' | 'kindDef'>): string {
+  if (agent.role === 'orchestrator') return 'orchestrator';
+  const def = kindDefOf(agent);
+  return def.root ?? def.name;
+}
+
+/** The type whose brief a marked wake compact uses, when this agent is of that root. */
+export function compactWhen(
+  agent: Pick<Agent, 'role' | 'name' | 'kindDef'>,
+  root: string,
+): string | undefined {
+  return kindRoot(agent) === root ? root : undefined;
+}
+
+/** Mission, type brief and reminder, for a harness that gives no state after a compaction. */
+export function afterCompactText(
+  workspace: RunDirectoryOwner | null,
+  agent: Agent,
+  specs = false,
+): string {
+  const mission = agent.mission?.trim() || agent.task || '';
+  return [mission, compactionBrief(agent), compactionReminder(workspace, agent, specs)]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /** What an agent near a compaction is told; undefined when it keeps no notes. */

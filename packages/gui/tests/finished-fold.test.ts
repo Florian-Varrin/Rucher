@@ -35,8 +35,15 @@ function panel(running: string[], finished: string[], unread: string[] = [], vie
       jobDone: emptyJobDone(),
     },
   } as unknown as Desk;
-  const applies = { session: null, repos: [], running: [], reports: {} };
-  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, applies, snapshot });
+  const applies = { session: null, repos: [], reports: {}, held: {}, pending: {} };
+  Object.assign(desk.state, {
+    early: {},
+    activities: {},
+    contexts: {},
+    compactions: {},
+    applies,
+    snapshot,
+  });
 
   const sessionOf = (running: string[], finished: string[], id = view.id) => {
     const job: JobView = { ...view.jobs[0]!, agents: running, finished: finished.map(done) };
@@ -192,6 +199,7 @@ test('a focused finished row that goes back to work leaves the focus on its live
 test('an unread finished agent shows on the closed line, then on its row', async () => {
   const { find, fold, click } = panel([], ['redis', 'headers'], ['redis']);
   expect(find('fold-unread')).not.toBeNull();
+  expect(find('fold-unread')!.getAttribute('title')).toBe('New in redis');
   expect(fold()!.getAttribute('aria-label')).toBe('2 finished, unread');
   await click(fold());
   expect(find('fold-unread')).toBeNull();

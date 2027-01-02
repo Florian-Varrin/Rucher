@@ -17,7 +17,7 @@ import {
 } from '@rucher/protocol';
 import { exists, mkdir, readFile, rucherPaths } from '@rucher/system';
 import { startWorker, type Worker } from './child.ts';
-import { Conversations, type HistoryPage } from './conversation.ts';
+import { Conversations, type HistoryPage, lastContext } from './conversation.ts';
 import { grokBuildDialect } from './dialect.ts';
 import { removeStartFolder, startFolder, startFolders } from './folder.ts';
 import type { FromWorker } from './ipc.ts';
@@ -88,6 +88,7 @@ function files(directory: (env: NodeJS.ProcessEnv) => string): ConversationFiles
       const root = directory(env);
       return [new Conversations(root).path(id), join(root, 'store', id)].filter(exists);
     },
+    lastContext,
   };
 }
 

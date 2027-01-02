@@ -1,5 +1,6 @@
 import type { Finding } from '@rucher/carnet';
 import { leadWakeLabel } from './orchestrator.ts';
+import { LIMIT_GO_ON } from './pending.ts';
 import { ENVIRONMENT_RULE } from './texts.ts';
 
 // What the server sends an agent it runs, where an interactive main would send it a message.
@@ -48,6 +49,8 @@ export function coldSystemAppend(input: {
 
 export const ENVIRONMENT_FIXED_MESSAGE =
   'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
+
+const COMMAND_ENDED = /^Your background command `[\s\S]*` ended /;
 
 /** What the agent is told when a heavy command it left in the background ended. */
 export function commandEndedText(input: {
@@ -274,8 +277,11 @@ export function endsWakeText(ends: readonly AgentEnd[]): string {
   ].join('\n');
 }
 
+// Wrapped as a pass-on is, but written by the server: no reply joins it.
+const HANDED = /^<rucher-wake from="([^"]*)">\n\1 leaves the commit of (\S+) to you: /;
+
 export function isPassOn(text: string): boolean {
-  return PASS_ON.test(text);
+  return PASS_ON.test(text) && !HANDED.test(text);
 }
 
 export function isEndsWake(text: string): boolean {
@@ -286,16 +292,142 @@ export function isEndsWake(text: string): boolean {
 export function wakeLabel(text: string): string | undefined {
   const lead = leadWakeLabel(text);
   if (lead !== undefined) return lead;
+  const handed = HANDED.exec(text);
+  if (handed) return `Session woken up · ${handed[1]} left it the commit of ${handed[2]}`;
   const passed = PASS_ON.exec(text)?.[1];
   if (passed !== undefined) {
     return `Session woken up · ${listed(passed.split(','))} passed your message on`;
   }
-  const ends = ENDS.exec(text)?.[1]?.split(',');
-  if (!ends) return undefined;
-  return `Session woken up · ${told(
-    ends.map((end) => {
-      const [name = '', how] = end.split(':');
-      return { name, how: how as EndCase };
-    }),
-  )}`;
+  const ends = endsOf(text);
+  return ends && `Session woken up · ${told(ends)}`;
+}
+
+function endsOf(text: string): AgentEnd[] | undefined {
+  const marked = ENDS.exec(text)?.[1];
+  if (marked === undefined) return undefined;
+  // Who asks the human is only said in the text.
+  const asking = /^(.+) asks? the human, who sees the question/m.exec(text)?.[1];
+  const asks = new Set(asking?.split(/, | and /));
+  return marked.split(',').map((end) => {
+    const [name = '', how] = end.split(':');
+    return { name, how: how as EndCase, ...(asks.has(name) ? { asks: true } : {}) };
+  });
+}
+
+/** A message the server wrote that waits, told to the supervisor. */
+export interface WakeNotice {
+  title: string;
+  what: string;
+  // What it holds, to be read on demand.
+  details?: { label: string; text: string } | undefined;
+  // What removing it loses.
+  removal: string;
+  // An agent asks the supervisor something, elsewhere.
+  asks?: boolean | undefined;
+}
+
+const NEVER_TOLD = 'Removed, this session is never told.';
+
+// `who` is absent when the title already says it.
+const END_SAID: Record<EndCase, (who: string | undefined, several: boolean) => string> = {
+  ended: (who, several) => `${who ?? 'It'} handed in ${several ? 'their reports' : 'its report'}.`,
+  blocked: (who, several) => `${who ?? 'It'} ${several ? 'are' : 'is'} blocked.`,
+  failed: (who) => `${who ?? 'It'} failed.`,
+  held: (who, several) =>
+    several
+      ? `${who} are held by their checks.`
+      : `${who ? `${who}'s` : 'Its'} check holds its work.`,
+  stuck: (who, several) =>
+    several ? `${who} each have a blocked step.` : `A step of ${who ?? 'it'} is blocked.`,
+  finished: (who, several) =>
+    several
+      ? `${who} have finished all their steps.`
+      : `${who ?? 'It'} has finished all its steps.`,
+};
+
+function endsNotice(ends: readonly AgentEnd[]): WakeNotice {
+  const several = ends.length > 1;
+  const said = END_CASES.flatMap((how) => {
+    const names = ends.filter((end) => end.how === how).map((end) => end.name);
+    if (names.length === 0) return [];
+    return [END_SAID[how](several ? listed(names) : undefined, names.length > 1)];
+  });
+  const asking = ends.filter((end) => end.asks).map((end) => end.name);
+  if (asking.length > 0) {
+    const who = several ? listed(asking) : 'It';
+    const has = asking.length > 1 ? 'have questions' : 'has a question';
+    said.push(`${who} ${has} for you, listed with what waits on you.`);
+  }
+  return {
+    title: `From ${listed(ends.map((end) => end.name))}`,
+    what: said.join(' '),
+    ...(asking.length > 0 ? { asks: true } : {}),
+    removal:
+      'Removed, this session is not woken: it only gets a short line with your next message.',
+  };
+}
+
+/** Undefined for a text the server did not write to wake a session. */
+export function wakeNotice(text: string): WakeNotice | undefined {
+  const ends = endsOf(text);
+  if (ends) return endsNotice(ends);
+  const [, from, body = ''] = PASS_ON.exec(text) ?? [];
+  const handed = HANDED.exec(text);
+  if (handed) {
+    const [, by = '', agent] = handed;
+    return {
+      title: `From ${by === 'rucher' ? 'Rucher' : by}`,
+      what: `It leaves the commit of ${agent} to this session.`,
+      details: { label: 'What this session is asked', text: body },
+      removal: `${NEVER_TOLD} The commit of ${agent} stays to be made.`,
+    };
+  }
+  if (from !== undefined) {
+    const names = from.split(',');
+    return {
+      title: `From ${listed(names)}`,
+      what: `You told ${names.length > 1 ? 'them' : 'it'} something that concerns this session.`,
+      details: {
+        label: 'What was passed on',
+        text: body
+          .replace(/<supervisor-reply to="([^"]*)">\n/g, 'You told $1:\n')
+          .replace(/\n<\/supervisor-reply>/g, ''),
+      },
+      removal: NEVER_TOLD,
+    };
+  }
+  if (COMMAND_ENDED.test(text)) {
+    return {
+      title: 'From Rucher',
+      what: 'A command this session left in the background has ended.',
+      details: { label: 'The whole message', text },
+      removal: NEVER_TOLD,
+    };
+  }
+  if (text === LIMIT_GO_ON) {
+    return {
+      title: 'From Rucher',
+      what: 'The tokens are back, and this session is told to go on.',
+      removal: 'Removed, this session is not told to go on.',
+    };
+  }
+  return undefined;
+}
+
+const WHEN = {
+  turn: 'This session reads it when its turn ends.',
+  after: 'This session reads it after the messages above.',
+  reading: 'This session is about to read it.',
+  sending: 'It is being sent now.',
+  held: 'On hold: this session reads it after your next message.',
+  heldOrNow: 'On hold: this session reads it after your next message, or now if you send it.',
+  closed: 'This session is not open: it reads it after your next message.',
+};
+export type WakeMoment = keyof typeof WHEN;
+
+export function wakeNoticeText(
+  { what, asks }: Pick<WakeNotice, 'what' | 'asks'>,
+  moment: WakeMoment,
+): string {
+  return `${what} ${WHEN[moment]} ${asks ? 'Answer it there, not here.' : 'This message asks nothing of you.'}`;
 }

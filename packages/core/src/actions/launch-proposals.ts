@@ -5,6 +5,7 @@ import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
 import { jobNumber, proposedJob } from '../jobs.ts';
+import { runsAgents } from '../agent-runtime.ts';
 import { allowedOfSession } from '../config.ts';
 
 function requireLive(carnet: Carnet, session: string) {
@@ -86,6 +87,9 @@ function checkProposal(
     !fields.person,
   );
   const found = [...problems, ...suggestion.problems];
+  if (fields.destination && !runsAgents(carnet, session)) {
+    found.push('A destination needs the agents of a server session: leave it out');
+  }
   const named = [suggestion.sources?.model, suggestion.sources?.harness].find(
     (source) => source === 'step' || source?.startsWith('preset '),
   );

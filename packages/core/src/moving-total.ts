@@ -1,4 +1,5 @@
 import type { MachineSize, MachineStage } from '@rucher/config';
+import { machineCapacity } from '@rucher/protocol';
 import { followsOn, type Usage, usedPoints } from './points.ts';
 
 export const LEAST_TOTAL = 2;
@@ -34,7 +35,7 @@ export interface MovingTotal {
 
 export interface TotalReading {
   now: number;
-  // `machine.points`.
+  // The most the room may hold.
   limit: number;
   size: MachineSize;
   // Programs outside Rucher; absent, or without processor, when they cannot be measured.
@@ -54,7 +55,7 @@ export function startTotal(limit: number, now: number, heated = limit): MovingTo
 
 // Whole points only: the little that always runs beside Rucher takes none.
 function leftByOthers({ size, limit }: TotalReading, others: Usage, short: MovingTotal['short']) {
-  const whole = usedPoints({ cpu: size.processors, memory: size.memory });
+  const whole = machineCapacity(size);
   const taken = usedPoints(others);
   const left = (by: 'cpu' | 'memory') =>
     Math.max(Math.floor(whole[by]), limit) - Math.floor(taken[by]);

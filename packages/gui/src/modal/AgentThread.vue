@@ -5,6 +5,7 @@ import { isCompacting, runnerOf, targetRuns, capabilitiesOf } from '../chat/acti
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import ThreadPane from '../chat/ThreadPane.vue';
+import { queueOf } from '../chat/thread.ts';
 import { isMine, itemOf } from '../desk/jobs.ts';
 import type { Desk } from '../desk/store.ts';
 import type { TreeSession } from '../tree/tree.ts';
@@ -172,7 +173,7 @@ defineExpose({
       :compacting="compacting"
     />
     <QueuedMessages
-      :messages="thread?.queued ?? []"
+      :messages="thread ? queueOf(thread) : []"
       :name="name"
       :running="running"
       @withdraw="(id) => chat.withdraw(target, id)"

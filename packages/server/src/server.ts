@@ -55,7 +55,11 @@ import {
   jobCommittedAnswer,
   jobDoneAnswer,
   JOB_DONE_UNSAID,
+  currentProposalVersion,
+  jobDestinationView,
+  proposalDestinationMark,
   jobDoneOffer,
+  labelledRepo,
   readingAgentsOnce,
   jobEndedAlready,
   blockedCauses,
@@ -111,9 +115,10 @@ import {
   jobLeader,
   moveLead,
   sensorOverride,
+  readSize,
   roomSettings,
-  forceCommandQuestion,
   roomView,
+  START_QUESTION,
   sensorContext,
   commandPoints,
   heavyList,
@@ -140,6 +145,8 @@ import {
   SPEC_KIND,
   missingIndexLaunch,
   resumeAll,
+  exitFolders,
+  WORKSPACE_PROVIDER,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -178,6 +185,7 @@ import {
   type PendingItem,
   type RoomView,
   type SpecHolder,
+  type LaunchProposalFields,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import {
@@ -214,6 +222,7 @@ import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { type CommandRoom, type EndedCommand, HeavyCommands } from './heavy-commands.ts';
 import { RaiseProposer } from './raise-proposer.ts';
+import { machineUse } from './machine-use.ts';
 import { Room, type RoomContents } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
@@ -235,6 +244,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const HISTORY_CHUNK = 50;
 // What the main's agent_resume waits for the starts, before it answers without them.
 const RESUME_ANSWER_MS = 45_000;
+const SENDING: readonly AgentEffect['type'][] = ['launch', 'wake', 'restart'];
 const OVERDUE_CHECK_MS = 60_000;
 
 export interface ServerOptions {
@@ -285,6 +295,7 @@ export interface MainChannel {
   inThread(agent: number): boolean;
   // Context for an agent to read with the result of a tool call.
   agentToolDone(agent: number): string | undefined;
+  compactingAtStart(agent: number): boolean;
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
   // Being paused, it starts no new tool call.
   agentPausing(agent: number): boolean;
@@ -519,21 +530,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { sessions } = store!.workspace(null);
     // Nothing may be forced then.
     const emergency = pauser?.emergency() !== undefined;
+    const named = (id: string) => ({ id, name: sessions.get(id)?.name ?? null });
     return roomView({
       ...contents,
+      agents: contents.agents.map((one) => ({ ...one, session: named(one.session) })),
+      waits: contents.waits.map((one) => ({ ...one, session: named(one.session) })),
       commands: contents.commands.map(({ key, owner, askedAt, startedAt, ...command }) => {
         const { session, agent: id } = owner;
         const agent = id === undefined ? null : { id, name: agentName(id) ?? `agent ${id}` };
         const { state, reason } = command;
         const offered = state === 'waiting' && reason !== undefined && !emergency;
-        const question = offered && forceCommandQuestion({ ...command, agent }, reason);
         return {
           ...command,
           id: key,
-          session: { id: session, name: sessions.get(session)?.name ?? null },
+          session: named(session),
           agent,
           since: new Date(startedAt ?? askedAt).toISOString(),
-          ...(question ? { forceStart: { question } } : {}),
+          ...(offered ? { forceStart: { question: START_QUESTION } } : {}),
         };
       }),
     });
@@ -870,6 +883,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     session: string,
     name: string,
     waits: NonNullable<CommitInput['waits']>,
+    carried: Carried = awaited,
   ): Promise<PendingAnswer> {
     const { carnet, session: id, engine } = applying(session, 'agent_commit');
     const ids = requireApplied(carnet, id, name);
@@ -883,7 +897,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       throw notDone(result);
     }
     tellCommitted(carnet, result.entries);
-    await carryOut(result.effects);
+    await carried(carryOut(result.effects));
     return { text: [`${name}: committed.`, ...result.kept].join('\n') };
   }
 
@@ -948,7 +962,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         owner: carnet.applies.agentId(entry.id)!,
       };
     });
-    return { ...repo, queue, stack };
+    return labelledRepo(carnet, { ...repo, queue, stack });
   }
 
   function onItsOwn(carnet: Carnet, entry: ApplyEntry): { onItsOwn?: string } {
@@ -1075,19 +1089,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   // What `unblock` answers for an apply.
-  async function settleApply(session: string, input: ResolveInput): Promise<PendingAnswer> {
-    const entry = await resolveApply(session, input);
+  async function settleApply(
+    session: string,
+    input: ResolveInput,
+    carried?: Carried,
+  ): Promise<PendingAnswer> {
+    const entry = await resolveApply(session, input, carried);
     const causes = entry.blocked ? `: ${blockedText(entry.blocked)}` : '';
     return { text: `${entry.agent}: ${entry.state}${causes}` };
   }
 
   // What a tool runs with here.
-  const toolRuntime = (): AgentRuntime => ({
+  const toolRuntime = (carried?: Carried): AgentRuntime => ({
     ...runners.runtime,
     apply: applyList,
     unapply: takeBack,
-    resolveApply: settleApply,
-    commit: commitAgent,
+    resolveApply: (session, input) => settleApply(session, input, carried),
+    commit: (session, agent, waits) => commitAgent(session, agent, waits, carried),
     endsWithHandIn: (session, agent) => commands.warnOfEnd(ownerOf(session, agent)),
     room: () => roomNow(),
     endJob,
@@ -1124,7 +1142,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return result.entry;
   }
 
-  async function commitApplies(connection: Connection, reference: string, input: CommitInput) {
+  async function commitApplies(
+    connection: Connection,
+    reference: string,
+    input: CommitInput,
+    carried: Carried = awaited,
+  ) {
     const { carnet, session, engine } = applying(reference, 'apply.commit');
     const result = await engine.commit(session, input);
     advanceApplies();
@@ -1138,7 +1161,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       session,
       [...agents].map(([id, name]) => applyContext(id, { name, state: 'committed' })),
     );
-    await carryOut(result.effects);
+    await carried(carryOut(result.effects));
     return result;
   }
 
@@ -1147,6 +1170,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     connection: Connection,
     session: string,
     { agent, gesture, message }: ServerGesture & { agent: string },
+    carried?: Carried,
   ): Promise<string> {
     if (gesture === 'apply') {
       const [entry] = await queueApplies(session, [agent]);
@@ -1160,19 +1184,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       .ofAgent(carnet.agents.require(session, agent).id)
       .filter((entry) => entry.state === 'applied')
       .at(-1)?.id;
-    const { kept } = await commitApplies(connection, session, { id, message });
+    const { kept } = await commitApplies(connection, session, { id, message }, carried);
     return [`${agent}: committed.`, ...kept].join('\n');
   }
 
-  async function resolveApply(session: string, input: ResolveInput) {
+  async function resolveApply(session: string, input: ResolveInput, carried: Carried = awaited) {
     if (!applies) throw new RucherError('APPLY_STATE', 'The server applies nothing yet');
     const { entry, effects } = await applies.resolve(session, input);
     // Applied and blocked are told as they happen.
     if (entry.state !== 'applied' && entry.state !== 'blocked') tellSettled(entry);
-    await carryOutApplies(effects);
+    await carried(carryOutApplies(effects));
     advanceApplies();
     return entry;
   }
+
+  // How a gesture holds its answer for what it then sends the agents.
+  type Carried = (effects: Promise<void>) => void | Promise<void>;
+  const awaited: Carried = (effects) => effects;
+  // The agent's process may be long to close or start.
+  const unawaited: Carried = (effects) => {
+    effects.catch((error: Error) => log.write(`agent effects failed: ${error.message}`));
+  };
 
   async function sendReply(params: ParsedMethodParams<'pending.reply'>, connection: Connection) {
     const { carnet, session } = runners.resolve(params.session);
@@ -1194,7 +1226,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.apply) {
       try {
-        const entry = await resolveApply(session.id, outcome.apply);
+        const entry = await resolveApply(session.id, outcome.apply, unawaited);
         if (outcome.line) {
           outcome.line = settleApplyReply(carnet, outcome.line, outcome.apply.choice, entry);
         }
@@ -1205,7 +1237,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.server) {
       try {
-        const said = await serverGesture(connection, session.id, outcome.server);
+        const said = await serverGesture(connection, session.id, outcome.server, unawaited);
         if (outcome.line) outcome.line = settleServerReply(carnet, outcome.line, said);
       } catch (error) {
         failReply(carnet, outcome.line);
@@ -1214,7 +1246,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.held) {
       try {
-        await runHeld(carnet, session.id, outcome.held, toolRuntime());
+        await runHeld(carnet, session.id, outcome.held, toolRuntime(unawaited), unawaited);
         runners.lead(session.id);
       } catch (error) {
         failReply(carnet, outcome.line);
@@ -1231,8 +1263,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
     const carried = carryOut(outcome.effects, { unpauses: true });
-    // An approval's effect starts the orchestrator, which lasts until its process shows a sign of life.
-    if (!input.option?.startsWith(APPROVE_OPTION)) await carried;
+    // Only what the session is told must not pass ahead of what an agent is sent.
+    const sends = outcome.effects.some(({ type }) => SENDING.includes(type));
+    if (outcome.toSession.length > 0 && sends) await carried;
     try {
       const type = outcome.items.find((entry) => entry.id === params.item)?.type;
       for (const { text, label } of outcome.toSession) {
@@ -1242,7 +1275,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (outcome.toThread) {
         const { id, text } = outcome.toThread;
-        await runners.send(session.id, { id: randomUUID(), text }, { to: 'thread', id });
+        await new Promise<void>((resolve, reject) => {
+          let taken = false;
+          const accepted = () => {
+            taken = true;
+            resolve();
+          };
+          const input = { id: randomUUID(), text };
+          runners.send(session.id, input, { to: 'thread', id }, 'queue', accepted).then(
+            () => resolve(),
+            (error: Error) => {
+              if (!taken) return reject(error);
+              log.write(`thread ${id} message not sent: ${error.message}`);
+              failReply(carnet, outcome.line);
+            },
+          );
+        });
       }
     } catch (error) {
       failReply(carnet, outcome.line);
@@ -1483,14 +1531,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   // Keeps only what the level uses, so that two holders of one owner compare equal.
+  function requireSpecSession(workspace: string, session: string): void {
+    if (!specScope(workspace).sessions.includes(session)) {
+      throw new RucherError('INVALID_SPEC', `No session ${session} in workspace ${workspace}`);
+    }
+  }
+
   function specHolder(workspace: string, { level, session, agent }: SpecHolder): SpecHolder {
     if (level === 'workspace') return { level };
     if (!session) {
       throw new RucherError('INVALID_SPEC', 'Pick a session to attach the folder to');
     }
-    if (!specScope(workspace).sessions.includes(session)) {
-      throw new RucherError('INVALID_SPEC', `No session ${session} in workspace ${workspace}`);
-    }
+    requireSpecSession(workspace, session);
     if (level === 'session') return { level, session };
     if (!agent) throw new RucherError('INVALID_SPEC', 'Name the agent that holds the folder');
     return { level, session, agent };
@@ -1534,10 +1586,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     workspace: string,
     input: { path: string; index?: string | undefined },
     { level, session, agent }: SpecHolder,
+    options: { record?: boolean } = {},
   ) {
     const { carnet } = specScope(workspace);
-    if (level === 'workspace') carnet.specs.detachFromWorkspace(input);
-    else carnet.specs.remove(session!, { ...input, agent });
+    return level === 'workspace'
+      ? carnet.specs.detachFromWorkspace({ ...input, record: options.record })
+      : carnet.specs.remove(session!, { ...input, agent, record: options.record });
   }
 
   // A version of a plan written by the supervisor: the main is told, and the check answers it.
@@ -1604,6 +1658,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
       room: roomNow(),
     }),
+    'machine.use': () => machineUse(machine, room.contents()),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
       const count = runners.size;
@@ -1635,9 +1690,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             applies && runsAgents(carnet, session)
               ? jobDoneOffer(carnet, session, job, endJobs.underWay(session, job))
               : undefined;
+          const destination = (session: string, job: number) =>
+            jobDestinationView(carnet, session, job);
+          const destinationMark = (session: string, fields: LaunchProposalFields) =>
+            proposalDestinationMark(carnet, session, fields);
           return enrichStatusView(
             carnet.status.view({ all: true, overlays }),
-            { ...capabilities, jobDone },
+            { ...capabilities, jobDone, destination, destinationMark },
             (id) => runners.waiting(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
@@ -1939,7 +1998,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
         const page = await threadHistory(
           runners.historyOf(agent.harness),
-          agent.harnessRef,
+          runners.conversationRef(agent),
           agentFence(carnet, agent).cwd,
           carnet.discussions.turns(discussion.id),
           discussion.settledAt,
@@ -1955,7 +2014,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         const none = { messages: [], start: 0, total: 0 };
-        const ref = agent.harnessRef;
+        const ref = runners.conversationRef(agent);
         const { cwd } = ref ? agentFence(carnet, agent) : { cwd: '' };
         const actions =
           agent.role === 'orchestrator' ? actionLines(carnet, session.id, agent.name) : [];
@@ -2094,6 +2153,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
               : undefined,
           then: params.then,
           job: params.job,
+          destination: params.destination,
           target: params.target,
           baseCommit: params.baseCommit,
           isolated: params.isolated,
@@ -2138,6 +2198,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           reportPath: result.reportPath ?? null,
           ...(result.step ? { step: runStepData(result.step) } : {}),
           ...(result.preset ? { preset: result.preset } : {}),
+          ...(result.warnings ? { warnings: result.warnings } : {}),
         };
       }),
     'agent.promote': (params: MethodParams<'agent.promote'>, connection) =>
@@ -2401,7 +2462,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(models.length ? { models } : {}),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { proposal: enrichProposal(launchProposalView(prepared)) };
+      const versionOf = (stored: LaunchProposalFields) =>
+        currentProposalVersion(carnet, session.id, stored);
+      return { proposal: enrichProposal(launchProposalView(prepared), versionOf) };
     },
     'launch.dismiss': (params: MethodParams<'launch.dismiss'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -2433,9 +2496,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
     },
-    'spec.list': (params: { workspace: string }) => {
+    'spec.list': (params: ParsedMethodParams<'spec.list'>) => {
+      if (params.session) requireSpecSession(params.workspace, params.session);
       const { carnet, sessions } = specScope(params.workspace);
-      return { folders: carnet.specs.panel(sessions) };
+      const folders = carnet.specs.panel(sessions);
+      return {
+        folders,
+        groups: carnet.specs.groups(sessions, params.session, folders),
+      };
     },
     'spec.attach': ({ workspace, folder, index, holder }: ParsedMethodParams<'spec.attach'>) => {
       const input = { path: folder, index };
@@ -2446,27 +2514,55 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       folder,
       index = SPEC_INDEX_FILE,
       holder,
+      confirm,
     }: ParsedMethodParams<'spec.detach'>) => {
-      detachSpec(workspace, { path: folder, index }, specHolder(workspace, holder));
-      return { folder };
+      const held = specHolder(workspace, holder);
+      const { carnet, sessions } = specScope(workspace);
+      carnet.specs.refuseLoss(
+        sessions,
+        { path: folder, indexFile: index },
+        held,
+        undefined,
+        confirm,
+      );
+      return { folder: detachSpec(workspace, { path: folder, index }, held) };
+    },
+    'spec.undetach': ({
+      workspace,
+      folder,
+      index,
+      holder,
+    }: ParsedMethodParams<'spec.undetach'>) => {
+      const held = specHolder(workspace, holder);
+      const { carnet } = specScope(workspace);
+      const input = { path: folder, index };
+      return (
+        carnet.specs.undetach(held, input) ?? {
+          folder: attachSpec(workspace, input, held).folder,
+        }
+      );
     },
     'spec.move': ({
       workspace,
       folder,
       index = SPEC_INDEX_FILE,
+      confirm,
       ...holders
     }: ParsedMethodParams<'spec.move'>) => {
       const input = { path: folder, index };
       const from = specHolder(workspace, holders.from);
       const to = specHolder(workspace, holders.to);
+      const { carnet, sessions } = specScope(workspace);
+      carnet.specs.refuseLoss(sessions, { path: folder, indexFile: index }, from, to, confirm);
       const moved = attachSpec(workspace, input, to);
       const same =
         from.level === to.level && from.session === to.session && from.agent === to.agent;
       if (same) return { folder: moved.folder };
       try {
-        detachSpec(workspace, input, from);
+        detachSpec(workspace, input, from, { record: false });
       } catch (error) {
-        if (moved.added) detachSpec(workspace, { path: moved.folder, index }, to);
+        if (moved.added)
+          detachSpec(workspace, { path: moved.folder, index }, to, { record: false });
         throw error;
       }
       return { folder: moved.folder };
@@ -2474,6 +2570,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'spec.read': ({ workspace, ...asked }: ParsedMethodParams<'spec.read'>) => {
       const { carnet, sessions } = specScope(workspace);
       return carnet.specs.show(sessions, asked);
+    },
+    'spec.summary': ({ workspace, session }: ParsedMethodParams<'spec.summary'>) => {
+      if (session) requireSpecSession(workspace, session);
+      const { carnet, sessions } = specScope(workspace);
+      return carnet.specs.summary(sessions, session);
+    },
+    'spec.reattach': ({
+      workspace,
+      folder,
+      index,
+      session,
+    }: ParsedMethodParams<'spec.reattach'>) => {
+      if (session) requireSpecSession(workspace, session);
+      const { carnet } = specScope(workspace);
+      return carnet.specs.reattach({ path: folder, index, session });
+    },
+    'spec.forget': ({ workspace, folder, index }: ParsedMethodParams<'spec.forget'>) => {
+      const { carnet } = specScope(workspace);
+      return carnet.specs.forget({ path: folder, index });
+    },
+    'spec.restore': ({ workspace, folder, index }: ParsedMethodParams<'spec.restore'>) => {
+      const { carnet } = specScope(workspace);
+      return carnet.specs.restore({ path: folder, index });
     },
     'apply.resolve': async ({ session, ...input }: ParsedMethodParams<'apply.resolve'>) => {
       const { session: found } = runners.resolve(session);
@@ -2510,15 +2629,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       );
     },
     'plan.save': (params: MethodParams<'plan.save'>, connection) =>
-      savePlan(connection, params, (carnet, session) => ({
-        ...carnet.plans.edit(session, params.agent, {
+      savePlan(connection, params, (carnet, session) =>
+        carnet.plans.edit(session, params.agent, {
           content: params.content,
           base: params.base,
           author: 'supervisor',
           atWork: (agent) => runners.runtime.atWork!(agent),
         }),
-        content: params.content,
-      })),
+      ),
     'plan.stepChoices': async (params: MethodParams<'plan.stepChoices'>) => {
       await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
@@ -2819,7 +2937,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   try {
-    store = openCarnetStore({ env, ...(options.clock ? { now: options.clock } : {}) });
+    store = openCarnetStore({
+      env,
+      machineSize: () => readSize(machine),
+      ...(options.clock ? { now: options.clock } : {}),
+    });
     catchUpJobs();
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);
@@ -2906,6 +3028,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
+      compactingAtStart: (agent) => runners.compactingAtStart(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
       noteCommand: (session, agent, command) => commands.note(ownerOf(session, agent), command),
       processStarted: (session, agent, pid, mark) =>
@@ -3013,11 +3136,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       machine,
       rucher: options.rucher ?? [process.execPath, process.argv[1]!],
       heavy: (session) => heavyList(store!.forSession(session)),
+      code: async ({ session, agent }, command, folder, signal) => {
+        const folders = agent === undefined ? undefined : exitFolders(command, folder);
+        if (!folders) return undefined;
+        const found = store!.forSession(session).agents.byId(agent!);
+        return found && WORKSPACE_PROVIDER.codeOf(found, folders, env, signal);
+      },
       journal: {
-        ask: ({ session, agent = null }, command, points) => {
+        ask: ({ session, agent = null }, command, points, folder) => {
           const name = agent === null ? null : agentName(agent);
-          return loadJournal.askCommand({ session, agent, agentName: name, command, points });
+          return loadJournal.askCommand({
+            session,
+            agent,
+            agentName: name,
+            command,
+            points,
+            folder,
+          });
         },
+        code: (id, code) => loadJournal.setCommandCode(id, code),
         start: (id) => loadJournal.startCommand(id),
         end: (id, end) => loadJournal.endCommand(id, end),
         open: () => loadJournal.openCommands().map(({ id }) => id),

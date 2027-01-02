@@ -16,6 +16,7 @@ import {
   type Carnet,
   createWorkspace,
   dataSuffix,
+  type Decider,
   eventUsage,
   guardServerCall,
   openCarnetStore,
@@ -28,8 +29,9 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { hooks } from '../src/run.ts';
+import type { RunnerInput } from '@rucher/protocol';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
-import { roomy } from './roomy.ts';
+import { roomy, toggled } from './roomy.ts';
 import { until } from './until.ts';
 import { LONG } from '../../system/tests/patience.ts';
 
@@ -67,8 +69,11 @@ async function serve(
   env: NodeJS.ProcessEnv,
   compactTimeoutMs?: number,
   idleAgent?: { quietMs: number; busyMs: number },
+  decider: Decider = roomy,
+  live?: FakeRunner['live'],
 ) {
   const harness = fakeHarness();
+  if (live) harness.live = live;
   let channel!: MainChannel;
   const server = await startServer({
     env,
@@ -86,7 +91,7 @@ async function serve(
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
-    decider: roomy,
+    decider,
     closeTimeoutMs: 1_000,
     ...(compactTimeoutMs ? { compactTimeoutMs } : {}),
     aliveMs: 30,
@@ -104,10 +109,11 @@ async function boot(
   extra: (root: string) => NodeJS.ProcessEnv = () => ({}),
   compactTimeoutMs?: number,
   idleAgent?: { quietMs: number; busyMs: number },
+  decider?: Decider,
 ) {
   const { root, env } = home();
   Object.assign(env, extra(root));
-  const { harness, server, channel } = await serve(root, env, compactTimeoutMs, idleAgent);
+  const { harness, server, channel } = await serve(root, env, compactTimeoutMs, idleAgent, decider);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -351,7 +357,7 @@ test("an agent's gauge and usage reach its Resources line; compactAt goes to har
   mkdirSync(config, { recursive: true });
   writeFileSync(
     join(config, 'config.json'),
-    JSON.stringify({ context: { compactAt: '150k', compactAbove: 50 } }),
+    JSON.stringify({ context: { compactAt: '150k', compactAbove: '150k' } }),
   );
   const create = (name: string) =>
     client.request('agent.create', {
@@ -1605,6 +1611,18 @@ async function agentAt(
 const warned = (env: NodeJS.ProcessEnv, id: number) =>
   inCarnet(env, (carnet) => carnet.events.hasAgentEvent(id, 'context_warned'));
 
+test('past the soft threshold an agent is suggested a compaction, and not yet warned', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, { ...GAUGE, tokens: 250_000 });
+  const { runners } = await booted.client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'look')?.context).toMatchObject({
+    tokens: 250_000,
+    compactSuggested: true,
+  });
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
+
 test('an agent near a compaction is warned once, across a restart, and again after one', async () => {
   const booted = await boot();
   const { env, root, server, client, session } = booted;
@@ -2391,4 +2409,929 @@ test('a message of the user starts a paused agent again', async () => {
     'go on',
   ]);
   expect(stopped()).toBeNull();
+});
+
+const HIGH = { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true };
+const LOW = { ...HIGH, tokens: 50_000 };
+const IMPLEMENT_BRIEF =
+  'Keep the files you changed, the decisions you made, the checks you ran and their result, and what is left.';
+
+async function handedPair(decider: Decider = roomy) {
+  const booted = await boot(undefined, undefined, undefined, decider);
+  const { client, session, harness, report } = booted;
+  const finish = async (name: string, extra: Record<string, unknown> = {}) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  const target = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache',
+    task: 't',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Cache carts.',
+  });
+  await finish('cache');
+  await until(() => runnerOf(harness, target.agent.id)!.closed, 'the target to stop');
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-check',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-check', {
+    findings: [{ severity: 'blocking', location: 'cart.ts:3', text: 'never expires' }],
+  });
+  return { ...booted, finish, target: target.agent, review: review.agent };
+}
+
+test('an implement above the soft threshold is compacted once before a round back', async () => {
+  const { client, session, harness, target } = await handedPair();
+  harness.live = { turnTokens: 0, context: HIGH };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => woken.sent.some((input) => input.text.includes('never expires')), 'the round');
+  expect(woken.compactions).toBe(1);
+  expect(woken.sent[0]?.text).toBe(`/compact ${IMPLEMENT_BRIEF}`);
+  expect(woken.sent.some((input) => input.text.includes('never expires'))).toBe(true);
+});
+
+test('an implement below the soft threshold is not compacted before a round back', async () => {
+  const { client, session, harness, target } = await handedPair();
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => woken.sent.some((input) => input.text.includes('never expires')), 'the round');
+  expect(woken.compactions).toBe(0);
+});
+
+test.each(['research', 'plan'] as const)(
+  'a %s above the soft threshold is not compacted by a message',
+  async (kind) => {
+    const { client, session, harness } = await boot();
+    const created = await client.request('agent.create', {
+      session: session.id,
+      name: 'cache',
+      task: 't',
+      kind,
+      mode: 'cold',
+      mission: 'Cache carts.',
+    });
+    await until(() => (runnerOf(harness, created.agent.id)?.sent.length ?? 0) > 0, 'the brief');
+    harness.live = { turnTokens: 0, context: HIGH };
+    runnerOf(harness, created.agent.id)!.live = harness.live;
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'cache' },
+      text: 'Keep going.',
+    });
+    const runner = runnerOf(harness, created.agent.id)!;
+    await until(
+      () => runner.sent.some((input) => input.text.includes('Keep going.')),
+      'the message',
+    );
+    expect(runner.compactions).toBe(0);
+  },
+);
+
+test('a round that joins a running turn does not compact', async () => {
+  const { client, session, harness, target } = await handedPair();
+  harness.live = { turnTokens: 0, context: HIGH };
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'cache' },
+    text: 'open',
+  });
+  await until(
+    () => !!runnerOf(harness, target.id)?.sent.some((input) => input.text === 'open'),
+    'open',
+  );
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => woken.sent.some((input) => input.text.includes('never expires')), 'the round');
+  expect(woken.compactions).toBe(0);
+});
+
+test('a size read before the last compaction does not compact again', async () => {
+  const { client, session, harness, target, finish } = await handedPair();
+  harness.live = { turnTokens: 0, context: HIGH };
+  const resume = harness.resume.bind(harness);
+  harness.resume = (id, opts) => {
+    const runner = resume(id, opts) as FakeRunner;
+    runner.compactHeld = true;
+    return runner;
+  };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const first = runnerOf(harness, target.id)!;
+  await until(() => first.compactions === 1, 'the first compaction');
+  await until(() => first.sent.some((input) => input.text.includes('never expires')), 'the round');
+  // Nothing is read after the compaction: only the size from before it is known.
+  first.live = { turnTokens: 0 };
+  await first.compactDone();
+  await finish('cache');
+  await until(() => runnerOf(harness, target.id)!.closed, 'the target to stop');
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-again',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-again', {
+    findings: [{ severity: 'blocking', location: 'cart.ts:3', text: 'still open' }],
+  });
+  harness.live = { turnTokens: 0 };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-again',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, target.id)!;
+  await until(
+    () => woken.sent.some((input) => input.text.includes('still open')),
+    'the second round',
+  );
+  expect(woken.compactions).toBe(0);
+});
+
+test('a failed compaction is logged and the round is still read once', async () => {
+  const { client, session, harness, target } = await handedPair();
+  harness.live = { turnTokens: 0, context: HIGH };
+  const start = harness.resume.bind(harness);
+  harness.resume = (id, opts) => {
+    const runner = start(id, opts);
+    runner.compact = () => Promise.reject(new Error('refused'));
+    return runner;
+  };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => woken.sent.some((input) => input.text.includes('never expires')), 'the round');
+  expect(woken.sent.filter((input) => input.text.includes('never expires'))).toHaveLength(1);
+});
+
+test('the compact mark survives a restart', async () => {
+  const { root, env, server, client, session, harness, target } = await handedPair();
+  harness.live = { turnTokens: 0, context: HIGH };
+  harness.slowBoot = true;
+  const deciding = client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await until(() => runnerOf(harness, target.id)?.booting !== undefined, 'the resume to boot');
+  void deciding.catch(() => undefined);
+  client.close();
+  await server.stop();
+  const again = await serve(root, env, undefined, undefined, roomy, {
+    turnTokens: 0,
+    context: HIGH,
+  });
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await until(() => {
+    const runner = runnerOf(again.harness, target.id);
+    return !!runner && runner.sent.some((input) => input.text.includes('never expires'));
+  }, 'the round after restart');
+  expect(runnerOf(again.harness, target.id)!.compactions).toBe(1);
+});
+
+test('the compact mark survives a wait for room', async () => {
+  const room = toggled();
+  const { client, session, harness, target } = await handedPair(room.decider);
+  room.full = true;
+  harness.live = { turnTokens: 0, context: HIGH };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await until(async () => {
+    const listed = await client.request('agent.list', { session: session.id });
+    return (listed.agents.find((agent) => agent.name === 'cache')?.note ?? '').includes(
+      'waiting for room',
+    );
+  }, 'the wait for room');
+  room.full = false;
+  await until(() => {
+    const woken = runnerOf(harness, target.id);
+    return !!woken && woken.sent.some((input) => input.text.includes('never expires'));
+  }, 'the round after room');
+  expect(runnerOf(harness, target.id)!.compactions).toBe(1);
+});
+
+test('a review promoted to implement above the soft threshold is compacted with the review brief', async () => {
+  const { client, session, harness, report } = await boot();
+  const finish = async (name: string, extra: Record<string, unknown> = {}) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'cache',
+    task: 't',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Cache carts.',
+  });
+  await finish('cache');
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-check',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-check', {
+    findings: [{ severity: 'blocking', text: 'never expires' }],
+  });
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'promoted' }],
+  });
+  harness.live = { turnTokens: 0, context: HIGH };
+  await client.request('agent.promote', {
+    session: session.id,
+    agent: 'cache-check',
+    kind: 'implement',
+  });
+  await until(() => {
+    const woken = runnerOf(harness, review.agent.id);
+    return !!woken && woken.sent.some((input) => input.text.includes('You are now an implement'));
+  }, 'the promotion');
+  const woken = runnerOf(harness, review.agent.id)!;
+  expect(woken.compactions).toBe(1);
+  expect(woken.sent[0]?.text).toBe(
+    '/compact Keep the findings with file:line, and what you already ruled out.',
+  );
+});
+
+const round = (pair: Awaited<ReturnType<typeof handedPair>>) =>
+  pair.client.request('findings.decide', {
+    session: pair.session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+
+const rounds = (runner: FakeRunner) =>
+  runner.sent.filter((input) => input.text.includes('never expires'));
+
+const held = (harness: ReturnType<typeof fakeHarness>) => {
+  const resume = harness.resume.bind(harness);
+  harness.resume = (id, opts) => {
+    const runner = resume(id, opts) as FakeRunner;
+    runner.compactHeld = true;
+    return runner;
+  };
+  return () => (harness.resume = resume);
+};
+
+const readRounds = (harness: ReturnType<typeof fakeHarness>, agent: number) =>
+  harness.runners
+    .filter((runner) => runner.opts.agent?.id === agent)
+    .flatMap((runner) => runner.taken)
+    .filter((input) => input.text.includes('never expires'));
+
+test('a round sent behind its compaction is read once, after it failed', async () => {
+  const pair = await handedPair();
+  const { harness, target } = pair;
+  harness.live = { turnTokens: 0, context: HIGH };
+  held(harness);
+  await round(pair);
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => rounds(woken).length === 1, 'the round');
+  expect(woken.compactions).toBe(1);
+  expect(readRounds(harness, target.id)).toHaveLength(0);
+  await woken.compactFails('out of room');
+  await until(() => readRounds(harness, target.id).length === 1, 'the round to be read');
+});
+
+test('a pause during the compaction takes the round back, read once after', async () => {
+  const pair = await handedPair();
+  const { client, session, harness, target } = pair;
+  harness.live = { turnTokens: 0, context: HIGH };
+  const release = held(harness);
+  await round(pair);
+  const first = runnerOf(harness, target.id)!;
+  await until(() => rounds(first).length === 1, 'the round');
+  release();
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('agent.pause', { session: session.id, agents: ['cache'] });
+  await until(() => first.closed, 'the pause');
+  await client.request('agent.resume', { session: session.id, agents: ['cache'] });
+  await until(() => readRounds(harness, target.id).length === 1, 'the round to be read');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(readRounds(harness, target.id)).toHaveLength(1);
+});
+
+test('a process that dies during the compaction leaves the round to the next', async () => {
+  const pair = await handedPair();
+  const { client, session, harness, target } = pair;
+  harness.live = { turnTokens: 0, context: HIGH };
+  const release = held(harness);
+  await round(pair);
+  const first = runnerOf(harness, target.id)!;
+  await until(() => rounds(first).length === 1, 'the round');
+  release();
+  harness.live = { turnTokens: 0, context: LOW };
+  first.die();
+  await until(async () => {
+    const listed = await client.request('agent.list', { session: session.id });
+    return !!listed.agents.find((agent) => agent.name === 'cache')?.stopped;
+  }, 'the death');
+  await client.request('agent.resume', { session: session.id, agents: ['cache'] });
+  await until(() => readRounds(harness, target.id).length === 1, 'the round to be read');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(readRounds(harness, target.id)).toHaveLength(1);
+});
+
+test('a message sent while the size is read keeps the round from compacting', async () => {
+  const pair = await handedPair();
+  const { client, session, harness, target, finish } = pair;
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-again',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-again', { findings: [{ severity: 'blocking', text: 'wrong total' }] });
+  const idle = next(
+    client,
+    'agent.status',
+    (payload) => payload.agent === 'cache' && payload.activity === 'idle',
+  );
+  await round(pair);
+  await idle;
+  const live = runnerOf(harness, target.id)!;
+  live.live = { turnTokens: 0, context: HIGH };
+  let release!: () => void;
+  live.usageGate = new Promise((resolve) => (release = resolve));
+  const deciding = client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-again',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const chat = client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'cache' },
+    text: 'ask hold',
+  });
+  await until(() => live.sent.some((input) => input.text === 'ask hold'), 'the message');
+  release();
+  await Promise.all([chat, deciding]);
+  await until(() => live.sent.some((input) => input.text.includes('wrong total')), 'the round');
+  expect(live.compactions).toBe(0);
+});
+
+// Its next resumed process dies as its size is being read.
+async function dieReading(
+  { harness, target }: Awaited<ReturnType<typeof handedPair>>,
+  start: () => Promise<unknown>,
+) {
+  const before = harness.runners.length;
+  let release!: () => void;
+  harness.usageGate = new Promise((resolve) => (release = resolve));
+  const started = start().catch(() => undefined);
+  await until(() => harness.runners.length > before, 'the resume');
+  const runner = runnerOf(harness, target.id)!;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  delete harness.usageGate;
+  runner.die();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await started;
+  expect(rounds(runner)).toHaveLength(0);
+}
+
+const resumeCache = ({ client, session }: Awaited<ReturnType<typeof handedPair>>) =>
+  client.request('agent.resume', { session: session.id, agents: ['cache'] });
+
+async function readOnce({ harness, target }: Awaited<ReturnType<typeof handedPair>>) {
+  await until(() => readRounds(harness, target.id).length === 1, 'the round to be read');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(readRounds(harness, target.id)).toHaveLength(1);
+}
+
+test('a runner that dies while its size is read leaves the round to the next', async () => {
+  const pair = await handedPair();
+  pair.harness.live = { turnTokens: 0, context: HIGH };
+  await dieReading(pair, () => round(pair));
+  await dieReading(pair, () => resumeCache(pair));
+  await resumeCache(pair);
+  await readOnce(pair);
+});
+
+// Its harness refuses to resume it until the returned call.
+function refusing(harness: ReturnType<typeof fakeHarness>) {
+  const resume = harness.resume.bind(harness);
+  const refused = { count: 0, end: () => void (harness.resume = resume) };
+  harness.resume = () => {
+    refused.count += 1;
+    throw new Error('no binary');
+  };
+  return refused;
+}
+
+test('a round whose resume fails to start goes with the next one', async () => {
+  const pair = await handedPair();
+  pair.harness.live = { turnTokens: 0, context: HIGH };
+  const refused = refusing(pair.harness);
+  await round(pair).catch(() => undefined);
+  await until(() => refused.count === 1, 'the failed resume');
+  await resumeCache(pair).catch(() => undefined);
+  await until(() => refused.count === 2, 'the second failed resume');
+  refused.end();
+  await resumeCache(pair);
+  await readOnce(pair);
+});
+
+test('a round whose resume fails to start survives a server restart', async () => {
+  const pair = await handedPair();
+  const { root, env, server, client, session } = pair;
+  const refused = refusing(pair.harness);
+  await round(pair).catch(() => undefined);
+  await until(() => refused.count === 1, 'the failed resume');
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await client2.request('session.resume', { session: session.id });
+  await client2.request('agent.resume', { session: session.id, agents: ['cache'] });
+  await readOnce({ ...pair, harness: again.harness });
+});
+
+test('a round that waited for room, then fails to start, goes with the next one', async () => {
+  const room = toggled();
+  const pair = await handedPair(room.decider);
+  const refused = refusing(pair.harness);
+  room.full = true;
+  await round(pair).catch(() => undefined);
+  room.full = false;
+  await until(async () => {
+    await pair.client.request('server.status', {});
+    return refused.count === 1;
+  }, 'the failed resume');
+  refused.end();
+  await resumeCache(pair);
+  await readOnce(pair);
+});
+
+test('a death in the compaction then one in the size reading keep the round', async () => {
+  const pair = await handedPair();
+  const { client, session, harness, target } = pair;
+  harness.live = { turnTokens: 0, context: HIGH };
+  const release = held(harness);
+  await round(pair);
+  const first = runnerOf(harness, target.id)!;
+  await until(() => rounds(first).length === 1, 'the round');
+  release();
+  first.die();
+  await until(async () => {
+    const listed = await client.request('agent.list', { session: session.id });
+    return !!listed.agents.find((agent) => agent.name === 'cache')?.stopped;
+  }, 'the death');
+  await dieReading(pair, () => resumeCache(pair));
+  await resumeCache(pair);
+  await until(() => readRounds(harness, target.id).length === 1, 'the round to be read');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(readRounds(harness, target.id)).toHaveLength(1);
+});
+
+test('a restart after two deaths in a row still sends the round', async () => {
+  const pair = await handedPair();
+  const { root, env, server, client, session, harness, target } = pair;
+  harness.live = { turnTokens: 0, context: HIGH };
+  await dieReading(pair, () => round(pair));
+  await dieReading(pair, () => resumeCache(pair));
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await client2.request('session.resume', { session: session.id });
+  await client2.request('agent.resume', { session: session.id, agents: ['cache'] });
+  await readOnce({ ...pair, harness: again.harness, target });
+});
+
+test('an idle runner still live is compacted before a round back', async () => {
+  const pair = await handedPair();
+  const { client, session, harness, target, finish } = pair;
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-again',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-again', { findings: [{ severity: 'blocking', text: 'wrong total' }] });
+  const idle = next(
+    client,
+    'agent.status',
+    (payload) => payload.agent === 'cache' && payload.activity === 'idle',
+  );
+  await round(pair);
+  await idle;
+  const live = runnerOf(harness, target.id)!;
+  expect(live.closed).toBe(false);
+  live.live = { turnTokens: 0, context: HIGH };
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-again',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await until(() => live.sent.some((input) => input.text.includes('wrong total')), 'the round');
+  expect(live.compactions).toBe(1);
+});
+
+test('a resumed runner with no gauge yet goes by the last size it held', async () => {
+  const booted = await boot();
+  const { client, session, harness, report } = booted;
+  harness.live = { turnTokens: 0, context: HIGH };
+  const finish = async (name: string, extra: Record<string, unknown> = {}) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache',
+    task: 't',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Cache carts.',
+  });
+  await finish('cache');
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the target to stop');
+  harness.live = { turnTokens: 0 };
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-check',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-check', { findings: [{ severity: 'blocking', text: 'never expires' }] });
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = runnerOf(harness, agent.id)!;
+  await until(() => rounds(woken).length === 1, 'the round');
+  expect(woken.compactions).toBe(1);
+});
+
+test('a size held before a compaction is unknown once the runner stops', async () => {
+  const pair = await handedPair();
+  const { client, session, main, harness, target } = pair;
+  const listedTokens = async () => {
+    const { sessions } = await client.request('session.list', { workspace: 'shop' });
+    return sessions.find((entry) => entry.id === session.id)!.contextTokens;
+  };
+  main.report({ type: 'context', ...HIGH });
+  await until(async () => (await listedTokens()) === HIGH.tokens, "the main's size");
+  main.report({ type: 'compacted', id: 'main-compaction', trigger: 'manual' });
+  await until(async () => (await listedTokens()) === null, "the main's size to be unknown");
+
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'cache' },
+    text: 'ask hello',
+  });
+  await until(() => !!runnerOf(harness, target.id)?.sent.length, 'the message');
+  const first = runnerOf(harness, target.id)!;
+  const measured = next(client, 'context', (payload) => payload.agent === 'cache');
+  first.report({ type: 'context', ...HIGH });
+  await measured;
+  const compacted = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'cache' && payload.messageId === 'agent-compaction',
+  );
+  first.report({ type: 'compacted', id: 'agent-compaction', trigger: 'auto' });
+  await compacted;
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'cache')).not.toHaveProperty('context');
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'cache' },
+  });
+  await until(() => first.closed, 'the runner to stop');
+  await round(pair);
+  const woken = runnerOf(harness, target.id)!;
+  await until(() => rounds(woken).length === 1, 'the round');
+  expect(woken).not.toBe(first);
+  expect(woken.compactions).toBe(0);
+});
+
+async function forking(context: typeof HIGH, prepare?: (runner: FakeRunner) => void) {
+  const booted = await boot();
+  const { client, session, harness, main } = booted;
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  harness.live = { turnTokens: 0, context };
+  const start = harness.fork!.bind(harness);
+  harness.fork = (parent, opts) => {
+    const runner = start(parent, opts) as FakeRunner;
+    prepare?.(runner);
+    return runner;
+  };
+  const fork = async (mission = 'Find where carts expire.') => {
+    const { agent } = await client.request('agent.create', {
+      session: session.id,
+      name: 'look',
+      task: 't',
+      kind: 'research',
+      mode: 'fork',
+      mission,
+    });
+    return agent;
+  };
+  return { ...booted, main, fork };
+}
+
+const RESEARCH_BRIEF = 'Keep what is established, with its source, and what is left to check.';
+const isBrief = (input: RunnerInput) => input.text.includes('`agent_brief`');
+
+test('a fork above the soft threshold is compacted before its first message', async () => {
+  const { env, harness, fork } = await forking(HIGH);
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.compactions).toBe(1);
+  expect(runner.sent[0]?.text).toBe(`/compact Find where carts expire.\n\n${RESEARCH_BRIEF}`);
+  expect(isBrief(runner.sent[1]!)).toBe(true);
+  expect(inCarnet(env, (carnet) => carnet.events.compactions(agent.id))).toBe(0);
+});
+
+test('a mission too long for the focus is cut', async () => {
+  const { harness, fork } = await forking(HIGH);
+  const agent = await fork('x'.repeat(3000));
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.sent[0]?.text).toBe(
+    `/compact ${'x'.repeat(2000)}…\n\n${RESEARCH_BRIEF}`,
+  );
+});
+
+test("a fork's compaction at its start is not one that lost its work", async () => {
+  const { env, client, session, harness, fork } = await forking(
+    HIGH,
+    (runner) => (runner.compactHeld = true),
+  );
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const ref = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef);
+  expect(ref()).toBeNull();
+  const { messages } = await client.request('chat.history', {
+    session: session.id,
+    agent: 'look',
+  });
+  expect(messages.length).toBeGreaterThan(0);
+  await runnerOf(harness, agent.id)!.compactDone();
+  await until(() => runnerOf(harness, agent.id)!.taken.some(isBrief), 'the brief read');
+  expect(ref()).toBe(runnerOf(harness, agent.id)!.id);
+  expect(inCarnet(env, (carnet) => carnet.events.compactions(agent.id))).toBe(0);
+});
+
+test('a fork below the soft threshold is not compacted', async () => {
+  const { harness, fork } = await forking(LOW);
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(0);
+});
+
+test('a cold agent above the soft threshold is not compacted at its start', async () => {
+  const { client, session, harness } = await boot();
+  harness.live = { turnTokens: 0, context: HIGH };
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => (runnerOf(harness, agent.id)?.sent.length ?? 0) > 0, 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(0);
+});
+
+test("a fork waiting for the main's turn to end is compacted when it starts", async () => {
+  const { client, session, harness, main, fork } = await forking(HIGH);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'open' });
+  await until(() => main.sent.some((input) => input.text === 'open'), 'the turn');
+  const agent = await fork();
+  expect(runnerOf(harness, agent.id)).toBeUndefined();
+  await client.request('chat.interrupt', { session: session.id, target: { to: 'main' } });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(1);
+});
+
+test('a fork whose compaction fails is still sent its brief', async () => {
+  const { env, harness, fork } = await forking(HIGH, (runner) => {
+    runner.compact = () => Promise.reject(new Error('refused'));
+  });
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.sent.filter(isBrief)).toHaveLength(1);
+  expect(inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef)).toBe(
+    runnerOf(harness, agent.id)!.id,
+  );
+});
+
+test('a fork stopped during its compaction starts again with its brief', async () => {
+  const { client, session, harness, fork } = await forking(
+    HIGH,
+    (runner) => (runner.compactHeld = true),
+  );
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(harness, agent.id)!;
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => first.closed, 'the runner to close');
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(
+    () => !!runnerOf(harness, agent.id)?.sent.some((input) => input.text === 'go on'),
+    'the message',
+  );
+  const again = runnerOf(harness, agent.id)!;
+  expect(again).not.toBe(first);
+  expect(again.resumed).toBeUndefined();
+  expect(again.sent.some(isBrief)).toBe(true);
+});
+
+async function briefedAgain(
+  booted: Pick<Awaited<ReturnType<typeof boot>>, 'client' | 'session' | 'harness'>,
+  agent: number,
+  first: FakeRunner,
+) {
+  const { client, session, harness } = booted;
+  harness.live = { turnTokens: 0, context: LOW };
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(
+    () => !!runnerOf(harness, agent)?.sent.some((input) => input.text === 'go on'),
+    'the message',
+  );
+  const again = runnerOf(harness, agent)!;
+  expect(again).not.toBe(first);
+  expect(again.resumed).toBeUndefined();
+  // Forked again, or cold when the main has no conversation to fork: briefed either way.
+  const briefs = again.sent.filter((one) => isBrief(one) || one.text.includes('# Brief of look'));
+  expect(briefs).toHaveLength(1);
+}
+
+test('a fork whose server is killed during its compaction is briefed again', async () => {
+  const booted = await forking(HIGH, (runner) => (runner.compactHeld = true));
+  const { env, root, server, client, session, harness, fork } = booted;
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const left = inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.harnessRef);
+  client.close();
+  await server.stop();
+  // A killed server runs no cleanup: the row stays as it was.
+  inCarnet(env, (carnet) => carnet.agents.setHarnessRef(agent.id, left));
+  const again = await serve(root, env);
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await client2.request('session.resume', { session: session.id });
+  await briefedAgain(
+    { client: client2, session, harness: again.harness },
+    agent.id,
+    runnerOf(harness, agent.id)!,
+  );
+});
+
+test('a fork whose process dies with a failed turn during its compaction is briefed again', async () => {
+  let forks = 0;
+  const booted = await forking(HIGH, (runner) => {
+    if (forks++ === 0) runner.booting = [];
+  });
+  const agent = await booted.fork();
+  await until(() => !!runnerOf(booted.harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(booted.harness, agent.id)!;
+  await first.boot('lost');
+  await pause();
+  await briefedAgain(booted, agent.id, first);
+});
+
+test('a fork stopped before it read its brief is briefed again', async () => {
+  const booted = await forking(HIGH, (runner) => {
+    runner.compactHeld = true;
+    runner.mute = true;
+  });
+  const { client, session, harness, fork } = booted;
+  const agent = await fork();
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  const first = runnerOf(harness, agent.id)!;
+  await first.compactDone();
+  await pause();
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => first.closed, 'the runner to close');
+  await briefedAgain(booted, agent.id, first);
+});
+
+test('a fork that waits for room is compacted and briefed once when it starts', async () => {
+  const room = toggled();
+  const { client, session, harness, main } = await boot(
+    undefined,
+    undefined,
+    undefined,
+    room.decider,
+  );
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  expect(main.sent).toHaveLength(1);
+  harness.live = { turnTokens: 0, context: HIGH };
+  room.full = true;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'fork',
+    mission: 'Find where carts expire.',
+  });
+  expect(runnerOf(harness, agent.id)).toBeUndefined();
+  room.full = false;
+  await until(() => !!runnerOf(harness, agent.id)?.sent.some(isBrief), 'the brief');
+  expect(runnerOf(harness, agent.id)!.compactions).toBe(1);
+  expect(runnerOf(harness, agent.id)!.sent.filter(isBrief)).toHaveLength(1);
 });

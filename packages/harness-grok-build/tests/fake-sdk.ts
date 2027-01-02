@@ -20,6 +20,9 @@ export interface FakeScript {
   runs?: FakeRun[];
   resumeTurn?: FakeRun | null;
   summary?: 'completed' | 'error';
+  // summarize() throws this; with a sandbox still on, the sandbox refusal.
+  summaryError?: string;
+  summaryNoSandbox?: boolean;
   steer?: string;
   noSandbox?: boolean;
   // An earlier process left a run active.
@@ -70,6 +73,7 @@ type Delta = (args: { update: unknown }) => void;
 
 interface Local {
   cwd?: string;
+  sandboxOptions?: unknown;
   onToolApproval?: (request: any, context: { signal: AbortSignal }) => Promise<unknown>;
 }
 
@@ -265,6 +269,10 @@ function agent(agentId: string, local?: Local) {
     },
     async summarize() {
       note('summarize');
+      if (script.summaryNoSandbox && local?.sandboxOptions) {
+        throw new Error('sandboxing is not supported in this environment');
+      }
+      if (script.summaryError) throw new Error(script.summaryError);
       const statuses = ['running', script.summary ?? 'completed'];
       return play(
         {},

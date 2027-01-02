@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import type { PendingItem, RoomCommand } from '@rucher/protocol';
+import {
+  computed,
+  nextTick,
+  onBeforeUpdate,
+  onMounted,
+  onUnmounted,
+  onUpdated,
+  ref,
+  watch,
+} from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import { createNotice, type Notice } from '../shell/notice.ts';
 import {
@@ -13,17 +22,19 @@ import {
   runnerOf,
 } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
+import Destination from '../ui/Destination.vue';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
-import type { TreeSession } from '../tree/tree.ts';
+import { type TreeSession, unreadHint } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
 import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
+import HeavyCommand from './HeavyCommand.vue';
 import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
-import RoomPanel from './RoomPanel.vue';
-import { pointsOf, waitOf } from './room.ts';
+import { agentRoom } from './room.ts';
+import { earlyWords, hasLeft } from './early.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -62,6 +73,9 @@ const waiting = computed(() =>
       item: open ?? items[0]!,
       current: open !== undefined,
       lines: waitingLines(items[0]!, entry.what),
+      said: items
+        .map((item) => earlyWords(state.early[`${props.session!.id}/${item.id}`]))
+        .find(Boolean),
     };
   }),
 );
@@ -88,7 +102,14 @@ async function resume(one?: StoppedAgent): Promise<void> {
 }
 const jobs = computed(() => jobGroups(view.value));
 const unclaimed = computed(() => view.value?.permissions ?? []);
-const requested = computed(() => requestedProposals(view.value));
+const requested = computed(() =>
+  requestedProposals(view.value).flatMap((proposal) => {
+    const subject = `${props.session!.id}/proposal:${proposal.id}`;
+    return hasLeft(state.early, subject)
+      ? []
+      : [{ ...proposal, said: earlyWords(state.early[subject]) }];
+  }),
+);
 const root = ref<HTMLElement | null>(null);
 
 // The other sections keep their height, so that what a gesture changes there moves nothing.
@@ -144,10 +165,41 @@ async function startNow(agent: string): Promise<void> {
 
 const startingCommands = ref(new Set<string>());
 
-// Said beside the commands: the panel's own notice is out of view from there.
+// Said beside the command: the panel's own notice is out of view from there.
 const commandNotice = createNotice();
+const toldCommand = ref<string>();
+const toldOf = (id: string) => (toldCommand.value === id ? commandNotice.state.text : null);
+
+const commands = computed(
+  () => state.snapshot?.room?.commands.filter((one) => one.session.id === props.session?.id) ?? [],
+);
+// A commit check is the session's, and a command may outlive its agent's row.
+const commandsByAgent = computed(() => {
+  const rows = new Set(jobs.value.flatMap((job) => job.agents.map((agent) => agent.id)));
+  const byAgent = new Map<number | null, RoomCommand[]>();
+  for (const command of commands.value) {
+    const { agent, check } = command;
+    const key = agent && check !== 'commit' && rows.has(agent.id) ? agent.id : null;
+    byAgent.set(key, [...(byAgent.get(key) ?? []), command]);
+  }
+  return byAgent;
+});
+const looseCommands = computed(() => commandsByAgent.value.get(null) ?? []);
+// Its command may have ended by the time the server answers.
+const toldElsewhere = computed(() =>
+  commands.value.some((one) => one.id === toldCommand.value) ? null : commandNotice.state.text,
+);
+
+const TICK_MS = 15_000;
+const now = ref(Date.now());
+let timer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  timer = setInterval(() => (now.value = Date.now()), TICK_MS);
+});
+onUnmounted(() => clearInterval(timer));
 
 async function startCommand(key: string): Promise<void> {
+  toldCommand.value = key;
   startingCommands.value.add(key);
   try {
     const told = await props.desk.stops.startCommand(key);
@@ -204,6 +256,10 @@ function foldOf(job: JobGroup) {
     done,
     open: isUnfolded(job.key),
     unread: done.some((one) => one.unread),
+    hint: unreadHint(
+      false,
+      done.filter((one) => one.unread).map((one) => one.name),
+    ),
     selected: !isUnfolded(job.key) && done.some((one) => one.selected),
   };
 }
@@ -254,8 +310,8 @@ function row(agent: AgentView, job: JobGroup) {
     running: !stopped && agent.status === 'running' && !agent.blocked,
     waits: !stopped && item !== undefined && isMine(item),
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
-    points: pointsOf(state.snapshot?.room, agent.id),
-    wait: waitOf(state.snapshot?.room, agent.id),
+    ...agentRoom(state.snapshot?.room, agent.id),
+    ...(agent.state === 'paused' ? { heavy: undefined } : {}),
     warning: warning ?? null,
     title: [
       agent.kind,
@@ -319,6 +375,20 @@ onUpdated(() => {
   // The latest of a name is the one that just moved.
   const own = [...(group?.querySelectorAll(`[data-agent="${left.name}"]`) ?? [])].at(-1);
   (own ?? group)?.querySelector<HTMLElement>(own ? 'button.row' : 'button.fold')?.focus();
+});
+
+// A command listed apart has no row to leave the focus to.
+let loose: Element | null = null;
+onBeforeUpdate(() => {
+  const from = document.activeElement;
+  loose = from?.closest('.loose') && root.value?.contains(from) ? from : null;
+});
+onUpdated(() => {
+  const from = loose;
+  loose = null;
+  const active = document.activeElement;
+  if (!from || from.isConnected || (active && active !== document.body)) return;
+  (rows().at(-1) ?? root.value)?.focus();
 });
 
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
@@ -395,6 +465,9 @@ function move(event: KeyboardEvent): void {
     <p v-if="notice?.state.text" class="notice" role="status" data-testid="desk-notice">
       {{ notice.state.text }}
     </p>
+    <p v-if="toldElsewhere" class="notice" role="status" data-testid="command-told">
+      {{ toldElsewhere }}
+    </p>
     <template v-if="session || stops">
       <section aria-labelledby="waiting-title">
         <h2 id="waiting-title" :class="{ waits: waitingCount > 0 }">
@@ -454,7 +527,7 @@ function move(event: KeyboardEvent): void {
           </template>
         </div>
         <ul data-testid="waiting">
-          <li v-for="{ key, item, current: open, lines } in waiting" :key="key">
+          <li v-for="{ key, item, current: open, lines, said } in waiting" :key="key">
             <button
               type="button"
               class="row"
@@ -466,6 +539,7 @@ function move(event: KeyboardEvent): void {
             >
               <span class="work">{{ lines.work }}</span>
               <span class="what">{{ lines.what }}</span>
+              <span v-if="said" class="what" data-testid="waiting-said">{{ said }}</span>
             </button>
           </li>
         </ul>
@@ -476,6 +550,7 @@ function move(event: KeyboardEvent): void {
           :data-testid="`launch-proposal-requested-${proposal.id}`"
         >
           {{ requestedLine(proposal) }}
+          <span v-if="proposal.said" data-testid="requested-said">{{ proposal.said }}</span>
         </p>
       </section>
       <ApplyPanel
@@ -489,6 +564,7 @@ function move(event: KeyboardEvent): void {
       <section v-if="jobs.length > 0 || unclaimed.length > 0" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>
         <Permissions
+          @lost="root?.focus({ preventScroll: true })"
           v-if="unclaimed.length > 0"
           :desk="desk"
           :session="session!.id"
@@ -506,6 +582,11 @@ function move(event: KeyboardEvent): void {
           tabindex="-1"
         >
           <h3 :title="job.title">{{ job.title }}</h3>
+          <Destination
+            v-if="job.view?.destination"
+            :destination="job.view.destination"
+            data-testid="job-destination"
+          />
           <button
             v-if="job.progress?.plan || job.progress?.graph"
             type="button"
@@ -520,6 +601,7 @@ function move(event: KeyboardEvent): void {
             {{ job.progress.text }}
           </p>
           <Permissions
+            @lost="root?.focus({ preventScroll: true })"
             v-if="job.view?.permissions"
             :desk="desk"
             :session="session!.id"
@@ -553,7 +635,22 @@ function move(event: KeyboardEvent): void {
               :resume="agent.resume"
               @pause="pauseAgent(agent.name)"
               @resume="resumeAgent(agent.name)"
-            />
+            >
+              <template #default="{ home }">
+                <div v-if="commandsByAgent.has(agent.id)" class="commands">
+                  <HeavyCommand
+                    v-for="command in commandsByAgent.get(agent.id)"
+                    :key="command.id"
+                    :command="command"
+                    :now="now"
+                    :starting="startingCommands.has(command.id)"
+                    :told="toldOf(command.id)"
+                    :home="home"
+                    @start="startCommand(command.id)"
+                  />
+                </div>
+              </template>
+            </AgentRow>
             <li v-if="job.leader && (job.leader.resume || leadItem(job.id!))" class="lead">
               <button
                 v-if="job.leader.resume"
@@ -595,7 +692,7 @@ function move(event: KeyboardEvent): void {
                   v-if="!folds.get(job.key)!.open && folds.get(job.key)!.unread"
                   class="unread"
                   data-testid="fold-unread"
-                  title="Unread messages"
+                  :title="folds.get(job.key)!.hint"
                   aria-hidden="true"
                 ></span>
               </button>
@@ -621,7 +718,7 @@ function move(event: KeyboardEvent): void {
                     v-if="done.unread"
                     class="unread"
                     data-testid="agent-unread"
-                    title="Unread messages"
+                    title="New reply"
                     aria-hidden="true"
                   ></span>
                 </button>
@@ -630,14 +727,26 @@ function move(event: KeyboardEvent): void {
           </ul>
         </div>
       </section>
-      <RoomPanel
-        v-if="session && state.snapshot?.room"
-        :room="state.snapshot.room"
-        :session="session.id"
-        :starting="startingCommands"
-        :told="commandNotice.state.text"
-        @start="startCommand"
-      />
+      <section
+        v-if="looseCommands.length > 0"
+        class="loose"
+        aria-labelledby="commands-title"
+        data-testid="commands"
+      >
+        <h2 id="commands-title">Heavy commands</h2>
+        <div class="commands">
+          <HeavyCommand
+            v-for="command in looseCommands"
+            :key="command.id"
+            :command="command"
+            apart
+            :now="now"
+            :starting="startingCommands.has(command.id)"
+            :told="toldOf(command.id)"
+            @start="startCommand(command.id)"
+          />
+        </div>
+      </section>
       <template v-if="session">
         <ApplyReports
           :key="session.id"
@@ -783,6 +892,23 @@ button.progress:focus-visible {
 }
 .lead button:focus-visible {
   outline: 2px solid var(--focus);
+}
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agents .commands {
+  margin: 2px 8px 4px 34px;
+}
+.loose {
+  padding-top: 20px;
+}
+.loose h2 {
+  color: var(--fg-2);
+}
+.loose .commands {
+  padding: 0 10px;
 }
 .nobody {
   margin: 0;

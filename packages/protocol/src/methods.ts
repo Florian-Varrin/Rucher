@@ -58,11 +58,18 @@ import {
   SpecAttachParamsSchema,
   SpecChangeResultSchema,
   SpecDetachParamsSchema,
+  SpecForgetParamsSchema,
   SpecMoveParamsSchema,
   SpecListParamsSchema,
   SpecListResultSchema,
   SpecReadParamsSchema,
   SpecReadResultSchema,
+  SpecReattachParamsSchema,
+  SpecReattachResultSchema,
+  SpecRestoreParamsSchema,
+  SpecUndetachParamsSchema,
+  SpecSummaryParamsSchema,
+  SpecSummaryResultSchema,
 } from './spec-index.ts';
 import {
   ApplyCommitParamsSchema,
@@ -188,7 +195,7 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { RoomViewSchema } from './room.ts';
+import { MachineUseResultSchema, RoomViewSchema } from './room.ts';
 import {
   HarnessInfoSchema,
   MachineStateSchema,
@@ -272,6 +279,7 @@ export const METHODS = {
   initialize: finalMethod(InitializeParamsSchema, InitializeResultSchema),
   'server.status': finalMethod(empty, ServerStatusResultSchema),
   'server.stop': finalMethod(ServerStopParamsSchema, ServerStopResultSchema),
+  'machine.use': finalMethod(empty, MachineUseResultSchema),
 
   'state.snapshot': finalMethod(StateSnapshotParamsSchema, StateSnapshotResultSchema),
   'state.subscribe': finalMethod(StateSubscribeParamsSchema, StateSubscribeResultSchema),
@@ -392,7 +400,12 @@ export const METHODS = {
   'spec.read': finalMethod(SpecReadParamsSchema, SpecReadResultSchema),
   'spec.attach': finalMethod(SpecAttachParamsSchema, SpecChangeResultSchema),
   'spec.detach': finalMethod(SpecDetachParamsSchema, SpecChangeResultSchema),
+  'spec.undetach': finalMethod(SpecUndetachParamsSchema, SpecChangeResultSchema),
   'spec.move': finalMethod(SpecMoveParamsSchema, SpecChangeResultSchema),
+  'spec.summary': finalMethod(SpecSummaryParamsSchema, SpecSummaryResultSchema),
+  'spec.reattach': finalMethod(SpecReattachParamsSchema, SpecReattachResultSchema),
+  'spec.forget': finalMethod(SpecForgetParamsSchema, SpecChangeResultSchema),
+  'spec.restore': finalMethod(SpecRestoreParamsSchema, SpecChangeResultSchema),
   'context.files': draft('context-files'),
 
   find: finalMethod(FindParamsSchema, FindResultSchema),

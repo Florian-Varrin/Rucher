@@ -1,5 +1,10 @@
-import type { QueuedMessage as Row } from '@rucher/core';
-import { type SendMoment, type SendTiming, slashName } from '@rucher/protocol';
+import {
+  type QueuedMessage as Row,
+  wakeNotice,
+  wakeNoticeText,
+  type WakeMoment,
+} from '@rucher/core';
+import { type QueuedMessage, type SendMoment, type SendTiming, slashName } from '@rucher/protocol';
 
 const LABELS: Record<SendMoment, string> = {
   turn: 'After turn',
@@ -76,4 +81,27 @@ export function timingOf(row: Row, facts: TimingFacts): SendTiming {
       ...(reasons[moment] ? { unavailable: reasons[moment] } : {}),
     })),
   };
+}
+
+export interface QueuePlace {
+  held: boolean;
+  // Other messages go out before it.
+  behind: boolean;
+}
+
+function momentOf(timing: SendTiming, facts: TimingFacts, place: QueuePlace): WakeMoment {
+  if (timing.chosen === 'now') return 'sending';
+  if (timing.chosen === 'call') return 'reading';
+  if (facts.running && !place.held) return place.behind ? 'after' : 'turn';
+  if (timing.next !== 'now') return 'held';
+  return facts.open ? 'heldOrNow' : 'closed';
+}
+
+/** What a waiting message the server wrote says of itself. */
+export function noticeOf(row: Row, facts: TimingFacts, place: QueuePlace): QueuedMessage['notice'] {
+  const notice = row.kind === 'wake' ? wakeNotice(row.text) : undefined;
+  if (!notice) return undefined;
+  const { title, details, removal } = notice;
+  const text = wakeNoticeText(notice, momentOf(timingOf(row, facts), facts, place));
+  return { title, text, ...(details ? { details } : {}), removal };
 }

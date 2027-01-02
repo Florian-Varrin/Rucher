@@ -593,12 +593,12 @@ test('a compacted subagent is told what to reread, never the main digest', () =>
     `Your context was just compacted, so details may be missing. Before going on, reread your notes in \`${notes}\`, then recheck in the code any reference you can no longer vouch for.`,
   );
   expect(start('a-implement')).toBe(
-    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` and your diff, then recheck in the code any reference you can no longer vouch for.',
+    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` (name `fix`) and your diff, then recheck in the code any reference you can no longer vouch for.',
   );
   const kept = join(root, 'notes', `fix-${ids.implement}.md`);
   writeFileSync(kept, 'from the plan\n');
   expect(start('a-implement')).toContain(
-    `with \`agent_brief\`, your notes in \`${kept}\` and your diff`,
+    `with \`agent_brief\` (name \`fix\`), your notes in \`${kept}\` and your diff`,
   );
   const main = start(undefined);
   expect(main).toContain('Agents: 2 running');

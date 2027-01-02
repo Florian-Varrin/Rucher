@@ -19,6 +19,18 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import {
+  createEarly,
+  type EarlyEffects,
+  type EarlyState,
+  earlyValue,
+  type Effect,
+  hasLeft,
+  LOST,
+  NOT_CONNECTED,
+  type SessionChange,
+  sessionSubject,
+} from './early.ts';
 import { type Applies, type AppliesState, createApplies } from './applies.ts';
 import { createJobDone, emptyJobDone, type JobDone, type JobDoneState } from './job-done.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
@@ -45,6 +57,8 @@ export interface DeskState {
   error: string | null;
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
+  // Whether the list was read once: until then, a session missing from it may exist.
+  sessionsRead: boolean;
   // What waits in the sessions the snapshot leaves out, those with no agent, by session.
   unviewed: Record<string, PendingItem[]>;
   // Their entries, from a server that lists them.
@@ -56,6 +70,8 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
+  // What gestures show before the server confirms them, by `session/item` or `session/grant:id`.
+  early: EarlyState;
   stops: StopsState;
   jobDone: JobDoneState;
   // By session: the suggested message typed over, until the server says another.
@@ -134,6 +150,7 @@ export interface Desk {
   readonly stops: Stops;
   readonly jobDone: JobDone;
   readonly applies: Applies;
+  readonly early: EarlyEffects;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(
     method: M,
@@ -174,18 +191,20 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     error: null,
     snapshot: null,
     sessions: [],
+    sessionsRead: false,
     unviewed: {},
     unviewedEntries: {},
     activities: {},
     contexts: {},
     compactions: {},
+    early: {},
     stops: { agents: [], leftOut: [], resuming: [], later: [] },
     jobDone: emptyJobDone(),
     ignoredSuggestions: {},
     selected: null,
     opening: null,
     compact: false,
-    applies: { session: null, repos: [], running: [], reports: {} },
+    applies: { session: null, repos: [], reports: {}, held: {}, pending: {} },
     warning: null,
     testData: null,
     gate: null,
@@ -222,7 +241,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   function connected(): Client {
-    if (!client) throw new Error('Not connected to a Rucher server');
+    if (!client) throw new Error(NOT_CONNECTED);
     return client;
   }
 
@@ -232,15 +251,29 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     () => state.snapshot,
   );
 
+  const early = createEarly({
+    state: state.early,
+    online: () => state.connection === 'open',
+    read: () => {
+      // A lost connection reads again once it is back.
+      void refresh().catch(() => undefined);
+      void refreshSessions().catch(() => undefined);
+    },
+  });
+
   const applies: Applies = createApplies(
     state.applies,
     (method, params, options) => connected().request(method, params, options),
-    () => refresh(),
+    early,
   );
   const jobDone = createJobDone(
     state.jobDone,
     (method, params, options) => connected().request(method, params, options),
-    () => refresh(),
+    early,
+    ({ session, job }) => {
+      const done = viewOf(session)?.jobs.find((one) => one.id === job)?.can?.done;
+      return done !== undefined && !done.underWay;
+    },
   );
   const readApplies = () => applies.read(state.selected?.session ?? null);
 
@@ -266,10 +299,17 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   const refresh = coalesced(async () => {
-    const snapshot = await connected().request('state.snapshot', {});
-    state.snapshot = snapshot;
-    announcePermissions(snapshot);
-    await Promise.all([stops.read(), readApplies()]);
+    const read = early.reading('state');
+    // The applies are part of the state: what waits for a read waits for them too.
+    let whole = false;
+    try {
+      const snapshot = await connected().request('state.snapshot', {});
+      state.snapshot = snapshot;
+      announcePermissions(snapshot);
+      [, whole] = await Promise.all([stops.read(), readApplies()]);
+    } finally {
+      read(whole);
+    }
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
     const viewed = new Set(
@@ -287,9 +327,19 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   const refreshSessions = coalesced(async () => {
-    const { sessions } = await connected().request('session.list', {});
-    await readUnviewed(sessions).catch(fail);
-    state.sessions = sessions;
+    const read = early.reading('sessions');
+    let whole = false;
+    try {
+      const { sessions } = await connected().request('session.list', {});
+      whole = await readUnviewed(sessions).then(
+        () => true,
+        (error: unknown) => (fail(error), false),
+      );
+      state.sessions = sessions;
+      state.sessionsRead = true;
+    } finally {
+      read(whole);
+    }
     if (!state.selected) selectFirst();
   });
 
@@ -563,13 +613,74 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     await connect();
   }
 
+  // Opening a connection clears the error shown: one thrown before would be lost.
+  function whenOpen(): Promise<void> {
+    if (state.connection === 'open') return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = watch(
+        () => state.connection,
+        (connection) => {
+          if (connection !== 'open') return;
+          stop();
+          resolve();
+        },
+      );
+    });
+  }
+
+  // Shows the change of a session at once; it throws when the server refuses.
+  async function change(
+    session: string,
+    what: SessionChange,
+    effect: Effect,
+    request: (client: Client) => Promise<unknown>,
+    // Said when the reply is lost and the session, read again, is still `unchanged`.
+    lost: { reason: string; unchanged: (session: SessionSummary) => boolean },
+  ): Promise<void> {
+    const current = connected();
+    const subject = sessionSubject(session, what);
+    const unchanged = (): boolean => {
+      const read = state.sessions.find((one) => one.id === session);
+      return read !== undefined && lost.unchanged(read);
+    };
+    try {
+      await early.sendOrSay(
+        subject,
+        effect,
+        async () => request(current),
+        unchanged,
+        undefined,
+        lost.reason,
+      );
+    } catch (error) {
+      early.clear(subject);
+      await whenOpen();
+      throw error;
+    }
+  }
+
+  const viewOf = (session: string) =>
+    state.snapshot?.workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((one) => one.id === session);
+
+  const onItsWay = (session: string, what: SessionChange): boolean =>
+    state.early[sessionSubject(session, what)]?.effect !== undefined;
+
   // The row after this one in its workspace's list, else the one before.
   function beside(session: string): SessionSummary | undefined {
     const workspace = state.sessions.find((item) => item.id === session)?.workspace;
+    const pinned = (item: SessionSummary): number =>
+      Number(earlyValue(state.early, sessionSubject(item.id, 'pin')) ?? item.pinned === true);
     const rows = (['recent', 'past'] as const).flatMap((age) =>
       state.sessions
-        .filter((item) => item.workspace === workspace && item.age === age)
-        .toSorted((a, b) => Number(b.pinned === true) - Number(a.pinned === true)),
+        .filter(
+          (item) =>
+            item.workspace === workspace &&
+            item.age === age &&
+            (item.id === session || !hasLeft(state.early, sessionSubject(item.id, 'hide'))),
+        )
+        .toSorted((a, b) => pinned(b) - pinned(a)),
     );
     const at = rows.findIndex((item) => item.id === session);
     return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
@@ -585,6 +696,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   function lost(which: Client): void {
     if (which !== client) return;
     client = undefined;
+    early.lost();
     clearInterval(heartbeat);
     heartbeat = undefined;
     if (stopped) state.connection = 'closed';
@@ -701,33 +813,65 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await Promise.all([refresh(), refreshSessions()]);
     },
     async renameSession(session, name) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.rename', { session, name });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(
+        session,
+        'name',
+        { type: 'value', value: name },
+        (current) => current.request('session.rename', { session, name }),
+        { reason: LOST.rename, unchanged: (read) => read.name !== name },
+      );
     },
     async doneSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.done', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      if (onItsWay(session, 'done')) return;
+      await change(
+        session,
+        'done',
+        { type: 'works', text: 'Done' },
+        (current) => current.request('session.done', { session }),
+        { reason: LOST.done, unchanged: (read) => read.age === 'recent' },
+      );
     },
     async pinSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.pin', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(
+        session,
+        'pin',
+        { type: 'value', value: true },
+        (current) => current.request('session.pin', { session }),
+        { reason: LOST.pin, unchanged: (read) => read.pinned !== true },
+      );
     },
     async unpinSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.unpin', { session });
-      await Promise.all([refresh(), refreshSessions()]);
+      await change(
+        session,
+        'pin',
+        { type: 'value', value: false },
+        (current) => current.request('session.unpin', { session }),
+        { reason: LOST.unpin, unchanged: (read) => read.pinned === true },
+      );
     },
     async hideSession(session) {
-      if (!client) throw new Error('Not connected to a Rucher server');
+      if (onItsWay(session, 'hide')) return;
       const next = beside(session);
-      await client.request('session.hide', { session });
-      if (state.selected?.session === session) {
-        state.selected = next ? { session: next.id, agent: null } : null;
+      const was = state.selected;
+      const sending = change(
+        session,
+        'hide',
+        { type: 'leaves' },
+        (current) => current.request('session.hide', { session }),
+        { reason: LOST.hide, unchanged: (read) => read.age === 'past' },
+      );
+      const selected =
+        was?.session === session ? (next ? { session: next.id, agent: null } : null) : undefined;
+      if (selected !== undefined) state.selected = selected;
+      try {
+        await sending;
+      } catch (error) {
+        // Back on it, unless the user went elsewhere meanwhile.
+        if (selected !== undefined && state.selected?.session === selected?.session) {
+          state.selected = was;
+        }
+        throw error;
       }
-      await Promise.all([refresh(), refreshSessions()]);
     },
     async find(params) {
       return connected().request('find', params);
@@ -740,14 +884,28 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await refresh();
     },
     async cancelPermission(session, id) {
-      await connected().request('permission.cancel', { session, id });
-      await refresh();
+      await early.sendOrSay(
+        `${session}/grant:${id}`,
+        { type: 'leaves' },
+        async () => connected().request('permission.cancel', { session, id }),
+        () => {
+          const view = viewOf(session);
+          return [view, ...(view?.jobs ?? [])].some((holder) =>
+            holder?.permissions?.some((one) => one.id === id),
+          );
+        },
+      );
     },
     async agentContext(session, agent) {
       return connected().request('agent.context', { session, agent });
     },
     async dismissProposal(session, proposal) {
-      await connected().request('launch.dismiss', { session, proposal });
+      await early.sendOrSay(
+        `${session}/proposal:${proposal}`,
+        { type: 'leaves' },
+        async () => connected().request('launch.dismiss', { session, proposal }),
+        () => viewOf(session)?.proposals.some((one) => one.id === proposal) === true,
+      );
     },
     onChanges(listener) {
       changeListeners.add(listener);
@@ -761,6 +919,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     stops,
     jobDone,
     applies,
+    early,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },

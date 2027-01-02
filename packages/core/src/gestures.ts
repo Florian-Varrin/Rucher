@@ -1065,6 +1065,8 @@ export async function runHeld(
   session: string,
   held: HeldGesture,
   runtime: AgentRuntime,
+  // Takes what the effects still have to do, for a caller that does not wait for them.
+  defer?: (carried: Promise<void>) => void,
 ): Promise<string> {
   const tool =
     held.tool === PUSH_TOOL
@@ -1092,12 +1094,14 @@ export async function runHeld(
       answer.answered?.();
     }
     if (out.effects?.length) {
-      try {
-        await applyEffects(runtime, out.effects, noting.interrupted, { unpauses: true });
-      } catch (error) {
+      const carried = applyEffects(runtime, out.effects, noting.interrupted, {
+        unpauses: true,
+      }).catch((error: unknown) => {
         noting.failed((error as Error).message);
         throw error;
-      }
+      });
+      if (defer) defer(carried);
+      else await carried;
     }
     settle(carnet, session, held, heldOutcome(held.act, held.subjects, 'run'));
     tellOwner(carnet, session, held, heldOutcome(held.act, held.subjects, 'run', text));

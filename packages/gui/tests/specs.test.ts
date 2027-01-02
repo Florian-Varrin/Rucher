@@ -41,24 +41,12 @@ async function render(specs: Awaited<ReturnType<typeof loaded>>, canLaunch: bool
   );
 }
 
-test('the panel shows each folder with what changed, and an entry once opened', async () => {
+test('an entry opens in the reading window', async () => {
   const specs = await loaded();
-  const page = await render(specs, true);
-  expect(page).toContain('revision 45');
-  expect(page).toContain('checkout#9.2');
-  expect(page).toContain('cache (cache layer) read rev 44');
-  expect(page).toContain('draft.md');
-  expect(page).toContain('Regenerate these entries');
-  expect(page).not.toMatch(/data-testid="specs-regen"[^>]* disabled/);
-
   await specs.show(specs.state.folders[0]!, 'checkout');
   expect(await render(specs, true)).toContain('An open cart is not an order.');
   specs.back();
   expect(specs.state.shown).toBeNull();
-});
-
-test('without a session to ask, regenerating is disabled', async () => {
-  expect(await render(await loaded(), false)).toMatch(/data-testid="specs-regen"[^>]* disabled/);
 });
 
 test('the panel is shown from the palette', () => {
@@ -66,13 +54,6 @@ test('the panel is shown from the palette', () => {
   const opened = host();
   void found!.run(opened, '');
   expect(opened.calls).toEqual(['specs']);
-});
-
-test('each attachment shows its holder, with a form to add one', async () => {
-  const page = await render(await loaded(), true);
-  expect(page).toContain('>workspace</span>');
-  expect(page).toContain('data-testid="specs-attach"');
-  expect(page).toContain('detach');
 });
 
 test('a refused attach keeps the list and says why', async () => {
@@ -186,13 +167,16 @@ test('a folder refused for want of an index has its agent launched, or says why 
   expect(await render(specs, true)).toContain('already at work');
 });
 
+const NONE = { attachedHere: 0, fromWorkspace: 0, detachedFromHere: 0 };
+
 function answering() {
   const specs = createSpecs();
   const lists: { resolve: (paths: string[]) => void; reject: () => void }[] = [];
   specs.attach({
     on: () => () => {},
-    request: () =>
+    request: (method: string) =>
       new Promise((resolve, reject) => {
+        if (method === 'spec.summary') return resolve(NONE);
         lists.push({
           resolve: (paths) => resolve({ folders: paths.map((path) => ({ path })) }),
           reject: () => reject(new Error('gone')),
@@ -233,7 +217,10 @@ function deferred() {
   specs.attach({
     on: () => () => {},
     request: (method: string) =>
-      new Promise((resolve, reject) => calls.push({ method, resolve, reject })),
+      new Promise((resolve, reject) => {
+        if (method === 'spec.summary') return resolve(NONE);
+        calls.push({ method, resolve, reject });
+      }),
   } as unknown as Parameters<typeof specs.attach>[0]);
   const list = (path: string) => ({ folders: [{ path }] });
   return { specs, calls, list };

@@ -9,6 +9,7 @@ import {
   agentFence,
   type Carnet,
   checkToolCall,
+  compactionBrief,
   createWorkspace,
   guardServerCall,
   openWorkspaceCarnet,
@@ -171,4 +172,39 @@ test('a refused write names the notes of an agent that has them', () => {
     allow: false,
     reason: expect.stringContaining(`the report ${report}, the notes ${look.notes} and`),
   });
+});
+
+test('the compaction brief follows the agent type, a custom kind its extends chain', () => {
+  const of = (name: string, root?: string) =>
+    compactionBrief({
+      role: 'agent',
+      name,
+      kindDef: {
+        name,
+        layer: root ? 'user' : 'built-in',
+        ...(root ? { root } : { root: name }),
+        abbr: 'xx',
+        mode: 'fork',
+        access: ['read-only'],
+        target: 'none',
+        produces: ['report'],
+        contract: 'x',
+      },
+    });
+  expect(of('implement')).toContain('files you changed');
+  expect(of('implement')).toContain('checks you ran');
+  expect(of('review')).toContain('file:line');
+  expect(of('review')).toContain('ruled out');
+  expect(of('plan')).toContain("human's decisions");
+  expect(of('plan')).toContain('mission');
+  expect(of('research')).toContain('with its source');
+  expect(of('verify')).toContain('left to check');
+  expect(of('free')).toContain('what is left');
+  expect(of('secure-review', 'review')).toBe(of('review'));
+  expect(compactionBrief({ role: 'orchestrator', name: 'conductor', kindDef: null })).toContain(
+    'state of the steps',
+  );
+  expect(compactionBrief({ role: 'orchestrator', name: 'conductor', kindDef: null })).toContain(
+    'waits for an answer',
+  );
 });

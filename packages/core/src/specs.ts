@@ -1,18 +1,23 @@
 import {
   addSpecFolder,
+  clearDetachedSpec,
   type Ctx,
+  type DetachedSpecPlace,
   type FolderSpecReadRow,
   findSpecGiven,
   findSpecIndex,
   findSpecSnapshot,
   getAgentById,
   getSession,
+  listAgents,
   listAttachedSpecFolders,
+  listDetachedSpecs,
   listFolderSpecReads,
   listJobs,
   listSpecFolders,
   listSpecReads,
   listSpecSnapshots,
+  recordDetachedSpec,
   recordSpecIndex,
   recordSpecRead,
   putSpecGiven,
@@ -271,6 +276,14 @@ function hashed(folder: Indexed): Loaded {
 
 const loadFolder = (owner: SpecOwner, folder: SpecFolder) => hashed(loadIndex(owner, folder));
 
+const listedEntries = ({ index }: Indexed) =>
+  index.entries.map(({ id, path, description }) => ({ id, path, description }));
+
+export function specFolderEntries(owner: SpecOwner, path: string, indexFile: string) {
+  const loaded = tryIndex(owner, { level: 'session', path, indexFile });
+  return 'problem' in loaded ? undefined : listedEntries(loaded);
+}
+
 function tryIndex(owner: SpecOwner, folder: SpecFolder): IndexAttempt {
   try {
     return loadIndex(owner, folder);
@@ -294,7 +307,10 @@ function keep(owner: SpecOwner, folders: readonly Attempt[]): void {
   }
 }
 
-function workspaceFolders(workspace: Workspace | null, env: NodeJS.ProcessEnv): SpecFolder[] {
+export function workspaceFolders(
+  workspace: Workspace | null,
+  env: NodeJS.ProcessEnv,
+): SpecFolder[] {
   const written = workspace?.specs;
   if (written === undefined) return [];
   const refuse = () =>
@@ -354,6 +370,24 @@ function storedPath(owner: SpecOwner, input: SpecFolderInput): string {
   return spelled(owner, absolute);
 }
 
+/** The same for `~`, linked and real spellings of a folder. */
+export const spellingKey = (folder: { path: string; indexFile: string }, env: NodeJS.ProcessEnv) =>
+  holderKey({ path: resolve(expandHome(folder.path, env)), indexFile: folder.indexFile });
+
+function clearDetachedSpellings(
+  owner: SpecOwner,
+  workspace: string,
+  path: string,
+  indexFile: string,
+): void {
+  const target = spellingKey({ path, indexFile }, owner.env);
+  for (const row of listDetachedSpecs(owner.ctx, workspace)) {
+    if (spellingKey(row, owner.env) === target) {
+      clearDetachedSpec(owner.ctx, workspace, row.path, row.indexFile);
+    }
+  }
+}
+
 function openAgentId(owner: SpecOwner): number | null {
   if (!owner.agent) return null;
   const agent = requireAgent(owner.ctx, owner.session, owner.agent);
@@ -381,11 +415,15 @@ export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): Atta
   if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
   const { added } = owner.write(() => {
     keep(owner, [loaded]);
-    return addSpecFolder(owner.ctx, owner.session, {
+    const row = addSpecFolder(owner.ctx, owner.session, {
       path: folder.path,
       indexFile: folder.indexFile,
       agentId: openAgentId(owner),
     });
+    if (owner.workspace) {
+      clearDetachedSpellings(owner, owner.workspace.name, folder.path, folder.indexFile);
+    }
+    return row;
   });
   return { ...folder, added };
 }
@@ -404,29 +442,59 @@ export function missingIndexLaunch(
 const otherIndex = (indexFile: string) =>
   indexFile === SPEC_INDEX_FILE ? {} : { index: indexFile };
 
-export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
-  const id = agentId(owner);
+export function detachSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+  options: { record?: boolean | undefined } = {},
+): string {
   const path = storedPath(owner, input);
-  const rows = listSpecFolders(owner.ctx, owner.session, id).filter(
-    (row) =>
-      row.agentId === id &&
-      row.path === path &&
-      (input.index === undefined || row.indexFile === input.index),
-  );
+  const ownRows = (id: number | null) =>
+    listSpecFolders(owner.ctx, owner.session, id).filter((row) => row.agentId === id);
+  const isAsked = (row: SpecFolderRow) =>
+    (input.index === undefined || row.indexFile === input.index) &&
+    spellingKey(row, owner.env) === spellingKey({ path, indexFile: row.indexFile }, owner.env);
+  const id = agentId(owner);
+  // A closed agent keeps its folders when an open one takes its name: the open one comes first.
+  const namesakes = listAgents(owner.ctx, owner.session, { includeClosed: true })
+    .filter((agent) => agent.name === owner.agent)
+    .map((agent) => agent.id)
+    .reverse();
+  const rows =
+    [id, ...namesakes]
+      .map((holder) => ownRows(holder).filter(isAsked))
+      .find((found) => found.length) ?? [];
   if (!rows.length) {
-    const own = listSpecFolders(owner.ctx, owner.session, id).filter((row) => row.agentId === id);
+    const own = ownRows(id);
     throw new RucherError(
       'SPEC_NOT_FOUND',
       `No spec folder ${path} on ${owner.agent ?? 'this session'}: ${own.map((row) => row.path).join(', ') || 'none is attached'}`,
     );
   }
-  for (const row of rows) removeSpecFolder(owner.ctx, row.id);
+  const session = getSession(owner.ctx, owner.session);
+  const workspace = owner.workspace?.name ?? session?.workspace;
+  for (const row of rows) {
+    if (workspace && options.record !== false) {
+      clearDetachedSpellings(owner, workspace, row.path, row.indexFile);
+      recordDetachedSpec(owner.ctx, {
+        workspace,
+        path: row.path,
+        indexFile: row.indexFile,
+        place: row.agentId === null ? 'session' : 'agent',
+        sessionId: owner.session,
+        sessionName: session?.name ?? null,
+        agentName: owner.agent ?? null,
+      });
+    }
+    removeSpecFolder(owner.ctx, row.id);
+  }
+  return rows.at(-1)!.path;
 }
 
 function sameWorkspaceFolder(owner: SpecOwner, input: SpecFolderInput) {
-  const path = resolve(expandHome(input.path, owner.env));
   return (folder: SpecFolder) =>
-    folder.path === path && (input.index === undefined || folder.indexFile === input.index);
+    (input.index === undefined || folder.indexFile === input.index) &&
+    spellingKey(folder, owner.env) ===
+      spellingKey({ path: input.path, indexFile: folder.indexFile }, owner.env);
 }
 
 function refuseHeldWorkspace(owner: SpecOwner): void {
@@ -438,8 +506,8 @@ function refuseHeldWorkspace(owner: SpecOwner): void {
 }
 
 function writtenSpecs(owner: SpecOwner) {
-  const { workspace } = owner;
-  if (!workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
+  if (!owner.workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
+  const workspace = loadWorkspace(owner.workspace.name, owner.env);
   return {
     name: workspace.name,
     definition: workspace.definition,
@@ -460,18 +528,72 @@ export function attachWorkspaceSpecFolder(
   const loaded = loadFolder(owner, folder);
   if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
   owner.write(() => keep(owner, [loaded]));
-  const added = !folders.some(sameWorkspaceFolder(owner, { path: absolute, index: indexFile }));
-  if (added) {
-    // `~` is kept as typed.
-    const path = input.path.startsWith('~') ? input.path : absolute;
-    const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
-    writeWorkspaceSpecs(definition, [...written, item]);
-    owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
-  }
+  // `~` is kept as typed.
+  const path = input.path.startsWith('~') ? input.path : absolute;
+  const added = holdInWorkspace(owner, { name, definition, folders, written }, path, indexFile);
   return { ...folder, added };
 }
 
-export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
+// False when the workspace already had the folder.
+function holdInWorkspace(
+  owner: SpecOwner,
+  { name, definition, folders, written }: ReturnType<typeof writtenSpecs>,
+  path: string,
+  indexFile: string,
+): boolean {
+  const added = !folders.some(sameWorkspaceFolder(owner, { path, index: indexFile }));
+  const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
+  owner.write(() => {
+    clearDetachedSpellings(owner, name, path, indexFile);
+    if (!added) return;
+    noteWorkspaceSpecs(owner.ctx, name);
+    writeWorkspaceSpecs(definition, [...written, item]);
+  });
+  return added;
+}
+
+/**
+ * Puts back what a detach took from this place, or nothing once its record is gone. The index is not
+ * read: the folder may be gone or its index invalid by then.
+ */
+export function undetachSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+  place: DetachedSpecPlace,
+): { folder: string } | undefined {
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  const asked = spellingKey({ path: input.path, indexFile }, owner.env);
+  const workspace = owner.workspace?.name;
+  const row = (workspace ? listDetachedSpecs(owner.ctx, workspace) : []).find(
+    (item) =>
+      item.removedAt === null &&
+      item.place === place &&
+      (place === 'workspace' || item.sessionId === owner.session) &&
+      (place !== 'agent' || item.agentName === owner.agent) &&
+      spellingKey(item, owner.env) === asked,
+  );
+  if (!row) return undefined;
+  if (place === 'workspace') {
+    refuseHeldWorkspace(owner);
+    holdInWorkspace(owner, writtenSpecs(owner), row.path, row.indexFile);
+  } else {
+    owner.write(() => {
+      addSpecFolder(owner.ctx, owner.session, {
+        path: row.path,
+        indexFile: row.indexFile,
+        agentId: agentId(owner),
+      });
+      clearDetachedSpellings(owner, row.workspace, row.path, row.indexFile);
+    });
+  }
+  return { folder: row.path };
+}
+
+export function detachWorkspaceSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+  options: { record?: boolean | undefined } = {},
+): string {
   refuseHeldWorkspace(owner);
   const { name, definition, folders, written } = writtenSpecs(owner);
   const same = sameWorkspaceFolder(owner, input);
@@ -479,8 +601,25 @@ export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInp
   if (kept.length === written.length) {
     throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${input.path} on the workspace`);
   }
-  writeWorkspaceSpecs(definition, kept);
-  owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
+  let stored = input.path;
+  owner.write(() => {
+    written.forEach((item, at) => {
+      if (!same(folders[at]!)) return;
+      const path = typeof item === 'string' ? item : (item as { path: string }).path;
+      stored = path;
+      if (options.record === false) return;
+      clearDetachedSpellings(owner, name, path, folders[at]!.indexFile);
+      recordDetachedSpec(owner.ctx, {
+        workspace: name,
+        path,
+        indexFile: folders[at]!.indexFile,
+        place: 'workspace',
+      });
+    });
+    noteWorkspaceSpecs(owner.ctx, name);
+    writeWorkspaceSpecs(definition, kept);
+  });
+  return stored;
 }
 
 /** Each folder with its index, or why it cannot be read. */
@@ -597,8 +736,7 @@ function findPiece(
   const document = title === null ? undefined : specDocument(content);
   const section = title ? document?.section(title) : undefined;
   if (document && !section) {
-    const titles = document.headings.map((heading) => `- ${heading.title}`);
-    const message = `No section starting with "${title}" in ${id} (${entry.path})${since}${titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading'}`;
+    const message = noSection(document, title!, entry, since);
     // Under an invalid index, whether the piece is gone is not known.
     if (since) throw new RucherError('SPEC_NOT_FOUND', message);
     throw new MissingPiece(message);
@@ -689,6 +827,290 @@ export function readSpecPart(
     changed = first !== undefined && first.hash !== hashOf(piece.text);
   }
   return { ...piece, text, part, parts: parts.length, changed };
+}
+
+export const SPEC_SEARCH_MAX = 20;
+const SPEC_SEARCH_LINE = 160;
+const goesOn = /^[._-]?[\p{L}\p{N}]/u;
+const SPACE = /[\s\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/u;
+const APOSTROPHE = /['\u2018\u2019\u201A\u201B\u2032\u00B4\u0060]/u;
+const QUOTE = /["\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/u;
+
+export interface SpecSearchHit {
+  folder: string;
+  indexFile: string;
+  ref: string;
+  file: string;
+  line: number;
+  text: string;
+  place?: string | undefined;
+}
+
+export interface SpecSearchSkip {
+  folder: string;
+  file?: string | undefined;
+  reason: string;
+}
+
+export interface SpecSearchResult {
+  hits: SpecSearchHit[];
+  total: number;
+  skipped: SpecSearchSkip[];
+  stale: { folder: string; note: string }[];
+  rest: { id: string; count: number }[];
+}
+
+function foldChar(ch: string): string {
+  if (APOSTROPHE.test(ch)) return "'";
+  if (QUOTE.test(ch)) return '"';
+  return ch.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+function foldQuery(text: string): string {
+  let out = '';
+  let space = false;
+  for (const ch of text) {
+    if (SPACE.test(ch)) {
+      space = out.length > 0;
+      continue;
+    }
+    if (space) {
+      out += ' ';
+      space = false;
+    }
+    out += foldChar(ch);
+  }
+  return out;
+}
+
+function noSection(document: SpecDocument, title: string, entry: SpecEntry, since = ''): string {
+  const titles = document.headings.map((heading) => `- ${heading.title}`);
+  const has = titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading';
+  return `No section starting with "${title}" in ${entry.id} (${entry.path})${since}${has}`;
+}
+
+function foldParagraph(lines: readonly string[], from: number) {
+  const display: string[] = [];
+  const folded: string[] = [];
+  const foldToDisplay: number[] = [];
+  const foldToLine: number[] = [];
+  let space = false;
+  const flushSpace = (line: number) => {
+    if (!space) return;
+    const at = display.length;
+    display.push(' ');
+    folded.push(' ');
+    foldToDisplay.push(at);
+    foldToLine.push(line);
+    space = false;
+  };
+  lines.forEach((line, at) => {
+    const lineNo = from + at;
+    for (const ch of line) {
+      if (SPACE.test(ch)) {
+        space = display.length > 0;
+        continue;
+      }
+      flushSpace(lineNo);
+      const displayAt = display.length;
+      // One item per UTF-16 unit, as indexOf and slice count.
+      display.push(...ch.split(''));
+      for (const one of foldChar(ch).split('')) {
+        folded.push(one);
+        foldToDisplay.push(displayAt);
+        foldToLine.push(lineNo);
+      }
+    }
+    space = display.length > 0;
+  });
+  return { display: display.join(''), folded: folded.join(''), foldToDisplay, foldToLine };
+}
+
+function excerpt(
+  display: string,
+  foldToDisplay: readonly number[],
+  at: number,
+  length: number,
+): string {
+  if (display.length <= SPEC_SEARCH_LINE) return display;
+  const start = foldToDisplay[at] ?? 0;
+  const end = (foldToDisplay[Math.min(foldToDisplay.length - 1, at + length - 1)] ?? start) + 1;
+  let from = Math.max(0, start - Math.floor((SPEC_SEARCH_LINE - (end - start)) / 2));
+  let to = Math.min(display.length, from + SPEC_SEARCH_LINE);
+  from = Math.max(0, to - SPEC_SEARCH_LINE);
+  // No half of a pair left at a cut.
+  const cut = display.slice(from, to).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
+  return `${from > 0 ? '…' : ''}${cut}${to < display.length ? '…' : ''}`;
+}
+
+function paragraphs(lines: readonly string[]): { from: number; lines: string[] }[] {
+  const out: { from: number; lines: string[] }[] = [];
+  let start = -1;
+  let buf: string[] = [];
+  const flush = () => {
+    if (buf.length) out.push({ from: start, lines: buf });
+    buf = [];
+    start = -1;
+  };
+  lines.forEach((line, at) => {
+    if (!line.trim()) flush();
+    else if (/^#{1,6}\s/.test(line)) {
+      flush();
+      start = at;
+      buf.push(line);
+      flush();
+    } else {
+      if (start < 0) start = at;
+      buf.push(line);
+    }
+  });
+  flush();
+  return out;
+}
+
+function listedTitle(entry: SpecEntry, heading: string): string | undefined {
+  return entry.sections.find(
+    (section) =>
+      heading.startsWith(section.title) &&
+      (heading.length === section.title.length ||
+        !goesOn.test(heading.slice(section.title.length))),
+  )?.title;
+}
+
+function covers(document: SpecDocument, title: string, line: number): boolean {
+  const section = document.section(title);
+  return Boolean(section && line >= section.from && line <= section.to);
+}
+
+function hitRef(entry: SpecEntry, document: SpecDocument | undefined, at: number) {
+  if (!document) return entry.id;
+  const line = at + 1;
+  const covering = document.headings
+    .filter((one) => at >= one.start && at < one.end)
+    .sort((a, b) => b.level - a.level || b.start - a.start);
+  for (const heading of covering) {
+    for (const title of [listedTitle(entry, heading.title), heading.title]) {
+      if (title && covers(document, title, line)) return `${entry.id}#${title}`;
+    }
+  }
+  return entry.id;
+}
+
+function spreadHits(hits: readonly SpecSearchHit[], max: number): SpecSearchHit[] {
+  if (hits.length <= max) return [...hits];
+  const byFile = new Map<string, SpecSearchHit[]>();
+  for (const hit of hits) {
+    const key = `${hit.folder}\n${hit.file}`;
+    const list = byFile.get(key);
+    if (list) list.push(hit);
+    else byFile.set(key, [hit]);
+  }
+  const files = [...byFile.values()];
+  const shown: SpecSearchHit[] = [];
+  while (shown.length < max) {
+    let took = false;
+    for (const list of files) {
+      const next = list.shift();
+      if (!next) continue;
+      shown.push(next);
+      took = true;
+      if (shown.length >= max) break;
+    }
+    if (!took) break;
+  }
+  return shown;
+}
+
+/**
+ * Plain text search of the attached spec files. Case, accents, apostrophes and quotes are ignored.
+ * A hit is not a read.
+ */
+export function searchSpecs(
+  owner: SpecOwner,
+  query: string,
+  options: SpecPieceOptions & { ref?: string | undefined } = {},
+): SpecSearchResult {
+  const needle = foldQuery(query.trim());
+  if (!needle) throw new RucherError('INVALID_SPEC', 'search: a word or a phrase');
+  const folders = chosenFolders(owner, options).map((folder) => tryIndex(owner, folder));
+  const only = options.ref;
+  const title = only?.includes('#') ? only.slice(only.indexOf('#') + 1) : undefined;
+  let missing: string | undefined;
+  let sectioned = title === undefined;
+  const foundHits: SpecSearchHit[] = [];
+  const skipped: SpecSearchSkip[] = [];
+  const stale: { folder: string; note: string }[] = [];
+  const holders = new Map<string, number>();
+  let found = !only;
+  for (const folder of folders) {
+    if ('problem' in folder) {
+      skipped.push({ folder: folder.path, reason: folder.problem });
+      continue;
+    }
+    if (folder.stale) stale.push({ folder: folder.path, note: folder.stale });
+    for (const entry of folder.index.entries) {
+      holders.set(entry.id, (holders.get(entry.id) ?? 0) + 1);
+    }
+  }
+  for (const folder of folders) {
+    if ('problem' in folder) continue;
+    for (const entry of folder.index.entries) {
+      if (only && entry.id !== only.split('#')[0]) continue;
+      found = true;
+      let content: string;
+      try {
+        content = readFile(fileInside(folder.real, entry.path));
+      } catch (error) {
+        skipped.push({ folder: folder.path, file: entry.path, reason: reason(error) });
+        continue;
+      }
+      const document = specDocument(content);
+      const lines = content.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+      const range = title === undefined ? undefined : document.section(title);
+      if (title !== undefined && !range) {
+        missing ??= noSection(document, title, entry, folder.stale ? ` · ${folder.stale}` : '');
+        continue;
+      }
+      sectioned = true;
+      for (const paragraph of paragraphs(lines)) {
+        const folded = foldParagraph(paragraph.lines, paragraph.from);
+        let from = 0;
+        while (from <= folded.folded.length - needle.length) {
+          const at = folded.folded.indexOf(needle, from);
+          if (at < 0) break;
+          const line = folded.foldToLine[at] ?? paragraph.from;
+          from = at + 1;
+          if (range && (line + 1 < range.from || line + 1 > range.to)) continue;
+          foundHits.push({
+            folder: folder.path,
+            indexFile: folder.indexFile,
+            ref: hitRef(entry, document, line),
+            file: entry.path,
+            line: line + 1,
+            text: excerpt(folded.display, folded.foldToDisplay, at, needle.length),
+            ...((holders.get(entry.id) ?? 0) > 1 ? { place: named(folder) } : {}),
+          });
+        }
+      }
+    }
+  }
+  if (!found) throw unknownEntry(only!.split('#')[0]!, folders);
+  if (!sectioned && missing) throw new RucherError('SPEC_NOT_FOUND', missing);
+  const hits = spreadHits(foundHits, SPEC_SEARCH_MAX);
+  const shown = new Set(hits);
+  const rest = new Map<string, number>();
+  for (const hit of foundHits) {
+    if (shown.has(hit)) continue;
+    const id = hit.place ? `${hit.ref.split('#')[0]} (${hit.place})` : hit.ref.split('#')[0]!;
+    rest.set(id, (rest.get(id) ?? 0) + 1);
+  }
+  return {
+    hits,
+    total: foundHits.length,
+    skipped,
+    stale,
+    rest: [...rest].map(([id, count]) => ({ id, count })),
+  };
 }
 
 const isPathOrLink = (ref: string) => /^([~/\\]|[a-z][\w+.-]*:[/\\])/i.test(ref) || isAbsolute(ref);
@@ -1516,11 +1938,7 @@ function panelFolder(
   return {
     ...base,
     revision: loaded.revision,
-    entries: loaded.index.entries.map((entry) => ({
-      id: entry.id,
-      path: entry.path,
-      description: entry.description,
-    })),
+    entries: listedEntries(loaded),
     changed: panelChanges(owner, loaded, sessions),
     outdated: outdatedIds,
     unlisted,
@@ -1552,15 +1970,36 @@ export function specPanel(owner: SpecOwner, sessions: readonly string[]): SpecPa
   });
 }
 
+function detachedReadable(
+  owner: SpecOwner,
+  asked: { folder: string; index: string },
+): SpecFolder | undefined {
+  const workspace = owner.workspace?.name;
+  if (!workspace) return undefined;
+  const key = spellingKey({ path: asked.folder, indexFile: asked.index }, owner.env);
+  const row = listDetachedSpecs(owner.ctx, workspace).find(
+    (candidate) => candidate.removedAt === null && spellingKey(candidate, owner.env) === key,
+  );
+  if (!row) return undefined;
+  const path = resolve(expandHome(row.path, owner.env));
+  if (!stat(path)?.isDirectory()) return undefined;
+  return {
+    level: row.place === 'workspace' ? 'workspace' : 'session',
+    path,
+    indexFile: row.indexFile,
+  };
+}
+
 /** An entry as the user sees it, which notes no read. */
 export function showSpecEntry(
   owner: SpecOwner,
   sessions: readonly string[],
   asked: { folder: string; index: string; entry: string },
 ): { file: string; text: string; revision: string | null } {
-  const folder = panelFolders(owner, sessions).find(
-    (candidate) => candidate.path === asked.folder && candidate.indexFile === asked.index,
-  );
+  const key = spellingKey({ path: asked.folder, indexFile: asked.index }, owner.env);
+  const folder =
+    panelFolders(owner, sessions).find((candidate) => spellingKey(candidate, owner.env) === key) ??
+    detachedReadable(owner, asked);
   if (!folder)
     throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${asked.folder} is attached`);
   const loaded = loadFolder(owner, folder);

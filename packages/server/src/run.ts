@@ -1,5 +1,6 @@
 import {
   type CarnetStore,
+  compactionBrief,
   compactionReminder,
   hasSpecs,
   guardServerCall,
@@ -52,7 +53,9 @@ export function hooks(
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
-      if (agent !== undefined && source !== 'compact') return undefined;
+      if (agent !== undefined && (source !== 'compact' || main.compactingAtStart(agent))) {
+        return undefined;
+      }
       const carnet = store.forSession(id);
       if (agent !== undefined) {
         const row = carnet.agents.byId(agent);
@@ -63,6 +66,11 @@ export function hooks(
       const parts = sessionContext(carnet, carnet.sessions.require(id), source, queued?.length);
       if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
+    },
+    preCompact: (session, agent) => {
+      if (agent === undefined) return undefined;
+      const row = store.forSession(session).agents.byId(agent);
+      return row ? compactionBrief(row) : undefined;
     },
     processStarted: (session, agent, pid, mark) => main.processStarted(session, agent, pid, mark),
     // A thread turn owes no agent_done, even once a gesture has set its agent back to work.

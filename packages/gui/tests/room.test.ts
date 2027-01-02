@@ -37,50 +37,112 @@ async function opened() {
   return { desk, render, emit };
 }
 
-test('the panel shows the room, the points of an agent and every heavy command', async () => {
+const copyOfRoom = (desk: Awaited<ReturnType<typeof opened>>['desk']) =>
+  JSON.parse(JSON.stringify(desk.state.snapshot!.room)) as RoomView;
+
+function commandIn(html: string, id: string) {
+  const at = html.indexOf(`data-testid="command-${id}"`);
+  const apart = html.indexOf('data-testid="commands"');
+  if (at < 0) return 'nowhere';
+  return apart >= 0 && at > apart ? 'apart' : 'under';
+}
+
+test('the panel says words, no points, and shows a command under its agent', async () => {
   const { desk, render } = await opened();
+  const [running, other] = desk.state.snapshot!.room!.commands;
+  desk.state.snapshot!.room!.agents[0]!.heavy = { word: 'very heavy', reason: 'more memory use' };
   const html = await render();
   desk.stop();
-  expect(html).toContain('7 of 8 points used · limit 10, lowered: the machine was hot');
-  expect(html).toMatch(
-    /data-testid="points-redis-client" title="1 point, 2 at the start[^"]*"[^>]*>1 point</,
-  );
-  expect(html).toContain('redis-client · 4 points · running');
-  expect(html).toContain('docs · the session · 2 points · waiting: the room is full');
+  expect(html).not.toMatch(/data-testid="(room|points-redis-client)"|Computer|40%|1 point/);
+  expect(html).toMatch(/data-testid="heavy-redis-client"[^>]*>very heavy</);
+  expect(html).toContain('title="more memory use"');
+  expect(html).toMatch(/aria-label="Agent redis-client,[^"]*very heavy: more memory use/);
+  const row = html.slice(html.indexOf('data-testid="agent-redis-client"'));
+  expect(row.slice(0, row.indexOf('</li>'))).toContain(`data-testid="command-${running!.id}"`);
+  expect(html).toMatch(/>running, \d/);
+  expect(html).not.toContain(`data-testid="command-${other!.id}"`);
+  expect(html).not.toContain('data-testid="commands"');
 });
 
-test('a change of the room shows without a new snapshot, a stopped agent keeping its command', async () => {
+test('what waits for room says the sentence of the server, under its agent', async () => {
   const { desk, render, emit } = await opened();
-  const room = JSON.parse(JSON.stringify(desk.state.snapshot!.room)) as RoomView;
+  const room = copyOfRoom(desk);
   const { id } = room.agents[0]!;
-  emit({
-    ...room,
-    agents: [],
-    waits: [{ id, points: 2, reason: 'NOT CALM', text: 'needs 2 points: NOT CALM' }],
-  });
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents.find(
+    (one) => one.id === id,
+  )!;
+  Object.assign(agent, { waitingForRoom: { since: '2026-01-01T13:36:00Z' }, doing: 'NOT SAID' });
+  const text = 'Waiting for room: 2 heavy agents are running.';
+  emit({ ...room, agents: [], waits: [{ id, points: 4, heavy: { word: 'heavy' }, text }] });
   await vi.waitFor(() => expect(desk.state.snapshot!.room!.agents).toEqual([]));
   const html = await render();
   desk.stop();
-  expect(html).not.toContain('data-testid="points-');
-  expect(html).toMatch(/data-testid="wait-redis-client"[^>]*>needs 2 points: NOT CALM</);
-  expect(html).toContain('redis-client · 4 points · running');
+  expect(html).toMatch(new RegExp(`data-testid="wait-redis-client"[^>]*>${text}<`));
+  expect(html).toMatch(/data-testid="heavy-redis-client"[^>]*>heavy</);
+  expect(html).not.toMatch(/>NOT SAID</);
+  expect(commandIn(html, room.commands[0]!.id)).toBe('under');
 });
 
-test('what a command hides shows as escapes, in its row and its tooltip', async () => {
+test('a paused agent keeps its row, with no word added', async () => {
+  const { desk, render, emit } = await opened();
+  const room = copyOfRoom(desk);
+  const { id } = room.agents[0]!;
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents.find(
+    (one) => one.id === id,
+  )!;
+  Object.assign(agent, { state: 'paused', stopped: { cause: 'on request', since: '' } });
+  const text = 'Waiting for room: 2 heavy agents are running.';
+  emit({ ...room, agents: [], waits: [{ id, points: 4, heavy: { word: 'heavy' }, text }] });
+  await vi.waitFor(() => expect(desk.state.snapshot!.room!.agents).toEqual([]));
+  const html = await render();
+  desk.stop();
+  expect(html).not.toContain('data-testid="heavy-redis-client"');
+  expect(html).not.toMatch(/aria-label="Agent redis-client,[^"]*heavy(?! agents)/);
+  expect(html).toMatch(/data-testid="agent-what"[^>]*>paused</);
+});
+
+test('a command with no row of its own is listed apart', async () => {
+  const { desk, render } = await opened();
+  const room = desk.state.snapshot!.room!;
+  const [running] = room.commands;
+  const sentence = 'Waiting for room: another heavy command is running.';
+  room.commands = [
+    { ...running!, id: 'main', agent: null, state: 'waiting', wait: sentence },
+    { ...running!, id: 'commit', check: 'commit', whose: 'check before the commit' },
+    { ...running!, id: 'closed', agent: { id: 999, name: 'gone' } },
+    { ...running!, id: 'own', check: 'apply' },
+  ];
+  const html = await render();
+  desk.stop();
+  expect(['main', 'commit', 'closed', 'own'].map((id) => commandIn(html, id))).toEqual([
+    'apart',
+    'apart',
+    'apart',
+    'under',
+  ]);
+  expect(html).toContain(sentence);
+  expect(html.match(/(?<=data-testid="command-whose"[^>]*>)[^<]*/g)).toEqual([
+    'redis-client',
+    'check before the commit',
+    'redis-client',
+  ]);
+});
+
+test('what a command hides shows as escapes, in its row, its tooltip and its name', async () => {
   const { desk, render } = await opened();
   desk.state.snapshot!.room!.commands[0]!.command = 'pnpm \u202Etset\u200B';
   const html = await render();
   desk.stop();
-  expect(html.split('pnpm \\u202etset\\u200b')).toHaveLength(3);
+  expect(html.split('pnpm \\u202etset\\u200b')).toHaveLength(4);
   expect(html).not.toMatch(/[\u202E\u200B]/);
 });
 
-test('a server that follows no points shows no room', async () => {
+test('a server that follows no points shows no command', async () => {
   const { desk, render } = await opened();
   delete desk.state.snapshot!.room;
   const html = await render();
   desk.stop();
-  expect(html).not.toContain('data-testid="room"');
+  expect(html).not.toContain('data-testid="command-');
 });
 
 test('a command says for how long from the first minute on', async () => {
@@ -88,10 +150,10 @@ test('a command says for how long from the first minute on', async () => {
   const command = desk.state.snapshot!.room!.commands[0]!;
   desk.stop();
   const after = (minutes: number) =>
-    commandState(command, command.session.id, Date.parse(command.since) + minutes * 60_000);
-  expect(after(0.9)).toBe('redis-client · 4 points · running');
-  expect(after(3)).toBe('redis-client · 4 points · running · 3 min');
-  expect(after(65)).toBe('redis-client · 4 points · running · 1 h 5 min');
+    commandState(command, Date.parse(command.since) + minutes * 60_000);
+  expect(after(0.9)).toBe('running');
+  expect(after(3)).toBe('running, 3 min');
+  expect(after(65)).toBe('running, 1 h 5 min');
 });
 
 test('the mock plays the room through its states', async () => {
@@ -104,7 +166,7 @@ test('the mock plays the room through its states', async () => {
   rpc.on('room.changed', ({ room }) => seen.push(room.text));
   await vi.advanceTimersByTimeAsync(500);
   expect(seen).toEqual([
-    '3 of 8 points used · limit 10, lowered: other programs use the memory',
-    '4 of 10 points used',
+    '30% reserved, 50% free, 20% held back · reduced, other programs are busy',
+    '40% reserved, 60% free',
   ]);
 });

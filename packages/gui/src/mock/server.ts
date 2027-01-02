@@ -15,12 +15,11 @@ import {
   type RoomView,
   RucherError,
   success,
-  type SpecFolderView,
-  type SpecHolder,
   type Transport,
   type SendTiming,
 } from '@rucher/protocol';
 import { numbersOf } from '../chat/marks.ts';
+import { mockSpecs } from './specs.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
 import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
@@ -36,10 +35,11 @@ import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with {
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
+import { DESTINATION_APPLIES, PROPOSAL_DESTINATION, withDestinations } from './destinations.ts';
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { createSettingsMock } from './settings.ts';
 import { mockLiveJob } from './live-job.ts';
-import { mockRooms } from './room.ts';
+import { mockRooms, mockSituations, type SituationName } from './room.ts';
 import { entriesOf, withPending } from './pending.ts';
 import { longConversation, pageHistory, withActions, mockCall } from './history.ts';
 
@@ -416,59 +416,64 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
       'context',
       {
         ...from,
-        tokens: 200_000 + n * 40_000,
+        tokens: 120_000 + n * 40_000,
         compactAt: 367_000,
         window: 400_000,
         autoCompact: true,
-        compactSuggested: 200_000 + n * 40_000 > 367_000 * 0.8,
+        compactSuggested: 120_000 + n * 40_000 > 200_000,
       },
     ],
   ];
 }
 
-const SPEC_FOLDERS: SpecFolderView[] = [
-  {
-    level: 'workspace',
-    holders: [{ level: 'workspace' }],
-    path: '/home/dev/src/shop-api/specs',
-    indexFile: 'rucher-index.yaml',
-    revision: '45',
-    entries: [
-      { id: 'overview', path: 'overview.md', description: 'Framing of the shop' },
-      { id: 'checkout', path: 'checkout.md', description: 'Checkout in the web shop' },
-    ],
-    changed: [
-      {
-        ref: 'checkout#9.2',
-        entry: 'checkout',
-        change: 'modified',
-        readers: [
-          {
-            session: 'shop-cache',
-            agent: 'cache',
-            job: 'cache layer',
-            revision: '44',
-            readAt: '2026-12-20T09:00:00.000Z',
-          },
-        ],
-      },
-    ],
-    outdated: ['checkout'],
-    unlisted: ['draft.md'],
-    problems: [],
-    regen: { folder: '/home/dev/src/shop-api/specs', entries: ['checkout'] },
-  },
-];
-
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
+interface Wake {
+  label: string;
+  title: string;
+  what: string;
+  passed?: string;
+}
+
+const WAKES: Wake[] = [
+  {
+    label: 'Session woken up · job-branch passed your message on',
+    title: 'From job-branch',
+    what: 'You told it something that concerns this session.',
+    passed:
+      'job-branch relays, in its own words:\nThe release moves to Friday.\nYou told job-branch:\nShip on Friday, and tell the session.',
+  },
+  {
+    label: 'Session woken up · api-schema ended',
+    title: 'From api-schema',
+    what: 'It handed in its report.',
+  },
+];
+
+function wakeNotice({ title, what, passed }: Wake, waits: boolean) {
+  const when = waits
+    ? 'On hold: this session reads it after your next message, or now if you send it.'
+    : 'This session reads it when its turn ends.';
+  return {
+    title,
+    text: `${what} ${when} This message asks nothing of you.`,
+    ...(passed ? { details: { label: 'What was passed on', text: passed } } : {}),
+    removal: 'Removed, this session is never told.',
+  };
+}
+
 export function serveMock(
   transport: Transport,
   given?: Snapshot,
   stepMs = 150,
   // Plays a job whose steps go through their states.
-  { liveJob = false, second = 'ready' as MockSecond } = {},
+  {
+    liveJob = false,
+    second = 'ready' as MockSecond,
+    destinations = false,
+    room = undefined as SituationName | undefined,
+  } = {},
 ): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
@@ -487,31 +492,10 @@ export function serveMock(
     (reference) => reference.scope === 'session',
   );
 
-  const specFolders = structuredClone(SPEC_FOLDERS);
-
-  function moveSpec(path: string, from?: SpecHolder, to?: SpecHolder): void {
-    let folder = specFolders.find((item) => item.path === path);
-    const same = (one: SpecHolder) => (other: SpecHolder) =>
-      one.level === other.level && one.session === other.session && one.agent === other.agent;
-    if (to) {
-      if (!folder) {
-        folder = { ...structuredClone(SPEC_FOLDERS[0]!), path, level: to.level, holders: [] };
-        specFolders.push(folder);
-      }
-      if (!folder.holders.some(same(to))) folder.holders.push(to);
-    }
-    if (folder && from && !(to && same(from)(to))) {
-      folder.holders = folder.holders.filter((holder) => !same(from)(holder));
-    }
-    if (folder?.holders.length === 0) specFolders.splice(specFolders.indexOf(folder), 1);
-    else if (folder) folder.level = folder.holders[0]!.level;
-    const sessions = new Set([from, to].flatMap((holder) => holder?.session ?? []));
-    for (const session of sessions) queueMicrotask(() => changed(session, 'spec_folder'));
-    // A workspace's folder is told of no session.
-    if ([from, to].some((holder) => holder?.level === 'workspace')) {
-      queueMicrotask(() => changed(null, 'spec_folder', 'shop'));
-    }
-  }
+  const specs = mockSpecs(
+    (id) => sessions.find((session) => session.id === id)?.name ?? id,
+    (session) => (session ? changed(session, 'spec_folder') : changed(null, 'spec_folder', 'shop')),
+  );
 
   // The desk follows Carnet through the feed: a session change makes it read the state again.
   function changed(session: string | null, entity = 'session', id = session!): void {
@@ -544,7 +528,9 @@ export function serveMock(
       playRooms(next);
     }, stepMs * 100);
   }
-  if (liveJob) playRooms(mockRooms());
+  const situation = room === undefined ? undefined : mockSituations()[room];
+  if (situation) showSituation(state, situation.room);
+  else if (liveJob) playRooms(mockRooms());
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
 
@@ -581,6 +567,8 @@ export function serveMock(
     forced?: boolean;
     now?: boolean;
     at?: string;
+    // A message the server wrote on its own.
+    wake?: Wake;
   };
   // By conversation: the last image number given.
   const lastImages = new Map<string, number>();
@@ -601,12 +589,25 @@ export function serveMock(
   const held = new Set<string>();
 
   function read(from: Record<string, string>, sent: Sent): void {
-    const { id: messageId, shown: text } = sent;
-    emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
+    const { id: messageId, shown: text, wake } = sent;
+    const said = wake ? { text: wake.label, kind: 'event' as const } : { text, ...pictures(sent) };
+    emit('chat.message', { ...from, messageId, role: 'user', ...said });
   }
 
   // Images do not join a running turn here, so that one moment shows as unavailable.
-  function timing(sent: Sent): SendTiming {
+  function timing(sent: Sent, waits: boolean): SendTiming {
+    if (sent.wake) {
+      const cut = waits ? {} : { unavailable: 'What an agent hands over never cuts a turn' };
+      return {
+        chosen: 'turn',
+        ...(waits ? { next: 'now' as const } : {}),
+        options: [
+          { moment: 'turn', label: 'After turn' },
+          { moment: 'call', label: 'After this call', unavailable: 'No turn takes it' },
+          { moment: 'now', label: 'Now', ...cut },
+        ],
+      };
+    }
     const chosen = sent.now ? 'now' : sent.forced ? 'call' : 'turn';
     const reason = sent.images ? 'This harness cannot add images to a running turn' : undefined;
     const call = chosen === 'turn' ? reason : undefined;
@@ -622,12 +623,27 @@ export function serveMock(
     };
   }
 
+  const told = ({ wake }: Sent, waits: boolean) =>
+    wake && { label: wake.label, notice: wakeNotice(wake, waits) };
+
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
     const at = (sent.at ??= new Date().toISOString());
     const { id: messageId, shown: text } = sent;
-    const choice = from.agent ? {} : { timing: timing(sent) };
-    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent), ...choice });
+    const key = `${from.session}/`;
+    const waits = held.has(key) || !playing.has(key);
+    const choice = from.agent ? {} : { timing: timing(sent, waits) };
+    const notice = told(sent, waits);
+    emit('chat.queued', {
+      ...from,
+      messageId,
+      text,
+      at,
+      state,
+      ...pictures(sent),
+      ...choice,
+      ...notice,
+    });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -646,6 +662,14 @@ export function serveMock(
     if (!agent) tellMain(session, sent.id);
     read(from, sent);
     play(session, agent, sent.text);
+  }
+
+  // The turn this opens gets two messages of the server behind it.
+  function wakeUp(session: string, sent: Sent): void {
+    say(session, null, sent);
+    for (const wake of WAKES) {
+      say(session, null, { id: crypto.randomUUID(), text: '', shown: wake.label, wake });
+    }
   }
 
   function readWaiting(session: string, agent: string | null): void {
@@ -706,7 +730,9 @@ export function serveMock(
     const waiting = unread.get(key) ?? [];
     const sent = waiting.find((item) => item.id === id);
     if (!sent) return { refused: 'That message no longer waits in the queue' };
-    const option = timing(sent).options.find((item) => item.moment === to)!;
+    const option = timing(sent, held.has(key) || !playing.has(key)).options.find(
+      (item) => item.moment === to,
+    )!;
     if (option.unavailable) return { refused: option.unavailable };
     if (to !== 'now') {
       sent.forced = to === 'call';
@@ -823,7 +849,8 @@ export function serveMock(
               // A state a caller gives is served as it is.
               if (given) return shown;
               const pended = withPending(shown, state.runners);
-              const listed = job ? job.listed(pended) : pended;
+              const played = job ? job.listed(pended) : pended;
+              const listed = destinations ? withDestinations(played) : played;
               const pending = listed.pending.filter((item) => !replied.has(item.id));
               return {
                 ...listed,
@@ -850,7 +877,8 @@ export function serveMock(
         return { seq: state.seq, resync: false };
       case 'pending.list': {
         const view = sessionView(params.session);
-        const listed = withPending(view, state.runners).pending.filter(
+        const pended = withPending(view, state.runners);
+        const listed = (destinations ? withDestinations(pended) : pended).pending.filter(
           (item) => !replied.has(item.id),
         );
         return { items: listed, entries: entriesOf(listed, view.agents) };
@@ -921,6 +949,7 @@ export function serveMock(
         const busy = playing.has(`${session}/${recipient}`);
         const state = !busy ? 'sent' : steer && !recipient ? 'forced' : 'queued';
         queueMicrotask(() => {
+          if (target.to === 'main' && text === 'wake me') return wakeUp(session, sent);
           if (target.to === 'agent') return say(session, target.name, sent);
           say(session, null, sent, steer);
           if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
@@ -1000,7 +1029,7 @@ export function serveMock(
           ...pictures(sent),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
-          ...(agent ? {} : { timing: timing(sent) }),
+          ...(agent ? {} : { timing: timing(sent, false), ...told(sent, false) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
         const jobs = played ? { jobs: [played] } : {};
@@ -1156,11 +1185,13 @@ export function serveMock(
         }
         return { agents: taken, leftOut: [] };
       }
+      case 'machine.use':
+        return situation?.use ?? mockSituations().calm.use;
       case 'command.start': {
         const { room } = state;
         const command = room?.commands.find((one) => one.id === params.key && one.forceStart);
         if (!room || !command) return { started: false, reason: 'it does not wait for room' };
-        const { reason: _reason, forceStart: _forceStart, ...kept } = command;
+        const { reason: _reason, wait: _wait, forceStart: _forceStart, ...kept } = command;
         const text = command.text.replace(/waiting.*/, 'running');
         const running = {
           ...kept,
@@ -1339,6 +1370,7 @@ export function serveMock(
             mode: prepared.mode,
             ...(request.target ? { target: request.target } : {}),
             ...(prepared.mission ? { mission: prepared.mission } : {}),
+            ...(destinations ? { destination: PROPOSAL_DESTINATION } : {}),
             why: 'The supervisor decides from the findings whether the change is worth making.',
             done: 'A report names each place to change, with the file and the reason.',
             budget: { tokens: 600_000, timeout: 7200 },
@@ -1410,22 +1442,20 @@ export function serveMock(
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
+      case 'apply.status':
+        return destinations && params.session === DESTINATION_APPLIES.repos[0]!.stack[0]!.session
+          ? DESTINATION_APPLIES
+          : { repos: [] };
       case 'spec.list':
-        return { folders: structuredClone(specFolders) };
+      case 'spec.summary':
+      case 'spec.reattach':
+      case 'spec.forget':
+      case 'spec.restore':
       case 'spec.attach':
       case 'spec.detach':
-      case 'spec.move': {
-        const { folder, holder, from, to } = params as {
-          folder: string;
-          holder?: SpecHolder;
-          from?: SpecHolder;
-          to?: SpecHolder;
-        };
-        if (method === 'spec.attach') moveSpec(folder, undefined, holder);
-        else if (method === 'spec.detach') moveSpec(folder, holder);
-        else moveSpec(folder, from, to);
-        return { folder };
-      }
+      case 'spec.undetach':
+      case 'spec.move':
+        return specs(method, params);
       case 'spec.read':
         return {
           file: `${String(params.folder)}/${String(params.entry)}.md`,
@@ -1470,7 +1500,7 @@ export function serveMock(
         const waiting = unread.get(key) ?? [];
         if (waiting.length > 0 && target.to !== 'agent') {
           held.add(key);
-          for (const sent of waiting.filter((item) => item.forced)) {
+          for (const sent of waiting.filter((item) => item.forced || item.wake)) {
             sent.forced = false;
             announce({ session }, sent);
           }
@@ -1535,6 +1565,21 @@ const MOCK_ASK = {
     { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
   ],
 };
+
+// Who waits for room may be started without it.
+function showSituation(state: Snapshot, room: RoomView): void {
+  state.room = room;
+  const view = state.workspaces[0]!.sessions[0]!;
+  for (const { id, name } of room.waits) {
+    view.agents.push({
+      ...RUNNING_AGENT,
+      id,
+      name: name!,
+      state: 'down',
+      forceStart: { question: `Start ${name} without waiting for room?` },
+    });
+  }
+}
 
 function withAgent(state: Snapshot): Snapshot {
   const view = state.workspaces[0]!.sessions[0]!;

@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { handedCommitText, openCarnetStore } from '@rucher/core';
 import type { EventPayload, MethodParams } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { bootHost } from './bare-host.ts';
@@ -197,6 +198,10 @@ test('two replies handed to the session wake it once, after the messages of the 
   const label = 'Session woken up · api and web passed your message on';
   const wakeId = queued[0]!.messageId;
   expect(queued.find((event) => event.messageId === wakeId && event.label === label)).toBeDefined();
+  const said = () => queued.findLast((event) => event.messageId === wakeId)!.notice;
+  await expect.poll(() => said()?.text).toContain('reads it after the messages above.');
+  expect(said()).toMatchObject({ title: 'From api and web' });
+  expect(queued.find((event) => event.messageId !== wakeId)!.notice).toBeUndefined();
   expect(await client.request('chat.force', { session: id, messageId: wakeId })).toEqual({
     state: 'none',
   });
@@ -237,6 +242,8 @@ test('a held queue keeps the wake until the supervisor writes again', async () =
   const before = main().sent.length;
   await passOn('api', 'Drop the cron.');
   await expect.poll(() => queued.length).toBe(1);
+  expect(queued[0]!.notice?.text).toContain('or now if you send it.');
+  expect(queued[0]!.timing).toMatchObject({ next: 'now' });
   expect(main().sent).toHaveLength(before);
   await say('go on');
   await expect.poll(() => main().sent.at(-1)!.text).toContain('<rucher-wake from="api">');
@@ -372,6 +379,29 @@ test('an agent the supervisor never wrote to wakes nobody', async () => {
     .toContain('The supervisor sent api no reply to pass on');
   expect(main().sent).toHaveLength(sent);
   expect(queued).toEqual([]);
+});
+
+test('a wake says its turn is next once the one ahead of it is read', async () => {
+  const { host, client, id, say, launch, passOn, queued } = await boot();
+  await launch('api');
+  const asked = new Promise<string>((resolve) =>
+    client.on('permission.requested', (event) => resolve(event.id)),
+  );
+  await say('ask go');
+  const permission = await asked;
+  const store = openCarnetStore({ env: { RUCHER_HOME: host.root, HOME: host.root } });
+  const text = handedCommitText('lead', 'web', 'the hook refuses');
+  store.forSession(id).queue.enqueue(id, { id: 'commit', kind: 'wake', text });
+  store.close();
+  await passOn('api', 'Drop the cron.');
+  const said = () =>
+    queued.flatMap(({ notice }) => (notice?.title === 'From api' ? [notice.text] : []));
+  await expect.poll(said).toContainEqual(expect.stringContaining('after the messages above'));
+  const before = said().length;
+  await client.request('permission.resolve', { id: permission, decision: 'allow' });
+  await expect
+    .poll(() => said().slice(before))
+    .toContainEqual(expect.stringContaining('when its turn ends'));
 });
 
 test('a pass-on that joins a wake left by a closed session sends it, after an unread message', async () => {

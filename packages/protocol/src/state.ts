@@ -3,7 +3,12 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { launchBriefShape } from './step.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
-import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
+import {
+  AgentModeSchema,
+  ChainStepSchema,
+  DeliverInputSchema,
+  DestinationInputSchema,
+} from './kinds.ts';
 import {
   PendingEntrySchema,
   JobViewSchema,
@@ -154,6 +159,7 @@ export const LaunchProposalFieldsSchema = z.object({
   mission: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
   deliver: DeliverInputSchema.optional(),
+  destination: DestinationInputSchema.optional(),
   ...launchBriefShape,
 });
 export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
@@ -376,7 +382,7 @@ export const PendingPermissionSchema = z.object({
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 
-// The harness's context gauge, with the server's verdict against `context.compactAbove`.
+// The harness's context gauge, with the server's verdict against the soft threshold.
 export const ContextGaugeSchema = z.object({
   tokens: z.number().int().nonnegative(),
   compactAt: z.number().int().positive().optional(),

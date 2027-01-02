@@ -229,7 +229,7 @@ export class Leaders {
     try {
       await agents.send(
         id,
-        { id: randomUUID(), text: due.text },
+        { id: randomUUID(), text: due.text, compact: 'orchestrator' },
         {
           silent: true,
           automatic: true,

@@ -41,6 +41,7 @@ import {
   type Thread,
   type ViewItem,
   visibleItems,
+  withOutgoing,
   withoutReplaced,
   workItems,
 } from './thread.ts';
@@ -83,7 +84,9 @@ const items = computed<ViewItem[]>(() => {
   if (!view) {
     view = computed<ViewItem[]>((before) =>
       keepRows(
-        all ? workItems(withoutReplaced(current.items, current.replaced)) : visibleItems(current),
+        all
+          ? workItems(withOutgoing(current, withoutReplaced(current.items, current.replaced)))
+          : visibleItems(current),
         before,
       ),
     );

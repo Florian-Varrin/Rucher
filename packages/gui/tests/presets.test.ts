@@ -399,3 +399,16 @@ test('an unanswered launch says the agent may exist', async () => {
   }
   expect(await fails(new Error('No fork now'))).toBe('No fork now');
 });
+
+test('a launch says the warnings of its preset', async () => {
+  const request = vi.fn().mockResolvedValue({
+    agent: { name: 'add-export' },
+    warnings: ['Preset feature, text: replaced'],
+  });
+  const show = vi.fn();
+  await launchPreset({ request }, { show }, 'cart', 'feature', 'add export');
+  expect(show).toHaveBeenCalledWith(
+    'add-export launched. Preset feature, text: replaced',
+    expect.any(Number),
+  );
+});

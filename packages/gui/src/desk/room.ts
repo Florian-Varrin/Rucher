@@ -1,16 +1,12 @@
-import type { RoomCommand, RoomView } from '@rucher/protocol';
+import type { RoomCommand, RoomHeavy, RoomView } from '@rucher/protocol';
 
-export function pointsOf(
+export function agentRoom(
   room: RoomView | undefined,
   agent: number,
-): { count: string; text: string } | undefined {
+): { heavy?: RoomHeavy | undefined; wait?: string | undefined } {
+  const wait = room?.waits.find(({ id }) => id === agent);
   const held = room?.agents.find(({ id }) => id === agent);
-  if (!held) return undefined;
-  return { count: `${held.now} ${held.now === 1 ? 'point' : 'points'}`, text: held.text };
-}
-
-export function waitOf(room: RoomView | undefined, agent: number): string | undefined {
-  return room?.waits.find(({ id }) => id === agent)?.text;
+  return { heavy: held?.heavy ?? wait?.heavy, wait: wait?.text };
 }
 
 // Under a minute, the time tells nothing.
@@ -20,14 +16,7 @@ function lasted(since: string, now: number): string | undefined {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** Whose a heavy command is, its points, its state and for how long, as seen from a session. */
-export function commandState(command: RoomCommand, session: string, now: number): string {
-  const { id, name } = command.session;
-  return [
-    id === session ? undefined : (name ?? id.slice(0, 8)),
-    command.text,
-    lasted(command.since, now),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+/** Whether a heavy command runs or waits, and for how long. */
+export function commandState({ state, since }: RoomCommand, now: number): string {
+  return [state, lasted(since, now)].filter(Boolean).join(', ');
 }

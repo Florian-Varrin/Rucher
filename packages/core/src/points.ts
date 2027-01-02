@@ -1,8 +1,6 @@
-import { type Level, LEVEL_POINTS, LEVELS } from '@rucher/protocol';
+import { type Level, LEVEL_POINTS, LEVELS, machineCapacity } from '@rucher/protocol';
 import { MACHINE_INTERVAL_MS } from '@rucher/system';
 
-const POINT_THREADS = 2;
-const POINT_MEMORY = 4 * 1024 ** 3;
 const STEPS = LEVELS.map((level) => LEVEL_POINTS[level]);
 
 export const RISE_MS = 30_000;
@@ -20,7 +18,7 @@ export interface Usage {
 
 /** What a use of the machine is worth in points, by processor and by memory. */
 export function usedPoints({ cpu = 0, memory }: Usage): { cpu: number; memory: number } {
-  return { cpu: cpu / POINT_THREADS, memory: memory / POINT_MEMORY };
+  return machineCapacity({ processors: cpu, memory });
 }
 
 /** Whether what lasted until `readAt` can be counted on to `now`. */

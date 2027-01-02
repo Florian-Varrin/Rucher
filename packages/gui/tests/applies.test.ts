@@ -32,7 +32,11 @@ function fakeServer() {
   const server = {
     repos: [] as ApplyRepo[],
     calls: [] as Call[],
-    answer: (_call: Call): object | Error => ({}),
+    // Held back, `apply.status` answers once this resolves.
+    status: Promise.resolve(),
+    // As many `apply.status` fail.
+    failing: 0,
+    answer: (_call: Call): object | Error | Promise<object | Error> => ({}),
     emit: (_line: string) => {},
     drop: () => {},
   };
@@ -53,16 +57,26 @@ function fakeServer() {
         send(line) {
           const { id, method, params } = JSON.parse(line) as Call & { id: number };
           if (!method?.startsWith('apply.')) return client.send(line);
-          let reply: object | Error = { repos: server.repos };
+          let reply: object | Error | Promise<object | Error> = { repos: server.repos };
+          let turn = server.status;
+          if (method === 'apply.status' && server.failing > 0) {
+            server.failing--;
+            reply = new Error('apply.status timed out');
+          }
           if (method !== 'apply.status') {
             server.calls.push({ method, params });
             reply = server.answer({ method, params });
+            turn = Promise.resolve();
           }
-          const body =
-            reply instanceof Error
-              ? { error: { code: ERROR_CODES.NOT_SUPPORTED, message: reply.message } }
-              : { result: reply };
-          queueMicrotask(() => deliver(JSON.stringify({ jsonrpc: '2.0', id, ...body })));
+          void turn
+            .then(() => reply)
+            .then((answer) => {
+              const body =
+                answer instanceof Error
+                  ? { error: { code: ERROR_CODES.NOT_SUPPORTED, message: answer.message } }
+                  : { result: answer };
+              deliver(JSON.stringify({ jsonrpc: '2.0', id, ...body }));
+            });
           return true;
         },
       });
@@ -544,3 +558,193 @@ test('an agent applied twice shows once, with the files of both and one Commit',
     { method: 'apply.unapply', params: { session: 'cache', agent: 'redis' } },
   ]);
 });
+
+test("a repo goes by the server's label, in its title and in what blocks an apply", async () => {
+  const { element, find } = await mount([
+    repo({ label: 'shop-api on feature/carts', queue: [blocked()] }),
+  ]);
+  expect(element.querySelector('h3')!.textContent).toBe('shop-api on feature/carts');
+  expect(find('queued-4')!.textContent).toContain('Conflict in shop-api on feature/carts');
+});
+
+function holding(server: ReturnType<typeof fakeServer>['server']) {
+  let release!: (reply: object | Error) => void;
+  server.answer = () => new Promise((resolve) => (release = resolve));
+  return (reply: object | Error) => release(reply);
+}
+
+// With what opens the button, and the words of the gesture.
+const HELD = [
+  ['commit-1', 'stacked-1', 'Committing…', []],
+  ['commit-all', 'commit-all-doing', 'Committing…', []],
+  ['unapply-confirm-1', 'stacked-1', 'Unapplying…', ['unapply-1']],
+  ['apply-anyway-4', 'queued-4', 'Applying…', []],
+] as const;
+
+const holdable = () => [repo({ stack: [entry(1, 'redis')], queue: [blocked()] })];
+
+test.each(HELD)(
+  '%s says it is on its way until the state is read after the answer',
+  async (button, place, words, before) => {
+    const { find, press, server } = await mount(holdable());
+    for (const one of before) await press(one);
+    const release = holding(server);
+    find(button)!.click();
+    await nextTick();
+    expect(find(place)!.textContent).toContain(words);
+    server.repos = [];
+    release({ entries: [], kept: [] });
+    await vi.waitFor(() => expect(find('applies')).toBeNull(), { timeout: 5000 });
+  },
+);
+
+test.each(HELD)(
+  '%s takes its words off a refusal and reports it',
+  async (button, place, words, before) => {
+    const { find, press, reports, server } = await mount(holdable());
+    for (const one of before) await press(one);
+    const release = holding(server);
+    await press(button);
+    expect(find(place)!.textContent).toContain(words);
+    release(new Error('a hook refused'));
+    await settle();
+    expect(find(place)!.textContent).not.toContain(words);
+    expect(reports()).toEqual([expect.stringContaining('a hook refused')]);
+  },
+);
+
+test.each(HELD)(
+  '%s cut off says it is checking until the state is read again',
+  async (button, place, words, before) => {
+    const { find, press, reports, server } = await mount(holdable());
+    for (const one of before) await press(one);
+    holding(server);
+    await press(button);
+    server.drop();
+    await settle();
+    expect(find(place)!.textContent).toContain('Checking…');
+    expect(find(place)!.textContent).not.toContain(words);
+    expect(server.calls).toHaveLength(1);
+    await vi.waitFor(() => expect(find(place)!.textContent).not.toContain('Checking…'), {
+      timeout: 5000,
+    });
+    expect(server.calls).toHaveLength(1);
+    expect(reports()).toHaveLength(1);
+  },
+);
+
+test('a mark stays until the applies are read again', async () => {
+  const { find, press, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+  let release!: () => void;
+  server.status = new Promise((resolve) => (release = resolve));
+  server.answer = () => {
+    server.repos = [];
+    return { entries: [] };
+  };
+  await press('commit-1');
+  expect(find('stacked-1')!.textContent).toContain('Committing…');
+  release();
+  await vi.waitFor(() => expect(find('applies')).toBeNull(), { timeout: 5000 });
+});
+
+test('a read that fails is asked again, and the mark stays until one is in', async () => {
+  const { find, press, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+  server.answer = () => {
+    server.repos = [];
+    server.failing = 1;
+    return { entries: [] };
+  };
+  await press('commit-1');
+  expect(find('stacked-1')!.textContent).toContain('Checking…');
+  expect(find('commit-1')!.getAttribute('aria-disabled')).toBe('true');
+  await vi.waitFor(() => expect(find('applies')).toBeNull(), { timeout: 10_000 });
+});
+
+test('cut off after the answer and before the read, it says it is checking', async () => {
+  const { find, press, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+  server.status = new Promise(() => {});
+  server.answer = () => ({ entries: [] });
+  await press('commit-1');
+  expect(find('stacked-1')!.textContent).toContain('Committing…');
+  server.drop();
+  server.status = Promise.resolve();
+  await settle();
+  expect(find('stacked-1')!.textContent).toContain('Checking…');
+});
+
+test.each([
+  ['done', [repo()], 'Committed. The answer was lost: whether a push followed'],
+  ['not done', [repo({ stack: [entry(1, 'redis')] })], 'the list shows what was done'],
+])(
+  'cut off while the server commits, it checks until the lock is gone: %s',
+  async (_, after, said) => {
+    const { find, press, reports, changed, server } = await mount([
+      repo({ stack: [entry(1, 'redis')] }),
+    ]);
+    holding(server);
+    await press('commit-1');
+    const lock = { operation: 'commit' as const, writing: true, since: '2026-01-01T00:00:00Z' };
+    server.repos = [repo({ lock, stack: [entry(1, 'redis')] })];
+    server.drop();
+    await vi.waitFor(() => expect(reports()).toHaveLength(1), { timeout: 5000 });
+    expect(reports()[0]).toContain('The answer was lost');
+    expect(find('stacked-1')!.textContent).toContain('Checking…');
+    await press('commit-1');
+    expect(server.calls).toHaveLength(1);
+
+    await changed(after);
+    expect(find('stacked-1')?.textContent ?? '').not.toContain('Checking…');
+    expect(reports()).toEqual([expect.stringContaining(said)]);
+  },
+);
+
+test('pressed while reconnecting, nothing is sent nor said under way', async () => {
+  const { find, press, reports, server, desk } = await mount([
+    repo({ stack: [entry(1, 'redis')] }),
+  ]);
+  server.drop();
+  await settle();
+  expect(desk.state.connection).toBe('reconnecting');
+  await press('commit-1');
+  expect(server.calls).toEqual([]);
+  expect(find('stacked-1')!.textContent).not.toContain('Committing…');
+  expect(reports()).toEqual([expect.stringContaining('Not connected')]);
+});
+
+test('a commit whose row is gone at the first read keeps saying what was lost', async () => {
+  const { press, reports, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+  holding(server);
+  await press('commit-1');
+  server.repos = [repo()];
+  server.drop();
+  await vi.waitFor(() => expect(reports()).toEqual([expect.stringContaining('Committed.')]), {
+    timeout: 5000,
+  });
+});
+
+test('a cut unapply whose row is gone reports nothing', async () => {
+  const { find, press, reports, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+  holding(server);
+  await press('unapply-1');
+  await press('unapply-confirm-1');
+  server.repos = [repo()];
+  server.drop();
+  await vi.waitFor(() => expect(find('applies')).toBeNull(), { timeout: 5000 });
+  await settle();
+  expect(reports()).toEqual([]);
+});
+
+test.each(['commit-1', 'commit-all'])(
+  '%s still says it is on its way once the rows have left, until the answer',
+  async (button) => {
+    const { find, press, changed, server } = await mount([repo({ stack: [entry(1, 'redis')] })]);
+    const release = holding(server);
+    await press(button);
+    expect(find('apply-under-way')).toBeNull();
+    await changed([repo()]);
+    expect(find('applies')).toBeNull();
+    expect(find('apply-under-way')!.textContent).toContain('Committing…');
+    release({ entries: [], kept: [] });
+    await vi.waitFor(() => expect(find('apply-under-way')).toBeNull(), { timeout: 5000 });
+  },
+);

@@ -1,8 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { MethodParams, PendingItem, ReplyLine } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { LONG } from '../../system/tests/patience.ts';
 import { bootHost } from './bare-host.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -17,8 +18,8 @@ const OWN_BRANCH = { deliver: { level: 'commit', target: 'own' } } as const;
 // The session leads its jobs: by default its hand-ins would not be the user's.
 const USERS_OWN = { autonomy: { gestures: { question: 'human', triage: 'human' } } };
 
-async function boot() {
-  const host = await bootHost(USERS_OWN);
+async function boot(options?: Parameters<typeof bootHost>[1]) {
+  const host = await bootHost(USERS_OWN, options);
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,
@@ -74,7 +75,13 @@ async function boot() {
     host.harness.runners.findLast((runner) =>
       runner.sent[0]?.text.startsWith(`You are agent \`${name}\``),
     );
-  const handIn = async (name: string, text: string, extra: Record<string, unknown> = {}) => {
+  const handIn = async (
+    name: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+    // A close held open may leave the message's call without an end.
+    { awaitSent = true } = {},
+  ) => {
     const done = new Promise<void>((resolve) => {
       const off = client.on('agent.done', (payload) => {
         if (payload.agent !== name) return;
@@ -83,7 +90,9 @@ async function boot() {
       });
     });
     const call = JSON.stringify({ name, report_path: host.write(name, text), ...extra });
-    await say(`call agent_done ${call}`, name);
+    const sent = say(`call agent_done ${call}`, name);
+    if (awaitSent) await sent;
+    else sent.catch(() => {});
     await done;
   };
   const lineState = (line: ReplyLine | null) => lines.get(line!.id)?.state;
@@ -171,6 +180,42 @@ test('four kinds of items are answered in a row by following next, with no turn 
   await expect(reply(permission.id, { option: 'allow' })).rejects.toMatchObject({
     data: { code: 'PENDING_GONE' },
   });
+});
+
+test('a reply is answered while its agent still closes, which then gets it once', async () => {
+  // Never reached: only the release ends the close.
+  const { host, client, of, reply, launch, handIn, runnerOf } = await boot({
+    closeTimeoutMs: 600_000,
+  });
+  await launch('ttl', 'plan');
+  const runner = runnerOf('ttl')!;
+  let release = () => {};
+  runner.closeGate = new Promise((resolve) => (release = resolve));
+  cleanups.unshift(() => release());
+  const questions = [{ text: 'Which client?', recommendation: 'ioredis' }];
+  await handIn(
+    'ttl',
+    '## Understanding\n\nCarts never expire.\n',
+    { questions },
+    { awaitSent: false },
+  );
+  await vi.waitFor(() => expect(runner.closed).toBe(true), LONG);
+  const got = () =>
+    host.harness.runners
+      .filter((entry) => entry.opts.agent)
+      .flatMap((entry) => entry.sent)
+      .filter((input) => input.text.includes('valkey'));
+
+  const item = await of('ttl', 'question');
+  const answered = await reply(item.id, { text: 'valkey' });
+  expect(answered.line).toMatchObject({ to: { type: 'agent', name: 'ttl' } });
+  expect(got()).toHaveLength(0);
+
+  release();
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  // A round trip later, no second copy has followed.
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
 });
 
 test('Later on a question puts the whole agent off', async () => {
@@ -763,4 +808,255 @@ test("an agent's findings are one entry and one call to the user, each answered 
   expect(after.entries).toEqual([
     expect.objectContaining({ id: entries![0]!.id, items: [items[1]!.id], count: 1 }),
   ]);
+});
+
+// An agent whose close is held open, its question waiting.
+async function askedWhileClosing() {
+  const booted = await boot({ closeTimeoutMs: 600_000 });
+  const { host, of, launch, handIn, runnerOf } = booted;
+  await launch('ttl', 'plan');
+  const runner = runnerOf('ttl')!;
+  let release = () => {};
+  runner.closeGate = new Promise((resolve) => (release = resolve));
+  cleanups.unshift(() => release());
+  const questions = [{ text: 'Which client?', recommendation: 'ioredis' }];
+  await handIn(
+    'ttl',
+    '## Understanding\n\nCarts never expire.\n',
+    { questions },
+    { awaitSent: false },
+  );
+  await vi.waitFor(() => expect(runner.closed).toBe(true), LONG);
+  const got = () =>
+    host.harness.runners
+      .filter((entry) => entry.opts.agent)
+      .flatMap((entry) => entry.sent)
+      .filter((input) => input.text.includes('valkey'));
+  const item = await of('ttl', 'question');
+  return { ...booted, item, got, release: () => release() };
+}
+
+test('an answer outlives a session closed right after it, and the resume sends it once', async () => {
+  const { client, id, item, got, reply, release } = await askedWhileClosing();
+  await reply(item.id, { text: 'valkey' });
+  const closed = client.request('session.close', { session: id });
+  // The close is under way once a later request is answered.
+  await client.request('server.status', {});
+  release();
+  await closed;
+  await client.request('session.resume', { session: id });
+  expect(got()).toHaveLength(0);
+
+  await client.request('agent.resume', { session: id, agents: ['ttl'] });
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
+});
+
+test('a pause made right after an answer holds, and the answer waits for the resume', async () => {
+  const { client, id, item, got, reply, release } = await askedWhileClosing();
+  await reply(item.id, { text: 'valkey' });
+  const paused = client.request('agent.pause', { session: id, agents: ['ttl'] });
+  await vi.waitFor(async () => {
+    const { agents } = await client.request('agent.list', { session: id });
+    expect(agents.find((agent) => agent.name === 'ttl')!.note).toMatch(/^paused/i);
+  }, LONG);
+  release();
+  expect((await paused).paused).toEqual(['ttl']);
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(0);
+
+  await client.request('agent.resume', { session: id, agents: ['ttl'] });
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+});
+
+test('a text in a thread is answered while its agent still closes', async () => {
+  const { client, id, item, got, reply, release } = await askedWhileClosing();
+  await client.request('discussion.open', { session: id, agent: 'ttl', item: 'question', n: 1 });
+  const discussed = (await client.request('pending.list', { session: id })).items.find(
+    (entry) => entry.id === item.id,
+  )!;
+  expect(discussed.thread).toBeDefined();
+  await reply(item.id, { text: 'valkey' });
+  expect(got()).toHaveLength(0);
+  release();
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+});
+
+test('a finding fixed in the session is answered while its reviewer still closes', async () => {
+  const { of, reply, launch, handIn, runnerOf, turns } = await boot({
+    closeTimeoutMs: 600_000,
+  });
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  await launch('cart-check', 'review', { target: 'cart' });
+  const reviewer = runnerOf('cart-check')!;
+  let release = () => {};
+  reviewer.closeGate = new Promise((resolve) => (release = resolve));
+  cleanups.unshift(() => release());
+  await handIn(
+    'cart-check',
+    '## Verdict\n\nOne gap.\n',
+    { findings: [{ severity: 'blocking', text: 'expiry never set' }] },
+    { awaitSent: false },
+  );
+  await vi.waitFor(() => expect(reviewer.closed).toBe(true), LONG);
+  const item = await of('cart-check', 'finding');
+  const before = turns();
+  const fix = item.options.find((option) => option.turn)!;
+  await reply(item.id, { option: fix.id });
+  await vi.waitFor(() => expect(turns()).toBeGreaterThan(before), LONG);
+});
+
+test('an answer whose send outlasts the close of its session reaches the agent once', async () => {
+  const { client, id, item, got, reply, release } = await askedWhileClosing();
+  await reply(item.id, { text: 'valkey' });
+  const paused = client.request('agent.pause', { session: id, agents: ['ttl'] });
+  const closed = client.request('session.close', { session: id });
+  await client.request('server.status', {});
+  release();
+  await Promise.all([paused, closed]);
+  await client.request('session.resume', { session: id });
+  await client.request('agent.resume', { session: id, agents: ['ttl'] });
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
+});
+
+test('two messages sent together follow the answer set aside, in order', async () => {
+  const { host, client, id, item, reply, say, release } = await askedWhileClosing();
+  await reply(item.id, { text: 'valkey' });
+  const closed = client.request('session.close', { session: id });
+  await client.request('server.status', {});
+  release();
+  await closed;
+  await client.request('session.resume', { session: id });
+  await Promise.all([say('first', 'ttl'), say('second', 'ttl')]);
+  const read = () =>
+    host.harness.runners
+      .filter((entry) => entry.opts.agent)
+      .flatMap((entry) => entry.sent)
+      .flatMap((input) => input.text.match(/valkey|^first$|^second$/m) ?? []);
+  await vi.waitFor(() => expect(read()).toEqual(['valkey', 'first', 'second']), LONG);
+});
+
+test('a fix agent launched by a reply does not start in a session closed meanwhile', async () => {
+  const { host, client, id, of, list, reply, launch, handIn, runnerOf } = await boot({
+    closeTimeoutMs: 600_000,
+  });
+  await launch('cart', 'implement');
+  const target = runnerOf('cart')!;
+  writeFileSync(join(target.opts.cwd, 'cart.ts'), 'export {};\n');
+  let release = () => {};
+  target.closeGate = new Promise((resolve) => (release = resolve));
+  cleanups.unshift(() => release());
+  await handIn('cart', IMPLEMENTED, {}, { awaitSent: false });
+  await vi.waitFor(() => expect(target.closed).toBe(true), LONG);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nTwo gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'no test' },
+    ],
+  });
+  await of('cart-check', 'finding');
+  const [first, second] = (await list()).filter((entry) => entry.type === 'finding');
+  const labelled = (item: PendingItem, label: string) =>
+    item.options.find((option) => option.label.startsWith(label))!.id;
+  await reply(first!.id, { option: labelled(first!, 'Send back') });
+  await reply(second!.id, { option: labelled(second!, 'Implement') });
+  const started = host.harness.runners.length;
+  const closed = client.request('session.close', { session: id });
+  await client.request('server.status', {});
+  release();
+  await closed;
+  await client.request('server.status', {});
+  expect(
+    host.harness.runners
+      .slice(started)
+      .filter((entry) => entry.opts.agent)
+      .map((entry) => entry.sent[0]?.text.slice(0, 300)),
+  ).toEqual([]);
+});
+
+test('a thread text whose send outlasts the close of its session starts nothing in it', async () => {
+  const { host, client, id, item, got, reply, release } = await askedWhileClosing();
+  await client.request('discussion.open', { session: id, agent: 'ttl', item: 'question', n: 1 });
+  release();
+  await client.request('server.status', {});
+  // Holds the read of the transcript the thread's turn starts after.
+  let read = () => {};
+  const gate = new Promise<void>((resolve) => (read = resolve));
+  cleanups.unshift(() => read());
+  let reading = false;
+  host.harness.history = async () => {
+    reading = true;
+    await gate;
+    return { messages: [], start: 0, total: 0 };
+  };
+  await reply(item.id, { text: 'valkey' });
+  await vi.waitFor(() => expect(reading).toBe(true), LONG);
+  await client.request('session.close', { session: id });
+  const started = host.harness.runners.length;
+  read();
+  await client.request('server.status', {});
+  expect(host.harness.runners).toHaveLength(started);
+  expect(got()).toHaveLength(0);
+
+  await client.request('session.resume', { session: id });
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
+});
+
+// A thread text kept by a close, its session opened again with the transcript read held.
+async function threadTextKept() {
+  const booted = await askedWhileClosing();
+  const { host, client, id, item, reply, release } = booted;
+  await client.request('discussion.open', { session: id, agent: 'ttl', item: 'question', n: 1 });
+  release();
+  await client.request('server.status', {});
+  const hold = () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    cleanups.unshift(() => open());
+    const held = { reading: false, open };
+    host.harness.history = async () => {
+      held.reading = true;
+      await gate;
+      return { messages: [], start: 0, total: 0 };
+    };
+    return held;
+  };
+  const first = hold();
+  await reply(item.id, { text: 'valkey' });
+  await vi.waitFor(() => expect(first.reading).toBe(true), LONG);
+  await client.request('session.close', { session: id });
+  first.open();
+  await client.request('server.status', {});
+  const recovery = hold();
+  await client.request('session.resume', { session: id });
+  await vi.waitFor(() => expect(recovery.reading).toBe(true), LONG);
+  return { ...booted, recovery };
+}
+
+test('a close while a kept text is being recovered starts nothing', async () => {
+  const { host, client, id, got, recovery } = await threadTextKept();
+  await client.request('session.close', { session: id });
+  const started = host.harness.runners.length;
+  recovery.open();
+  await client.request('server.status', {});
+  expect(host.harness.runners).toHaveLength(started);
+  expect(got()).toHaveLength(0);
+});
+
+test('a session opened again before a stale recovery ends sends the kept text once', async () => {
+  const { client, id, got, recovery } = await threadTextKept();
+  await client.request('session.close', { session: id });
+  await client.request('session.resume', { session: id });
+  recovery.open();
+  await vi.waitFor(() => expect(got()).toHaveLength(1), LONG);
+  await client.request('server.status', {});
+  expect(got()).toHaveLength(1);
 });

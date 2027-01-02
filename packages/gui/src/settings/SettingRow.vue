@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { SettingRow, SettingRun } from '@rucher/protocol';
-import type { Settings } from './store.ts';
+import { useRoom } from './room.ts';
+import type { Settings, ShownRow } from './store.ts';
+import Select from '../ui/Select.vue';
 
 const props = defineProps<{
-  row: SettingRow;
+  row: ShownRow;
   settings: Settings;
   disabled: boolean;
 }>();
@@ -16,8 +18,13 @@ interface RecordRow {
   added: boolean;
 }
 
+const refusal = computed(() => props.settings.refusal(props.row.key));
+const room = useRoom(props);
+const roomShown = room.shown;
 const draft = ref(textOf(props.row));
 const triple = ref(partsOf(props.row));
+// Whether the field holds what the user typed.
+const typed = { draft: false, triple: false };
 const records = ref(savedRecords(props.row));
 const keyDraft = ref('');
 // A fixed list saves one cell at a time, so that a refused one takes no other with it.
@@ -36,8 +43,21 @@ watch(
     ) {
       return;
     }
-    draft.value = textOf(row);
-    triple.value = partsOf(row);
+    // A refused value stays in its field, and what is typed past a value on its way too.
+    const early = row.pending === true || previous?.pending === true;
+    const refused = refusal.value !== undefined;
+    if (!(typed.draft && refused)) {
+      if (!early || !typed.draft || draft.value === textOf(previous!)) {
+        draft.value = textOf(row);
+        typed.draft = false;
+      }
+    }
+    if (!(typed.triple && refused)) {
+      if (!early || !typed.triple || same(triple.value, partsOf(previous!))) {
+        triple.value = partsOf(row);
+        typed.triple = false;
+      }
+    }
     if (row.fixed !== true || !previous) {
       records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
     } else if (!saving) {
@@ -55,6 +75,28 @@ const keyId = computed(() => keyOf(props.row)?.id ?? '');
 const revealed = computed(() => props.settings.state.revealed[keyId.value]);
 const run = computed(() => runOf(props.row.value));
 const chips = computed(() => (Array.isArray(props.row.value) ? props.row.value : []));
+
+const listOptions = computed(() =>
+  (props.row.values ?? []).map((choice, index) => ({ value: String(index), label: choice.label })),
+);
+const harnessOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.harness ?? '' },
+  ...(props.row.choices?.harnesses ?? []).map((harness) => ({
+    value: harness.id,
+    label: harness.off ? `${harness.label} (off)` : harness.label,
+    disabled: harness.off,
+  })),
+]);
+const modelOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.model ?? '' },
+  ...(props.row.choices?.harnesses.find((item) => item.id === run.value.harness)?.models ?? []).map(
+    (model) => ({ value: model.id, label: model.label }),
+  ),
+]);
+const effortOptions = computed(() => [
+  { value: '', label: props.row.choices?.empty.effort ?? '' },
+  ...effortChoices().map((effort) => ({ value: effort, label: effort })),
+]);
 
 function textOf(row: SettingRow): string {
   if (row.typed !== null) return row.typed;
@@ -125,10 +167,15 @@ function listIndex(row: SettingRow): string {
   return at < 0 ? '' : String(at);
 }
 
-function pickList(row: SettingRow, event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  const choice = (row.values ?? [])[Number(select.value)];
-  if (choice) void restoreSelect(select, listIndex(row), choice.value);
+function pickList(row: SettingRow, index: string): void {
+  const choice = (row.values ?? [])[Number(index)];
+  if (choice) void write(choice.value);
+}
+
+function columnOptions(column: NonNullable<SettingRow['columns']>[number], current = '') {
+  return (column.values ?? [])
+    .filter((choice) => !choice.kept || String(choice.value) === current)
+    .map((choice) => ({ value: String(choice.value), label: choice.label }));
 }
 
 function columnChoice(column: NonNullable<SettingRow['columns']>[number], raw: string): unknown {
@@ -154,41 +201,42 @@ async function write(value: unknown): Promise<boolean> {
   return props.settings.change(props.row.key, value);
 }
 
-async function restoreSelect(
-  select: HTMLSelectElement,
-  shown: string,
-  value: unknown,
-): Promise<void> {
-  if (!(await write(value))) select.value = shown;
-}
-
 // Enter then Tab would save twice, and the second Undo would bring back the same value.
 let sending: string | null = null;
 
 function saveText(): void {
   const sent = draft.value;
-  if (blocked.value || sent === (sending ?? textOf(props.row))) return;
+  if (blocked.value) return;
+  if (sent === (sending ?? textOf(props.row))) {
+    // Typed back to what holds: nothing left to say of the refused one.
+    if (sending === null) props.settings.clearRefusal(props.row.key);
+    return;
+  }
   sending = sent;
-  void write(sent).then((ok) => {
+  void write(sent).then(() => {
     if (sending === sent) sending = null;
-    if (!ok && draft.value === sent) draft.value = textOf(props.row);
   });
+}
+
+// What was typed gives way to the inherited value.
+function reset(): void {
+  typed.draft = typed.triple = false;
+  emit('reset');
 }
 
 function saveTriple(): void {
   if (blocked.value) return;
   const next = { ...triple.value };
   if (JSON.stringify(next) === JSON.stringify(partsOf(props.row))) return;
-  void write(next).then((ok) => {
-    if (!ok && JSON.stringify(triple.value) === JSON.stringify(next)) {
-      triple.value = partsOf(props.row);
-    }
-  });
+  void write(next);
 }
 
 function filled(record: RecordRow): boolean {
   return (props.row.columns ?? []).every(
-    (column) => column.readOnly || (record.cells[column.id] ?? '').trim() !== '',
+    (column) =>
+      column.readOnly ||
+      (record.cells[column.id] ?? '').trim() !== '' ||
+      column.values?.some((choice) => choice.value === ''),
   );
 }
 
@@ -269,27 +317,19 @@ function chipOff(choice: { label: string }): boolean {
   return choice.label.endsWith(' (off)');
 }
 
-function setHarness(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.harness ?? '', {
-    harness: (select.value || undefined) as SettingRun['harness'],
-  });
+function setHarness(harness: string): void {
+  void write({ harness: (harness || undefined) as SettingRun['harness'] });
 }
 
-function setModel(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.model ?? '', {
-    harness: run.value.harness,
-    model: select.value || undefined,
-  });
+function setModel(model: string): void {
+  void write({ harness: run.value.harness, model: model || undefined });
 }
 
-function setEffort(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void restoreSelect(select, run.value.effort ?? '', {
+function setEffort(effort: string): void {
+  void write({
     harness: run.value.harness,
     model: run.value.model,
-    effort: (select.value || undefined) as SettingRun['effort'],
+    effort: (effort || undefined) as SettingRun['effort'],
   });
 }
 
@@ -359,14 +399,22 @@ function removeKey(): void {
           type="button"
           class="link"
           :data-testid="`reset-${row.key}`"
-          @click="emit('reset')"
+          @click="reset"
         >
           {{ row.reset }}
         </button>
       </p>
       <p v-if="row.locked" class="lock">{{ row.locked }}</p>
       <p v-if="row.error" class="error" role="alert">{{ row.error }}</p>
+      <p v-if="refusal" class="error" role="alert" data-testid="setting-refused">{{ refusal }}</p>
       <p v-if="row.reading" class="reading">{{ row.reading }}</p>
+      <div v-if="row.room && roomShown" class="reading" data-testid="room-told">
+        <p v-if="!row.room.custom">{{ row.room.automatic }}</p>
+        <template v-else>
+          <p>{{ roomShown.text }}</p>
+          <p v-if="roomShown.note">{{ roomShown.note }}</p>
+        </template>
+      </div>
     </div>
     <div class="control">
       <button
@@ -383,19 +431,56 @@ function removeKey(): void {
         <span class="track" :class="{ on: row.value === true }"><span class="knob" /></span>
       </button>
 
-      <select
+      <Select
         v-else-if="row.control === 'list'"
         class="field"
         :aria-labelledby="`label-${row.key}`"
         :disabled="blocked"
         :value="listIndex(row)"
+        :options="listOptions"
         :data-testid="`list-${row.key}`"
         @change="pickList(row, $event)"
-      >
-        <option v-for="(choice, index) in row.values ?? []" :key="index" :value="String(index)">
-          {{ choice.label }}
-        </option>
-      </select>
+      />
+
+      <div v-else-if="row.room && roomShown" class="room" data-testid="room">
+        <div class="modes" role="group" :aria-labelledby="`label-${row.key}`">
+          <button
+            type="button"
+            :aria-pressed="!row.room.custom"
+            :disabled="blocked"
+            data-testid="room-automatic"
+            @click="room.automatic()"
+          >
+            Automatic
+          </button>
+          <button
+            type="button"
+            :aria-pressed="row.room.custom"
+            :disabled="blocked"
+            data-testid="room-custom"
+            @click="room.custom()"
+          >
+            Custom
+          </button>
+        </div>
+        <div v-if="row.room.custom" class="slider">
+          <input
+            type="range"
+            min="20"
+            max="100"
+            step="10"
+            :value="roomShown.position"
+            :disabled="blocked"
+            aria-label="Maximum, percent of the machine"
+            :aria-valuetext="`${roomShown.percent}%. ${roomShown.text}`"
+            data-testid="room-slider"
+            @keydown="room.push($event.key)"
+            @input="room.drag(Number(($event.target as HTMLInputElement).value))"
+            @change="room.release(Number(($event.target as HTMLInputElement).value))"
+          />
+          <strong data-testid="room-percent">{{ roomShown.percent }}%</strong>
+        </div>
+      </div>
 
       <label v-else-if="row.control === 'text'" class="text">
         <input
@@ -406,6 +491,7 @@ function removeKey(): void {
           :disabled="blocked"
           :aria-labelledby="`label-${row.key}`"
           :data-testid="`text-${row.key}`"
+          @input="typed.draft = true"
           @change="saveText"
           @keydown.enter.prevent="saveText"
         />
@@ -413,52 +499,30 @@ function removeKey(): void {
       </label>
 
       <div v-else-if="row.control === 'run'" class="run" :data-testid="`run-${row.key}`">
-        <select
+        <Select
           class="field"
           :aria-label="`${row.label} harness`"
           :disabled="blocked"
           :value="run.harness ?? ''"
+          :options="harnessOptions"
           @change="setHarness"
-        >
-          <option value="">{{ row.choices?.empty.harness }}</option>
-          <option
-            v-for="harness in row.choices?.harnesses ?? []"
-            :key="harness.id"
-            :value="harness.id"
-            :disabled="harness.off"
-          >
-            {{ harness.label }}{{ harness.off ? ' (off)' : '' }}
-          </option>
-        </select>
-        <select
+        />
+        <Select
           class="field"
           :aria-label="`${row.label} model`"
           :disabled="blocked"
           :value="run.model ?? ''"
+          :options="modelOptions"
           @change="setModel"
-        >
-          <option value="">{{ row.choices?.empty.model }}</option>
-          <option
-            v-for="model in row.choices?.harnesses.find((item) => item.id === run.harness)
-              ?.models ?? []"
-            :key="model.id"
-            :value="model.id"
-          >
-            {{ model.label }}
-          </option>
-        </select>
-        <select
+        />
+        <Select
           class="field"
           :aria-label="`${row.label} effort`"
           :disabled="blocked"
           :value="run.effort ?? ''"
+          :options="effortOptions"
           @change="setEffort"
-        >
-          <option value="">{{ row.choices?.empty.effort }}</option>
-          <option v-for="effort in effortChoices()" :key="effort" :value="effort">
-            {{ effort }}
-          </option>
-        </select>
+        />
       </div>
 
       <div v-else-if="row.control === 'chips'" class="chips" :data-testid="`chips-${row.key}`">
@@ -483,6 +547,7 @@ function removeKey(): void {
             class="field"
             :disabled="blocked"
             :aria-label="part.label"
+            @input="typed.triple = true"
             @change="saveTriple"
             @keydown.enter.prevent="saveTriple"
           />
@@ -579,22 +644,15 @@ function removeKey(): void {
                 >
                   {{ record.cells[column.id] === 'true' ? 'On' : 'Off' }}
                 </button>
-                <select
+                <Select
                   v-else-if="column.control === 'list'"
                   class="field"
                   :disabled="blocked || column.readOnly"
                   :aria-label="column.label"
-                  :value="record.cells[column.id]"
-                  @change="setCell(record, column.id, ($event.target as HTMLSelectElement).value)"
-                >
-                  <option
-                    v-for="choice in column.values ?? []"
-                    :key="String(choice.value)"
-                    :value="String(choice.value)"
-                  >
-                    {{ choice.label }}
-                  </option>
-                </select>
+                  :value="record.cells[column.id] ?? ''"
+                  :options="columnOptions(column, record.cells[column.id])"
+                  @change="setCell(record, column.id, $event)"
+                />
                 <input
                   v-else
                   v-model="record.cells[column.id]"
@@ -708,6 +766,49 @@ function removeKey(): void {
   border-radius: 10px;
   background: var(--panel-3);
   padding: 0 12px;
+}
+.reading p {
+  margin: 0;
+}
+.room {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.modes {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+.modes button {
+  height: 42px;
+  border: 0;
+  background: transparent;
+  padding: 0 16px;
+}
+.modes button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 500;
+}
+.modes button:focus-visible {
+  outline-offset: -3px;
+}
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.slider input {
+  width: 220px;
+  height: 36px;
+  accent-color: var(--fg);
+}
+.slider strong {
+  min-width: 5ch;
+  text-align: right;
 }
 .switch {
   width: 60px;

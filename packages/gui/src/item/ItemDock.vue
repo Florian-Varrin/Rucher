@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { PendingItem, PendingOption } from '@rucher/protocol';
+import { earlyWords } from '../desk/early.ts';
+import { permissionAnswers } from '../desk/permission.ts';
 import {
   computed,
   nextTick,
@@ -9,23 +11,27 @@ import {
   provide,
   ref,
   watch,
+  watchEffect,
 } from 'vue';
 import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { keepRows, type ViewItem, workItems } from '../chat/thread.ts';
+import { keepRows, queueOf, type ViewItem, withOutgoing, workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
+import type { Modal } from '../modal/store.ts';
 import { isTyping } from '../shell/commands.ts';
+import Destination from '../ui/Destination.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { cardKey, isTextField } from './keys.ts';
+import Select from '../ui/Select.vue';
 import OptionList from './OptionList.vue';
-import QuestionForm from './QuestionForm.vue';
+import PlanApproval from './PlanApproval.vue';
 import { heldCall } from './raw.ts';
-import { cutBelow, optionRows } from './rows.ts';
-import { asksForm, isHeldPick, recommendedRow } from './series.ts';
+import { cutBelow, optionRows, questionRows } from './rows.ts';
+import { isHeldPick, recommendedRow, walksQuestions } from './series.ts';
 import { CHANGED_NOTICE, GONE_NOTICE, type Series } from './store.ts';
 
 // One waiting item, in place of the composer: what the server says of it and what it offers.
@@ -35,6 +41,7 @@ const props = defineProps<{
   series: Series;
   session: string;
   item: PendingItem;
+  modal?: Modal | undefined;
   // The plan this item is about has an edit neither saved nor discarded.
   unsaved?: 'here' | 'elsewhere' | undefined;
 }>();
@@ -43,8 +50,22 @@ const state = props.series.state;
 
 const root = ref<HTMLElement | null>(null);
 const field = ref<InstanceType<typeof TextEditor> | null>(null);
-const rows = computed(() => optionRows(props.item));
-const form = computed(() => asksForm(props.item));
+const walking = computed(() => walksQuestions(props.item));
+const questions = computed(() => props.item.question?.questions ?? []);
+const questionIndex = computed(() => (walking.value ? props.series.questionAt(props.item.id) : 0));
+const currentQuestion = computed(() => questions.value[questionIndex.value]);
+const multi = computed(() => Boolean(currentQuestion.value?.multiSelect));
+const rows = computed(() => {
+  if (!walking.value) return optionRows(props.item);
+  const at = questionIndex.value;
+  const picked = props.series.picksOf(props.item.id)[at] ?? [];
+  const answered = Boolean(props.series.freeOf(props.item.id)[at]?.trim() || picked.length);
+  const last = at === questions.value.length - 1;
+  return questionRows(props.item, at, {
+    picked,
+    ...(multi.value && answered ? { next: last ? 'Send' : 'Next' } : {}),
+  });
+});
 const held = computed(() =>
   props.item.detail?.type === 'raw'
     ? heldCall(props.item.text, props.item.detail.text)
@@ -60,20 +81,56 @@ const active = computed({
   },
 });
 const asking = ref<PendingOption | null>(null);
-const hasFree = computed(() => Boolean(props.item.freeText) && !form.value && !asking.value);
+const hasFree = computed(() => (walking.value || Boolean(props.item.freeText)) && !asking.value);
 // The free answer's row is selected like an option, and only entered on demand.
-const onFree = ref(rows.value.length === 0 && Boolean(props.item.freeText));
+const onFree = ref(rows.value.length === 0 && (walking.value || Boolean(props.item.freeText)));
 const writing = ref(false);
 const freeKey = ref<HTMLButtonElement | null>(null);
-const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
-const position = computed(() => props.series.position());
-const locked = computed(() => state.busy || state.frozen !== null);
-const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
-const written = computed({
-  get: () => props.series.textOf(props.item.id),
-  set: (text: string) => props.series.write(props.item.id, text),
+const planApproval = ref<InstanceType<typeof PlanApproval> | null>(null);
+const planAgent = computed(() =>
+  props.modal && props.item.detail?.type === 'plan' ? props.item.detail.agent : null,
+);
+const graphDrawn = ref(false);
+watchEffect(() => {
+  graphDrawn.value = planApproval.value?.drawn === true;
 });
+const position = computed(() => props.series.position());
+const early = computed(() => props.desk.state.early?.[`${props.session}/${props.item.id}`]);
+// An answer held until the plan's step changes are over.
+const holding = ref(false);
+// The item whose discussion was asked for.
+const opening = ref<string | null>(null);
+const doing = computed(() => {
+  if (early.value?.checking || early.value?.effect?.type === 'works')
+    return earlyWords(early.value);
+  if (holding.value) return 'Saving the step change first…';
+  return state.busy && opening.value === props.item.id ? 'Opening…' : null;
+});
+const locked = computed(
+  () => holding.value || state.busy || state.frozen !== null || early.value?.effect !== undefined,
+);
+const describedBy = computed(() =>
+  ['item-text', props.item.note && 'item-note', props.item.destination && 'item-destination']
+    .filter(Boolean)
+    .join(' '),
+);
+const written = computed({
+  get: () =>
+    walking.value
+      ? (props.series.freeOf(props.item.id)[questionIndex.value] ?? '')
+      : props.series.textOf(props.item.id),
+  set: (text: string) => {
+    if (walking.value) {
+      props.series.writeFree(props.item.id, questionIndex.value, text);
+      // The text is the answer: picks left beside it would win over it.
+      if (text.trim()) props.series.pickAnswer(props.item.id, questionIndex.value, []);
+    } else props.series.write(props.item.id, text);
+  },
+});
+const shownText = computed(() =>
+  walking.value && currentQuestion.value ? currentQuestion.value.text : held.value.text,
+);
 
 function fieldValue(ask: PendingOption['ask'][number]): string {
   const typed = props.series.fieldOf(props.item.id, asking.value!.id, ask.field);
@@ -91,8 +148,19 @@ const target = computed(() =>
 );
 const thread = computed(() => (target.value ? props.chat.thread(target.value) : null));
 const messages = computed<ViewItem[]>((before) =>
-  keepRows(thread.value ? workItems(thread.value.items) : [], before),
+  keepRows(thread.value ? workItems(withOutgoing(thread.value, thread.value.items)) : [], before),
 );
+// The message on its way, until the thread holds it.
+const saying = computed(() => {
+  const effect = early.value?.effect;
+  if (effect?.type !== 'value' || typeof effect.value !== 'string') return null;
+  const text = effect.value;
+  const said = messages.value.findLast((one) => one.kind === 'message' && one.role === 'user');
+  const held =
+    thread.value?.queued.some((one) => one.text === text) ||
+    (said?.kind === 'message' && said.text === text);
+  return held ? null : text;
+});
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => root.value);
 watch(
@@ -118,13 +186,57 @@ watch(
       if (!root.value?.contains(document.activeElement)) focus();
     }),
 );
+function highlightQuestion(): void {
+  if (!walking.value) return;
+  const at = questionIndex.value;
+  const free = props.series.freeOf(props.item.id)[at]?.trim();
+  const picked = props.series.picksOf(props.item.id)[at] ?? [];
+  onFree.value = rows.value.length === 0;
+  if (multi.value && (picked.length > 0 || free)) {
+    const next = rows.value.findIndex((row) => row.id === 'continue');
+    if (next >= 0) {
+      active.value = next;
+      return;
+    }
+  }
+  if (free) {
+    onFree.value = true;
+    return;
+  }
+  const chosen = rows.value.findIndex((row) => row.picked);
+  active.value = chosen >= 0 ? chosen : 0;
+}
 onMounted(() => {
-  if (!form.value) void nextTick(focus);
+  highlightQuestion();
+  void nextTick(focus);
 });
+watch(questionIndex, highlightQuestion);
 
 // Approving would freeze the plan without the edit.
 const waits = (option: PendingOption): boolean =>
   props.unsaved !== undefined && (option.role === 'act' || option.role === 'edit');
+
+function sendAnswers(): void {
+  const questionsAsked = props.item.question?.questions;
+  if (!questionsAsked) return;
+  const answers = permissionAnswers(
+    questionsAsked,
+    props.series.picksOf(props.item.id),
+    props.series.freeOf(props.item.id),
+  );
+  if (answers) void props.series.reply({ answers });
+}
+
+function advanceQuestion(): void {
+  if (questionIndex.value < questions.value.length - 1)
+    props.series.showQuestion(props.item.id, questionIndex.value + 1);
+  else sendAnswers();
+}
+
+function goBack(): void {
+  if (walking.value && questionIndex.value > 0)
+    props.series.showQuestion(props.item.id, questionIndex.value - 1);
+}
 
 function pick(index: number): void {
   const row = rows.value[index];
@@ -132,6 +244,25 @@ function pick(index: number): void {
   onFree.value = false;
   active.value = index;
   if (waits(row.option)) return;
+  if (walking.value && row.id === 'continue') return advanceQuestion();
+  if (walking.value && row.id.startsWith('q:')) {
+    const at = questionIndex.value;
+    const current = [...(props.series.picksOf(props.item.id)[at] ?? [])];
+    if (multi.value) {
+      props.series.pickAnswer(
+        props.item.id,
+        at,
+        current.includes(row.label)
+          ? current.filter((label) => label !== row.label)
+          : [...current, row.label],
+      );
+      props.series.writeFree(props.item.id, at, '');
+      return;
+    }
+    props.series.pickAnswer(props.item.id, at, [row.label]);
+    props.series.writeFree(props.item.id, at, '');
+    return advanceQuestion();
+  }
   if (row.option.role === 'edit') emit('edit', props.item);
   else if (row.option.ask.length > 0 || row.option.confirm) {
     asking.value = row.option;
@@ -139,21 +270,47 @@ function pick(index: number): void {
       const first = root.value?.querySelector<HTMLElement>('[data-ask]');
       (first?.querySelector<HTMLElement>('.cm-content') ?? first)?.focus();
     });
-  } else void props.series.reply({ option: row.id });
+  } else void answerOption(row.id);
+}
+
+async function answerOption(option: string, fields?: Record<string, string>): Promise<void> {
+  const send = (id: string): void => {
+    const discuss = props.item.options.find((each) => each.id === id)?.role === 'discuss';
+    opening.value = discuss && !props.item.thread ? props.item.id : null;
+    void props.series.reply({ option: id, ...(fields ? { fields } : {}) });
+  };
+  const changes = planApproval.value?.settled();
+  if (!changes) return send(option);
+  const item = props.item.id;
+  const at = props.item.options.findIndex((each) => each.id === option);
+  holding.value = true;
+  const taken = await changes;
+  // The list may name the plan's new version in the option.
+  await nextTick();
+  holding.value = false;
+  const now = props.item.id === item ? props.item.options[at] : undefined;
+  if (taken && root.value && now) send(now.id);
 }
 
 const asked = computed(() => asking.value?.ask.every((ask) => fieldValue(ask).trim()) ?? false);
 
 function sendAsked(): void {
   const option = asking.value;
-  if (!option || !asked.value || waits(option)) return;
+  if (!option || !asked.value || holding.value || waits(option)) return;
   const fields = Object.fromEntries(option.ask.map((ask) => [ask.field, fieldValue(ask).trim()]));
-  void props.series.reply({ option: option.id, fields });
+  void answerOption(option.id, fields);
 }
 
 function sendText(): void {
   const text = written.value.trim();
-  if (text) void props.series.reply({ text });
+  if (!text || holding.value) return;
+  if (walking.value) {
+    props.series.writeFree(props.item.id, questionIndex.value, text);
+    props.series.pickAnswer(props.item.id, questionIndex.value, []);
+    advanceQuestion();
+    return;
+  }
+  void props.series.reply({ text });
 }
 
 function back(): void {
@@ -161,7 +318,13 @@ function back(): void {
   void nextTick(() => (rows.value.length > 0 ? options.value?.focus() : focus()));
 }
 
+const askOptions = (choices: readonly string[]) => [
+  { value: '', label: 'Pick one', disabled: true },
+  ...choices.map((choice) => ({ value: choice, label: choice })),
+];
+
 // Past the options comes the free answer's row.
+
 function select(index: number): void {
   onFree.value = hasFree.value && index === rows.value.length;
   if (onFree.value) freeKey.value?.focus();
@@ -195,7 +358,7 @@ const below = ref(0);
 
 function measureChoices(): void {
   // The form scrolls its questions itself.
-  const list = choices.value?.querySelector('.questions') ?? choices.value;
+  const list = choices.value;
   if (!list) return;
   cut.value = list.scrollHeight > list.clientHeight + 1;
   const bottoms = [...list.querySelectorAll('li, fieldset')].map(
@@ -236,6 +399,7 @@ onBeforeUnmount(() => {
 function page(event: KeyboardEvent): void {
   const down = event.key === 'PageDown';
   if (!about.value || (!down && event.key !== 'PageUp')) return;
+  if ((event.target as Element).getAttribute('aria-expanded') === 'true') return;
   event.preventDefault();
   event.stopPropagation();
   const step = Math.max(about.value.clientHeight - 32, 32);
@@ -276,21 +440,21 @@ function keydown(event: KeyboardEvent): void {
     return;
   }
   if (event.altKey || event.isComposing) return;
+  const element = event.target as HTMLElement;
+  const inGraph = element.closest('[data-testid="plan-approval"]') !== null;
   if (key === 'Escape') {
     if (event.defaultPrevented) return;
     event.preventDefault();
     if (asking.value) back();
+    else if (inGraph) select(onFree.value ? rows.value.length : active.value);
     else props.series.leave();
     return;
   }
-  const element = event.target as HTMLElement;
+  if (inGraph) return;
   if (asking.value || isTextField(element)) return;
-  if (form.value) {
-    if (key.toLowerCase() === 'i' && !event.shiftKey) {
-      event.preventDefault();
-      entered = key;
-      questions.value?.write();
-    }
+  if (graphDrawn.value && key.toLowerCase() === 'g' && !event.shiftKey) {
+    event.preventDefault();
+    planApproval.value?.focus();
     return;
   }
   if (isTyping(element)) return;
@@ -303,11 +467,13 @@ function keydown(event: KeyboardEvent): void {
     option: element.closest('.options') !== null,
     free: hasFree.value,
     onFree: onFree.value,
+    back: walking.value && questionIndex.value > 0,
   });
   if (action === null) return;
   event.preventDefault();
   if (action === 'ignore') return;
-  if (action === 'write') {
+  if (action === 'back') goBack();
+  else if (action === 'write') {
     entered = key;
     write();
   } else if (action === 'choose') pick(active.value);
@@ -326,6 +492,7 @@ defineExpose({ focus });
   <section
     ref="root"
     class="dock"
+    :class="{ 'with-plan': planAgent }"
     tabindex="-1"
     :aria-label="item.title"
     :aria-describedby="describedBy"
@@ -346,8 +513,20 @@ defineExpose({ focus });
       >
     </header>
     <div ref="about" class="about" @scroll="measure">
+      <p v-if="walking && questions.length > 1" class="walk" data-testid="question-walk">
+        <button v-if="questionIndex > 0" type="button" data-testid="question-back" @click="goBack">
+          Back
+        </button>
+        <span data-testid="question-position"
+          >{{ questionIndex + 1 }} of {{ questions.length }}</span
+        >
+      </p>
+      <p v-if="walking && currentQuestion?.header" class="note" data-testid="question-header">
+        {{ currentQuestion.header }}
+      </p>
+      <p v-if="multi" class="note" data-testid="question-multi">More than one can be picked</p>
       <p id="item-text" class="text" data-testid="item-text">
-        <template v-for="(part, index) in lineParts(held.text)" :key="index"
+        <template v-for="(part, index) in lineParts(shownText)" :key="index"
           ><code v-if="part.code">{{ part.text }}</code
           ><template v-else>{{ part.text }}</template></template
         >
@@ -356,6 +535,17 @@ defineExpose({ focus });
         {{ visible(item.note) }}
       </p>
       <pre v-if="held.raw" data-testid="item-raw">{{ held.raw }}</pre>
+      <div v-if="planAgent && modal" class="plan-slot">
+        <PlanApproval
+          ref="planApproval"
+          :desk="desk"
+          :modal="modal"
+          :session="session"
+          :agent="planAgent"
+          :version="item.version"
+          :unsaved="unsaved"
+        />
+      </div>
 
       <div v-if="target && thread" class="thread" data-testid="item-thread">
         <ol role="log" aria-live="polite">
@@ -365,9 +555,10 @@ defineExpose({ focus });
             :item="message"
             :waiting="() => false"
           />
+          <li v-if="saying" class="saying" data-testid="item-saying">{{ saying }}</li>
         </ol>
         <QueuedMessages
-          :messages="thread.queued"
+          :messages="queueOf(thread)"
           :name="item.agent!"
           @withdraw="(id) => chat.withdraw(target!, id)"
         />
@@ -386,40 +577,35 @@ defineExpose({ focus });
       </div>
     </div>
 
-    <p v-if="overflows" class="hint more" :class="{ end: atEnd }" data-testid="item-more">
+    <Destination
+      v-if="item.destination"
+      id="item-destination"
+      :destination="item.destination"
+      data-testid="item-destination"
+    />
+
+    <p
+      v-if="overflows && !planAgent"
+      class="hint more"
+      :class="{ end: atEnd }"
+      data-testid="item-more"
+    >
       PgDn for more
     </p>
     <div ref="choices" class="choices" @scroll.capture="measureChoices">
-      <QuestionForm
-        v-if="form"
-        ref="questions"
-        :questions="item.question!.questions"
-        :options="item.options.filter((option) => option.role !== 'act')"
-        :disabled="locked"
-        :picks="series.picksOf(item.id)"
-        :free="series.freeOf(item.id)"
-        @toggle="(question, labels) => series.pickAnswer(item.id, question, labels)"
-        @write="(question, text) => series.writeFree(item.id, question, text)"
-        @answer="(answers) => series.reply({ answers })"
-        @pick="(option) => series.reply({ option })"
-      />
-      <form v-else-if="asking" class="ask" data-testid="item-ask" @submit.prevent="sendAsked">
+      <form v-if="asking" class="ask" data-testid="item-ask" @submit.prevent="sendAsked">
         <p>{{ asking.label }}</p>
         <p v-if="asking.confirm" data-testid="item-confirm">{{ asking.confirm }}</p>
         <label v-for="ask in asking.ask" :key="ask.field">
           <span>{{ ask.label }}</span>
-          <select
+          <Select
             v-if="ask.choices"
             :value="fieldValue(ask)"
-            @change="writeField(ask.field, ($event.target as HTMLSelectElement).value)"
+            :options="askOptions(ask.choices)"
+            @change="writeField(ask.field, $event)"
             data-ask
             :data-testid="`ask-${ask.field}`"
-          >
-            <option value="" disabled>Pick one</option>
-            <option v-for="choice in ask.choices" :key="choice" :value="choice">
-              {{ choice }}
-            </option>
-          </select>
+          />
           <div v-else data-ask>
             <TextEditor
               :model-value="fieldValue(ask)"
@@ -457,7 +643,7 @@ defineExpose({ focus });
     </div>
 
     <p v-if="cut" class="hint more" :class="{ end: below === 0 }" data-testid="item-below">
-      {{ form ? 'More below' : `${below} more · ↓` }}
+      {{ `${below} more · ↓` }}
     </p>
 
     <div
@@ -475,7 +661,7 @@ defineExpose({ focus });
         data-testid="item-free"
         :tabindex="onFree ? 0 : -1"
         :aria-current="onFree ? 'true' : undefined"
-        :aria-label="`Write: ${item.freeText}`"
+        :aria-label="`Write: ${item.freeText ?? 'Your own answer'}`"
         aria-keyshortcuts="i"
       >
         i
@@ -484,7 +670,7 @@ defineExpose({ focus });
         ref="field"
         v-model="written"
         :rows="1"
-        :label="item.freeText!"
+        :label="item.freeText ?? 'Your own answer'"
         placeholder="or type your answer"
         testid="item-text-field"
         plain
@@ -498,6 +684,7 @@ defineExpose({ focus });
       Unsaved edit of this plan<template v-if="unsaved === 'elsewhere'"> in another window</template
       >: approving waits until it is saved or discarded · Ctrl+O
     </p>
+    <p v-if="doing" class="stale" role="status" data-testid="item-doing">{{ doing }}</p>
     <p v-if="state.error" class="error" role="alert" data-testid="item-error">{{ state.error }}</p>
     <p v-if="state.frozen" class="stale" role="alert" data-testid="item-stale">
       {{ state.frozen === 'gone' ? GONE_NOTICE : CHANGED_NOTICE }}
@@ -507,14 +694,13 @@ defineExpose({ focus });
     </p>
     <p class="hint" data-testid="item-hint">
       <template v-if="asking">Enter to send ·</template>
-      <template v-else-if="form">
-        <template v-if="writing">Enter to answer ·</template>
-        <template v-else>Space to select · Enter to answer · i to write ·</template>
-      </template>
       <template v-else-if="writing">Enter to send · Shift+Enter for a new line ·</template>
       <template v-else-if="onFree">Enter to write ·</template>
+      <template v-else-if="multi">Enter to pick · i to write ·</template>
       <template v-else-if="hasFree">Enter to select · i to write ·</template>
       <template v-else-if="item.options.length > 0">Enter to select ·</template>
+      <template v-if="graphDrawn">{{ ' ' }}G for the graph ·</template>
+      <template v-if="walking && questionIndex > 0 && !writing">Backspace to go back ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
         {{ ' ' }}
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">
@@ -561,6 +747,37 @@ defineExpose({ focus });
   flex: 0 100 auto;
   min-height: 1.7rem;
 }
+.dock.with-plan {
+  flex: 1 1 auto;
+  max-height: 100%;
+  gap: 6px;
+  padding: 10px 14px 8px;
+}
+.dock.with-plan .about {
+  flex: 1 1 auto;
+  min-height: 11rem;
+  overflow: hidden;
+  gap: 4px;
+}
+.dock.with-plan .note {
+  max-height: 2.8em;
+  overflow-y: auto;
+}
+.dock.with-plan .plan-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.dock.with-plan .choices {
+  min-height: 5.5rem;
+}
+.dock.with-plan .hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .choices {
   flex: 0 1 auto;
   min-height: 7rem;
@@ -568,10 +785,6 @@ defineExpose({ focus });
 .about > *,
 .choices > * {
   flex: none;
-}
-/* The form scrolls its questions itself, so that its buttons always show. */
-.choices > form:not(.ask) {
-  flex: 0 1 auto;
 }
 .dock:focus {
   outline: none;
@@ -593,6 +806,19 @@ header {
 }
 .position {
   white-space: nowrap;
+}
+.walk {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+.walk button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
 }
 p {
   margin: 0;
@@ -647,13 +873,19 @@ pre {
   flex-direction: column;
   gap: 8px;
 }
+.saying {
+  align-self: flex-end;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .ask,
 .ask label {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.ask select {
+.ask .select {
   padding: 4px 8px;
 }
 .buttons {

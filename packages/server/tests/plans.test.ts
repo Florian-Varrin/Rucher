@@ -485,6 +485,25 @@ test('plan.save and plan.show give the errors of a steps block with their line',
 const stepsPlan = (run: string) =>
   `## Plan\n\n\`\`\`yaml\nsteps:\n  - id: s1\n    title: Add a ttl   # keep\n    kind: implement${run}\n    brief: { goal: g, why: w, done: d }\n\`\`\`\n`;
 
+test('a change on an older version is given back with its loads in words too', async () => {
+  const { client, id, launch, handIn } = await boot();
+  await launch('ttl', 'plan');
+  await handIn('ttl', stepsPlan('\n    level: 3'));
+  const set = () =>
+    client.request('plan.setStep', {
+      session: id,
+      agent: 'ttl',
+      step: 's1',
+      base: 1,
+      field: 'harness',
+      value: 'claude-code',
+    });
+  await expect.poll(() => set().catch(() => undefined)).toEqual({ version: 2 });
+  await expect(set()).rejects.toMatchObject({
+    data: { code: 'PLAN_CHANGED', yours: expect.stringContaining('load: heavy') },
+  });
+});
+
 test('a step is changed from its choices, never over a newer version nor once approved', async () => {
   const { client, id, launch, handIn, show, saveWhenIdle } = await boot();
   await launch('ttl', 'plan');

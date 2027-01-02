@@ -9,6 +9,8 @@ import {
   getAgent,
   getAgentById,
   mainTargetRange,
+  requireJob,
+  type ProviderData,
   JOB_TARGET,
   agentTarget,
   promotionOf,
@@ -16,6 +18,9 @@ import {
   isVerify,
   listAgents,
   listJobSteps,
+  formerStepAgents,
+  listCommandsOnCode,
+  stepOfAgent,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -28,6 +33,10 @@ import { builtInKind } from '@rucher/config';
 import type { SpecRefLookup } from './specs.ts';
 import {
   agentTag,
+  ALREADY_RUN_TITLE,
+  alreadyRunText,
+  EARLIER_CHECKS_TITLE,
+  earlierChecksText,
   baseCommitOf,
   BRIEF_WRITING_RULE,
   type PromotedReport,
@@ -51,7 +60,9 @@ export type BriefPartType =
   | 'reference'
   | 'deliverable'
   | 'for_main'
-  | 'findings';
+  | 'findings'
+  | 'already_run'
+  | 'earlier_checks';
 
 // Reading a file costs a turn, dearer than a thousand pasted tokens; the total keeps a brief well under
 // what a harness takes in one tool result.
@@ -172,11 +183,14 @@ export function targetText(
   session: string,
   target: string,
   written?: string,
+  // The job's, when it has a destination.
+  delivery?: { workspace: BriefHost['workspace'] | undefined; aim: ProviderData },
 ): string | undefined {
   if (target === JOB_TARGET) return written;
   const range = mainTargetRange(target);
   if (range && written) return written;
   if (range !== undefined) {
+    if (delivery) return WORKSPACE_PROVIDER.aimTarget(delivery.workspace, delivery.aim, range);
     return range
       ? `target main, commits ${range}`
       : 'target main, the uncommitted changes of the main repo';
@@ -297,7 +311,13 @@ function findingsPart(
   // Promoted to fix them, a review no longer targets what it reviewed.
   const reviewed = review.target ?? promotionOf(ctx, review.id)?.formerTarget;
   const target = reviewed
-    ? targetText(ctx, review.session, reviewed, writtenTarget(host, review.id))
+    ? targetText(
+        ctx,
+        review.session,
+        reviewed,
+        writtenTarget(host, review.id),
+        deliveryOf(ctx, review, host),
+      )
     : undefined;
   const lines = [`From review ${review.name} of ${reviewed ?? 'its target'}.`];
   if (target) lines.push(target);
@@ -332,6 +352,55 @@ function sentBackParts(ctx: Ctx, agent: Agent): BriefPart[] {
         },
       ];
     });
+}
+
+function alreadyRunParts(ctx: Ctx, agent: Agent): BriefPart[] {
+  const commands = [...new Set(WORKSPACE_PROVIDER.baseCodes(agent))]
+    .flatMap((code) => listCommandsOnCode(ctx, code))
+    // Without a return code it was stopped: neither passed nor failed.
+    .flatMap(({ command, folder, exitCode, agent: id, agentName, endedAt }) => {
+      if (exitCode === null || endedAt === null) return [];
+      const ran = id === null ? undefined : getAgentById(ctx, id);
+      const place = folder && ran ? WORKSPACE_PROVIDER.pathInSpace(ran, folder) : folder;
+      return [{ command, folder: place, passed: exitCode === 0, agent: agentName, endedAt }];
+    });
+  if (!commands.length) return [];
+  return [{ type: 'already_run', title: ALREADY_RUN_TITLE, text: alreadyRunText(commands) }];
+}
+
+// Of the latest of these verifies that found something, and only when that narrows the check: it
+// sent work back and nothing of it is still unsettled.
+function fixedSinceCheck(ctx: Ctx, checks: readonly Agent[]) {
+  const last = checks
+    .map(({ id, name }) => ({ agent: name, findings: findingsOf(ctx, id) }))
+    .findLast((one) => one.findings.length);
+  if (!last?.findings.some((one) => one.deliveredAt)) return undefined;
+  const { agent, findings } = last;
+  if (!findings.every(({ decision }) => decision === 'fixed' || decision === 'ignored')) {
+    return undefined;
+  }
+  const fixed = findings.filter((one) => one.decision === 'fixed');
+  return fixed.length ? { agent, findings: findingLines(fixed) } : undefined;
+}
+
+function earlierChecksParts(ctx: Ctx, agent: Agent): BriefPart[] {
+  const { job, session } = agent;
+  if (job === null) return [];
+  const earlier = listAgents(ctx, session, { includeClosed: true })
+    .filter((other) => other.job === job && other.id < agent.id && isVerify(other))
+    .toSorted((a, b) => a.id - b.id);
+  const reports = earlier.flatMap(({ name, reportPath }) =>
+    reportPath && exists(reportPath) ? [{ agent: name, path: reportPath }] : [],
+  );
+  const step = stepOfAgent(ctx, agent.id)?.step.id;
+  const former = new Set(step === undefined ? [] : formerStepAgents(ctx, session, job, step));
+  const fixed = fixedSinceCheck(
+    ctx,
+    earlier.filter((other) => former.has(other.id)),
+  );
+  if (!reports.length && !fixed) return [];
+  const text = earlierChecksText(reports, fixed);
+  return [{ type: 'earlier_checks', title: EARLIER_CHECKS_TITLE, text }];
 }
 
 interface Excerpt {
@@ -507,6 +576,11 @@ function writtenTarget(host: BriefHost | undefined, agentId: number): string | u
   return host?.workspace ? reviewTargetText(host.workspace, agentId) : undefined;
 }
 
+function deliveryOf(ctx: Ctx, agent: Agent, host: BriefHost | undefined) {
+  const job = agent.job === null ? undefined : requireJob(ctx, agent.session, agent.job);
+  return job?.destination ? { workspace: host?.workspace, aim: job.destination } : undefined;
+}
+
 export function buildBrief(
   ctx: Ctx,
   agentId: number,
@@ -522,12 +596,18 @@ export function buildBrief(
     WORKSPACE_PROVIDER.atBase(agent) && 'the worktree is on its base commit: nothing to reset',
     agent.sandbox && `sandbox: ${agent.sandbox}`,
   ].filter(Boolean);
+  const destination = deliveryOf(ctx, agent, host)?.aim;
+  if (destination) {
+    const { workspace } = host ?? {};
+    workplace.push(WORKSPACE_PROVIDER.aimNote(workspace, destination, agent.isolatedSpace));
+  }
   if (workplace.length) {
     parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
   }
   if (agent.target) {
     const written = writtenTarget(host, agent.id);
-    const text = targetText(ctx, agent.session, agent.target, written);
+    const delivery = deliveryOf(ctx, agent, host);
+    const text = targetText(ctx, agent.session, agent.target, written, delivery);
     parts.push(
       text
         ? { type: 'target', title: `Target ${agent.target}`, text }
@@ -547,6 +627,9 @@ export function buildBrief(
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment, host));
   }
   parts.push(...sentBackParts(ctx, agent));
+  if (isVerify(agent)) {
+    parts.push(...alreadyRunParts(ctx, agent), ...earlierChecksParts(ctx, agent));
+  }
   return {
     agentId: agent.id,
     name: agent.name,

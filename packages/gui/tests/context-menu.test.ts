@@ -223,7 +223,7 @@ test('Pin brings a past session to the top of the list, and Unpin lets it go', a
   await unfold();
   await rightClick(row('old-search'));
   await pick('pin');
-  await until(() => session('old-search').pinned === true);
+  await until(() => session('old-search').age === 'recent');
   await nextTick();
   expect(element.querySelector('[data-testid^="tree-session-"]')).toBe(row('old-search'));
   expect(row('old-search').querySelector('[data-testid="tree-pinned"]')).not.toBeNull();
@@ -234,6 +234,19 @@ test('Pin brings a past session to the top of the list, and Unpin lets it go', a
   await until(() => session('old-search').pinned === false);
   await nextTick();
   expect(element.querySelector('[data-testid="tree-pinned"]')).toBeNull();
+});
+
+test('the reason of a refused gesture leaves with the next one', async () => {
+  const { desk, session, row } = await app();
+  await unfold();
+  vi.spyOn(desk, 'pinSession').mockRejectedValueOnce(new Error('Refused'));
+  await rightClick(row('old-search'));
+  await pick('pin');
+  await until(() => desk.state.error === 'Refused');
+  await rightClick(row('old-search'));
+  await pick('pin');
+  await until(() => session('old-search').pinned);
+  expect(desk.state.error).toBeNull();
 });
 
 test('Hide shows the row above on screen, pinned sessions first', async () => {

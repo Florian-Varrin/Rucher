@@ -56,6 +56,15 @@ function inheritedView(row: SettingRow, workspace: boolean, typed: string | null
   };
 }
 
+function moveRoom(row: SettingRow): void {
+  const room = row.room;
+  if (!room) return;
+  room.custom = typeof row.value === 'string';
+  const percent = room.custom ? Number.parseInt(String(row.value), 10) : 100;
+  const choice = room.choices.find((one) => one.percent === percent);
+  if (choice) Object.assign(room, { current: { ...choice, note: null }, position: percent });
+}
+
 export function createSettingsMock() {
   const global = clone(settingsListGlobal.response.result as Page);
   const pages = new Map<string, Page>([['shop', workspacePage('shop')]]);
@@ -157,6 +166,7 @@ export function createSettingsMock() {
         setting.source = { level: workspace ? 'workspace' : 'global', origin: 'key' };
         setting.sourceText = 'Set here.';
         setting.reset = workspace ? 'Use the inherited value' : 'Back to default';
+        moveRoom(setting);
         return write(
           setting,
           workspace ? 'Saved to workspace.json.' : 'Saved to config.json.',
@@ -170,6 +180,7 @@ export function createSettingsMock() {
         const view =
           resets.get(id)?.get(setting.key) ?? inheritedView(setting, workspace, setting.typed);
         Object.assign(setting, clone(view));
+        moveRoom(setting);
         return write(setting, workspace ? 'Using the inherited value.' : 'Back to default.', token);
       }
       case 'settings.undo': {

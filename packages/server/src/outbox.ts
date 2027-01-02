@@ -63,7 +63,7 @@ export class Outbox {
     messageId: string,
     unread: boolean,
   ) => void;
-  private readonly keeps: (session: string) => boolean;
+  private readonly keeps: (session: string, agent?: string, messageId?: string) => boolean;
 
   constructor(
     emit: Emit,
@@ -75,8 +75,8 @@ export class Outbox {
       unsent?: (conversation: Conversation, messageId: string) => void;
       // Read or withdrawn; `unread` when it was to reach the model and did not.
       settled?: (conversation: Conversation, messageId: string, unread: boolean) => void;
-      // What the session's agents hold is sent again later: none is told as not read.
-      keeps?: (session: string) => boolean;
+      // What the agent holds is sent again later: none of it is told as not read.
+      keeps?: (session: string, agent?: string, messageId?: string) => boolean;
     } = {},
   ) {
     this.emit = emit;
@@ -113,7 +113,12 @@ export class Outbox {
   }
 
   private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
-    if (reason !== 'withdrawn' && item.agent !== undefined && this.keeps(item.session)) return;
+    if (
+      reason !== 'withdrawn' &&
+      item.agent !== undefined &&
+      this.keeps(item.session, item.agent, item.messageId)
+    )
+      return;
     this.settled(item, item.messageId, reason !== 'withdrawn');
     this.unsent(item, item.messageId);
     if (item.silent) return;
@@ -210,6 +215,17 @@ export class Outbox {
       ...imagesOf(message),
       state: 'queued',
     });
+  }
+
+  /** One of the server's own sent behind a compaction waits, though its runner was idle. */
+  holdBack(conversation: Conversation, messageId: string): void {
+    const item = this.of(conversation).find((held) => held.messageId === messageId);
+    if (item?.silent) item.shown = false;
+  }
+
+  /** Dropped without a word: it is sent again. */
+  discard(conversation: Conversation, messageId: string): void {
+    this.take(conversation, messageId);
   }
 
   read(conversation: Conversation, messageId: string, before?: string): void {

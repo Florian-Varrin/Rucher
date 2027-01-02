@@ -4,14 +4,14 @@ import { expect, test } from 'vite-plus/test';
 import { owner, setup, start, until } from './run-helpers.ts';
 
 test('the command waits for its points, then runs as if alone: input, outputs, folder, code', async () => {
-  const { env, room, server, journal, ended, tracked, home } = setup({ free: false });
+  const { env, room, server, journal, ended, tracked, home, tested } = setup({ free: false });
   const started = { ...env, ...server.open(owner).env };
   const script =
     'cat; pwd; echo problem >&2; echo "$RUCHER_COMMAND_MARK"; until [ -e "$1" ]; do sleep 0.02; done; exit 7';
   const go = join(home, 'go');
   const run = start(['run', '--', 'sh', '-c', script, '--help', go], started, { cwd: home });
   run.child.stdin.end('typed\n');
-  await until(() => run.said.err.includes('waiting for 4 points: the room is full'), 'the wait');
+  await until(() => run.said.err.includes('waiting for room: the room is full'), 'the wait');
   expect(run.said.out).toBe('');
   expect(server.busy(owner)).toBe(true);
   const [ticket] = room.asked;
@@ -31,6 +31,8 @@ test('the command waits for its points, then runs as if alone: input, outputs, f
     'end 1 7',
   ]);
   expect(ended).toMatchObject([{ owner, exitCode: 7 }]);
+  // At its start and at its end, from where it runs.
+  expect(tested).toEqual([home, home]);
   expect(server.busy(owner)).toBe(false);
 });
 

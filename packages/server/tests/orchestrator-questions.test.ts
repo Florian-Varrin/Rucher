@@ -297,8 +297,8 @@ test('room that frees up is the orchestrator’s to give', async () => {
       .sent(s.lead().name)
       .filter((text) => text.startsWith('<rucher-wake') && text.includes('"pick"'));
   await expect.poll(() => questions().length, soon).toBe(1);
-  expect(questions()[0]).toContain('- bravo: 2 points');
-  expect(questions()[0]).toContain('- charlie: 2 points');
+  expect(questions()[0]).toContain('- bravo: 100% of the machine');
+  expect(questions()[0]).toContain('- charlie: 100% of the machine');
   expect((await s.pending()).filter((item) => item.agent === s.lead().name)).toEqual([]);
   const answer = await s.call('agent_update', { name: s.lead().name, pick: ['charlie'] });
   expect(answer).toContain('Noted');

@@ -47,6 +47,7 @@ import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
 import type { ServerGesture } from './next.ts';
 import { jobLeader, startLeader } from '../orchestrator.ts';
+import { computedLimit } from '@rucher/config';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -85,7 +86,7 @@ import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
 import { heldVerifies } from '../verify-rounds.ts';
 import type { TriageInput } from './findings.ts';
-import type { NextPick } from './next.ts';
+import { destinationMoved, type NextPick } from './next.ts';
 import { refuseWithoutRepo } from '../no-repo.ts';
 import { turnFailure } from '../turn-failure.ts';
 
@@ -531,10 +532,14 @@ function splitReply({ carnet, session, host, chosen }: Call, agent: Agent): Done
   };
 }
 
+const approvedVersion = (option: string) => Number(option.slice(option.lastIndexOf(':') + 1));
+
+const promotedKind = (option: string) => /^next:promote:([^:]+)/.exec(option)?.[1];
+
 // The server's own gesture: nothing is sent to the agent nor to the session.
 function approveReply(call: Call, agent: Agent, option: string): Done {
   const { carnet, session, host } = call;
-  const version = Number(option.slice(APPROVE_OPTION.length));
+  const version = approvedVersion(option);
   const approval = carnet.plans.approve(session, agent.name, version, host);
   const notes = [
     ...approval.loops.map(loopLimitLine),
@@ -785,7 +790,10 @@ function limitReply({ carnet, item, chosen }: Call): Done {
 
 function raiseReply({ carnet, item, chosen }: Call): Done {
   const accepted = chosen!.id === RAISE_OPTION.accept;
-  if (accepted) raisePoints(carnet.env, carnet.raiseProposals.last()!);
+  if (accepted) {
+    const computed = computedLimit(carnet.machineSize());
+    raisePoints(carnet.env, carnet.raiseProposals.last()!, computed);
+  }
   carnet.raiseProposals.answer(Number(item.id.split(':')[1]), accepted ? 'accepted' : 'refused');
   return { line: { to: toServer, text: chosen!.label } };
 }
@@ -835,16 +843,25 @@ export function reply(
   if (input.option !== undefined && !chosen) {
     const approves = input.option.startsWith(APPROVE_OPTION);
     // Approved at the version it shows, the plan has nothing left to approve.
-    if (approves && item.version !== undefined && input.option !== APPROVE_OPTION + item.version) {
-      throw new RucherError(
-        'PLAN_CHANGED',
-        `The plan changed: it is now at version ${item.version}`,
-      );
+    if (approves && item.version !== undefined) {
+      if (approvedVersion(input.option) !== item.version) {
+        throw new RucherError(
+          'PLAN_CHANGED',
+          `The plan changed: it is now at version ${item.version}`,
+        );
+      }
+      if (item.options.some((entry) => entry.id.startsWith(APPROVE_OPTION))) {
+        throw destinationMoved();
+      }
+    }
+    const kind = promotedKind(input.option);
+    if (kind && item.options.some((entry) => promotedKind(entry.id) === kind)) {
+      throw destinationMoved();
     }
     throw refuse(`option ${input.option}`);
   }
   if (chosen?.unavailable) {
-    const kind = /^next:promote:(.+)$/.exec(chosen.id)?.[1];
+    const kind = promotedKind(chosen.id);
     if (kind) refuseWithoutRepo(carnet, carnet.kindDefinition(kind));
     throw refuse(chosen.label);
   }

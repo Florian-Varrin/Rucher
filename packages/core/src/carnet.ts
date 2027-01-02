@@ -9,6 +9,8 @@ import {
   RucherError,
   type AgentStopKind,
   type Handover,
+  type SpecHolder,
+  type DestinationInput,
 } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -59,6 +61,7 @@ import {
   dropRaiseProposal,
   dropTokenLimit,
   lastRaiseProposal,
+  noteMachineLimit,
   type RaiseAnswer,
   setRaiseSessions,
   type SpareWaitInput,
@@ -74,6 +77,7 @@ import {
   endLoadWait,
   type HeavyCommandEnd,
   type HeavyCommandInput,
+  listCommandsOnCode,
   listHeavyCommands,
   listLoadWaits,
   heatedTotal,
@@ -88,6 +92,7 @@ import {
   openLoadWaits,
   type PointsChangeInput,
   purgeLoadJournal,
+  setHeavyCommandCode,
   startHeavyCommand,
   startLoadWait,
   listRoomEntries,
@@ -127,7 +132,7 @@ import {
 } from '@rucher/carnet';
 import { type SchedulerHost, startPlanStep } from './actions/plan-step.ts';
 import type { KindDefinition } from '@rucher/protocol';
-import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { type KindRegistry, loadKinds, type MachineSize, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
 import { endJob, type JobEndInput } from './job-end.ts';
 import { resolvedConfig } from './config.ts';
@@ -215,9 +220,11 @@ import {
   showSpecEntry,
   attachWorkspaceSpecFolder,
   detachWorkspaceSpecFolder,
+  undetachSpecFolder,
   specPanel,
   readSpecPart,
   readSpecPiece,
+  searchSpecs,
   readSpecs,
   specChanges,
   specFolders,
@@ -234,6 +241,15 @@ import {
   specReadNews,
 } from './specs.ts';
 import { acceptSpecIndex, specPending, type SpecAccepted, type SpecPending } from './spec-job.ts';
+import {
+  forgetSpec,
+  reattachSpec,
+  refuseLosingSpec,
+  restoreSpec,
+  specGroups,
+  specSummary,
+  specWouldKeep,
+} from './spec-groups.ts';
 import { specMap } from './spec-map.ts';
 import type { SpecRefs } from './brief.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -241,7 +257,14 @@ import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
-import { databasePath, processAlive, rm, rucherPaths } from '@rucher/system';
+import {
+  databasePath,
+  machineSize,
+  processAlive,
+  rm,
+  rucherPaths,
+  processMatches,
+} from '@rucher/system';
 import { openCarnetFile } from './carnet-file.ts';
 import {
   type EventType,
@@ -342,6 +365,8 @@ import {
   requeueFirst,
   requireJob,
   reopenJob,
+  jobDestinations,
+  releaseDeadApplyLocks,
   savePlanVersion,
   setMainContextText,
   type UpdateReplyLineInput,
@@ -393,7 +418,7 @@ import {
 } from './plans.ts';
 import type { StepLiveHost } from './plan-live.ts';
 import type { StepRunHost } from './step-run.ts';
-import { type JobStartRequest, startJob } from './job-start.ts';
+import { type JobStartRequest, setJobDestination, startJob } from './job-start.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -556,7 +581,7 @@ import { decideAndClose, type DecideResult, type TriageInput } from './actions/f
 import { consumeFixProposals, dismissReplacedFixes } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
-import { taskBriefOf } from './task-brief.ts';
+import { refsOfJobStep, taskBriefOf } from './task-brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -592,6 +617,8 @@ const DETACHED_CAUSE = 'its session was detached';
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  // Absent, or giving nothing, the computer's own.
+  machineSize?: (() => MachineSize | undefined) | undefined;
 }
 
 export interface ClosedAgent extends Agent {
@@ -601,6 +628,7 @@ export interface ClosedAgent extends Agent {
 export class Carnet {
   readonly db: DatabaseSync;
   readonly env: NodeJS.ProcessEnv;
+  readonly machineSize: () => MachineSize;
   private readonly ctx: Ctx;
 
   constructor(
@@ -610,6 +638,7 @@ export class Carnet {
   ) {
     this.db = db;
     this.env = options.env ?? process.env;
+    this.machineSize = () => options.machineSize?.() ?? machineSize();
     this.ctx = {
       db,
       now: options.now ?? (() => new Date()),
@@ -744,6 +773,7 @@ export class Carnet {
     list: (job: number) => listJobSteps(this.ctx, job),
     planJobs: (session: string) => listPlanJobs(this.ctx, session),
     frozen: (job: number) => listFrozenSteps(this.ctx, job),
+    refs: (job: number, id: string) => refsOfJobStep(this.ctx, job, id),
     planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
     approvedWork: (agentId: number) => hasApprovedWork(this.ctx, agentId),
     held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
@@ -827,6 +857,7 @@ export class Carnet {
 
   readonly raiseProposals = {
     last: () => lastRaiseProposal(this.ctx),
+    noteLimit: (points: number) => noteMachineLimit(this.ctx, points),
     add: (proposal: Parameters<typeof addRaiseProposal>[1]) =>
       this.write(() => addRaiseProposal(this.ctx, proposal)),
     askIn: (id: number, sessions: readonly string[]) =>
@@ -858,7 +889,10 @@ export class Carnet {
     startCommand: (id: number) => this.write(() => startHeavyCommand(this.ctx, id)),
     endCommand: (id: number, end: HeavyCommandEnd) =>
       this.write(() => endHeavyCommand(this.ctx, id, end)),
+    setCommandCode: (id: number, code: string) =>
+      this.write(() => setHeavyCommandCode(this.ctx, id, code)),
     commands: (period?: LoadPeriod) => listHeavyCommands(this.ctx, period),
+    commandsOnCode: (code: string) => listCommandsOnCode(this.ctx, code),
     openCommands: () => openHeavyCommands(this.ctx),
     addSpareWaits: (waits: readonly SpareWaitInput[]) =>
       this.write(() => addSpareWaits(this.ctx, waits)),
@@ -887,6 +921,8 @@ export class Carnet {
       this.write(() => noteHandover(this.ctx, session, id, handover)),
     start: (session: string, request: JobStartRequest) =>
       this.write(() => startJob(this, session, request)),
+    setDestination: (session: string, id: number, destination: DestinationInput | undefined) =>
+      this.write(() => setJobDestination(this, session, id, destination)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
     move: (session: string, move: JobMove) => this.write(() => logJobMove(this.ctx, session, move)),
     moves: (session: string) => listJobMoves(this.ctx, session),
@@ -915,6 +951,7 @@ export class Carnet {
       }),
     reopen: (session: string, id: number) => this.write(() => reopenJob(this.ctx, session, id)),
     list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
+    destinations: () => jobDestinations(this.ctx),
   };
 
   // What waits to be read by a session.
@@ -995,6 +1032,10 @@ export class Carnet {
       this.write(() => markApplyWriting(this.ctx, ...args)),
     leave: (...args: Rest<typeof leaveApplyLocks>) =>
       this.write(() => leaveApplyLocks(this.ctx, ...args)),
+    releaseDead: () =>
+      this.write(() =>
+        releaseDeadApplyLocks(this.ctx, ({ processId, start }) => processMatches(processId, start)),
+      ),
     release: (...args: Rest<typeof releaseApplyLocks>) =>
       this.write(() => releaseApplyLocks(this.ctx, ...args)),
     record: (...args: Rest<typeof recordApplyRepo>) =>
@@ -1372,8 +1413,8 @@ export class Carnet {
         return agent;
       }),
     // A kind or a chain's step, checked (run settings, isolated space, mission) then started.
-    create: (session: string, input: CreateAgentInput): CreateResult =>
-      this.write(() => create(this, session, parseAction('agent.create', input))),
+    create: (session: string, input: CreateAgentInput, byLead = false): CreateResult =>
+      this.write(() => create(this, session, parseAction('agent.create', input), byLead)),
     setHarnessRef: (id: number, harnessRef: string | null) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setProviderData: (id: number, data: ProviderData) =>
@@ -1794,8 +1835,13 @@ export class Carnet {
     // With an agent, the folder is that open agent's own.
     add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
       attachSpecFolder(this.specOwner(session, input.agent), input),
-    remove: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
-      this.write(() => detachSpecFolder(this.specOwner(session, input.agent), input)),
+    remove: (
+      session: string,
+      input: SpecFolderInput & { agent?: string | undefined; record?: boolean | undefined },
+    ) =>
+      this.write(() =>
+        detachSpecFolder(this.specOwner(session, input.agent), input, { record: input.record }),
+      ),
     folders: (session: string, options: { agent?: string | undefined } = {}) =>
       specFolders(this.specOwner(session, options.agent)),
     read: (session: string, options: { agent?: string | undefined } = {}) =>
@@ -1810,6 +1856,11 @@ export class Carnet {
       ref: string,
       options: Parameters<typeof readSpecPart>[2] & { agent?: string | undefined },
     ) => readSpecPart(this.specOwner(session, options.agent), ref, options),
+    search: (
+      session: string,
+      query: string,
+      options: Parameters<typeof searchSpecs>[2] & { agent?: string | undefined } = {},
+    ) => searchSpecs(this.specOwner(session, options.agent), query, options),
     changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
       specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>
@@ -1828,12 +1879,40 @@ export class Carnet {
       openSpecs(this.specOwner(session, options.agent)),
     attachToWorkspace: (input: Parameters<typeof attachWorkspaceSpecFolder>[1]) =>
       attachWorkspaceSpecFolder(this.specOwner(''), input),
-    detachFromWorkspace: (input: Parameters<typeof detachWorkspaceSpecFolder>[1]) =>
-      detachWorkspaceSpecFolder(this.specOwner(''), input),
+    detachFromWorkspace: (
+      input: Parameters<typeof detachWorkspaceSpecFolder>[1] & { record?: boolean | undefined },
+    ) => detachWorkspaceSpecFolder(this.specOwner(''), input, { record: input.record }),
+    undetach: ({ level, session = '', agent }: SpecHolder, input: SpecFolderInput) =>
+      undetachSpecFolder(this.specOwner(session, agent), input, level),
     // Every folder of the workspace and of these sessions, for the user.
     panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
     show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>
       showSpecEntry(this.specOwner(''), sessions, asked),
+    groups: (
+      sessions: readonly string[],
+      session?: string,
+      panel?: Parameters<typeof specGroups>[2],
+    ) => specGroups(this.specOwner(''), { sessions, session }, panel),
+    summary: (sessions: readonly string[], session?: string) =>
+      specSummary(this.specOwner(''), sessions, session),
+    reattach: (input: SpecFolderInput & { session?: string | undefined }) =>
+      reattachSpec(this.specOwner(''), input),
+    forget: (input: SpecFolderInput) => forgetSpec(this.specOwner(''), input),
+    restore: (input: SpecFolderInput) => restoreSpec(this.specOwner(''), input),
+    refuseLoss: (
+      sessions: readonly string[],
+      folder: { path: string; indexFile: string },
+      drop: SpecHolder,
+      add: SpecHolder | undefined,
+      confirm?: boolean,
+    ) =>
+      refuseLosingSpec(
+        this.specOwner(''),
+        sessions,
+        folder,
+        (agent) => specWouldKeep(this.specOwner(''), agent, folder, drop, add),
+        confirm,
+      ),
   };
 
   private specRefs(session: string, name: string, specs: OpenSpecs): SpecRefs {
@@ -1893,8 +1972,8 @@ export class Carnet {
   briefToSend(session: string, name: string): { brief: BriefResult; delivered: () => void } {
     const agent = this.agents.require(session, name);
     const open = this.specs.open(session, { agent: agent.name });
-    const map = specMap(this, session, agent.name, undefined, open);
     const refs = this.specRefs(session, name, open);
+    const map = specMap(this, session, agent.name, undefined, open, [...refs.keys()]);
     const brief = this.write(() => receiveBrief(this, this.ctx, session, name, refs));
     return {
       brief: map ? { ...brief, specs: map } : brief,

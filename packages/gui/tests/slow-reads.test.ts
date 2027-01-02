@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { fakeEarly } from './fake-early.ts';
 import { createPlanView } from '../src/modal/plan.ts';
 import { createRead } from '../src/modal/read.ts';
 import { createModal } from '../src/modal/store.ts';
@@ -58,6 +59,7 @@ test('the plan view keeps up with changes faster than its reads', async () => {
   vi.useFakeTimers();
   const { source, read } = slow();
   const desk = {
+    early: fakeEarly(),
     request: (async (method: string) => {
       if (method === 'questions.list') return { questions: [] };
       const version = await read();

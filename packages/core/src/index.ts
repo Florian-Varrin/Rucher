@@ -43,7 +43,7 @@ export {
 } from './apply-engine.ts';
 export { applyChoices, offeredChoices } from './apply-choices.ts';
 export { atWork, serverMove } from './apply-tries.ts';
-export { REVIEW_TARGETS } from './domains.ts';
+export { REVIEW_TARGETS, WORKSPACE_PROVIDER } from './domains.ts';
 export type { PreparedTarget } from './review-target.ts';
 export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
 export {
@@ -82,13 +82,17 @@ export {
   questionAnswersText,
   questionSkippedText,
 } from '@rucher/render';
-export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
-export { compactionReminder, contextWarning } from './notes.ts';
+export { AGENT_BRIEF_HINT, compactionBriefText, forkStartContext, jobText } from '@rucher/render';
+export { afterCompactText, compactionBrief, compactionReminder, contextWarning } from './notes.ts';
 export { hasSpecs } from './spec-map.ts';
 export {
+  compactLimit,
+  COMPACT_AT_PERCENT,
   contextSettings,
-  pastCompactAbove,
+  pastCompactAtShare,
+  pastSoftCompact,
   permissionModeSetting,
+  softCompactThreshold,
   promptSuggestionsSetting,
   locateAgent,
   nextAgent,
@@ -404,9 +408,11 @@ export {
   renderSections,
   COMMANDS_HEADER,
   commandLines,
-  forceCommandQuestion,
   type RoomData,
+  roomShare,
   roomView,
+  START_QUESTION,
+  waitSentence,
   CONTEXT_HINT_SUFFIX,
   renderStatus,
   renderMainLine,
@@ -420,6 +426,12 @@ export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
 export { waitingRows } from './status/waiting.ts';
+export {
+  currentProposalVersion,
+  jobDestinationView,
+  labelledRepo,
+  proposalDestinationMark,
+} from './destination-views.ts';
 export {
   attachableOf,
   enrichAgent,
@@ -495,6 +507,7 @@ export {
   shellCommands,
   shellWrites,
   withoutRun,
+  exitFolders,
 } from './shell.ts';
 export * from './heavy.ts';
 export * from './command-channel.ts';

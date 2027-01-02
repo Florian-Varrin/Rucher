@@ -1,9 +1,22 @@
 import { reactive } from 'vue';
 import type { ChatImage } from '@rucher/protocol';
-import type { PendingImage } from './images.ts';
+import { byteSize, type PendingImage } from './images.ts';
+import type { ThreadTarget } from './store.ts';
 
 export const MAX_DRAFTS = 20;
 export const MAX_DRAFT_BYTES = 30 * 1024 * 1024;
+const IN_FLIGHT = 'in-flight';
+
+// A message sent and not answered yet.
+export interface Flight {
+  id: string;
+  from: ThreadTarget;
+  reach: ThreadTarget[];
+  // As the server got it.
+  text: string;
+  mention?: string;
+  images: ChatImage[];
+}
 
 export interface DraftContent {
   text: string;
@@ -30,6 +43,7 @@ export interface StoredDraft {
   images: StoredImage[];
   first?: number;
   bytes: number;
+  flight?: Pick<Flight, 'id' | 'from' | 'reach' | 'mention'>;
 }
 
 // Where drafts survive a reload: they are interface state, so they stay in the client.
@@ -211,6 +225,10 @@ export function draftLabel(draft: DraftContent): string {
 }
 
 export interface Drafts {
+  // Keeps a message on its way until it lands, so that a reload does not lose it.
+  hold(flight: Flight): () => Promise<void>;
+  flights(): Promise<Flight[]>;
+  land(id: string): Promise<void>;
   // By conversation key: oldest first, the last one is the next to come back.
   stacks: Record<string, Draft[]>;
   open(target: string): Promise<void>;
@@ -330,7 +348,53 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     return draft && { draft };
   }
 
+  const held = async () => (await store.list(IN_FLIGHT)).filter((row) => row.flight);
+
+  const land = (id: string): Promise<void> =>
+    serial(async () => {
+      for (const row of await held()) if (row.flight!.id === id) await store.remove(row.id);
+    }).catch(() => undefined);
+
   return {
+    hold: ({ id, from, reach, text, mention, images }) => {
+      void serial(() =>
+        store.add({
+          target: IN_FLIGHT,
+          text,
+          images: images.map(({ mediaType, data }) => {
+            const image = { id: crypto.randomUUID(), mediaType, data, bytes: byteSize(data) };
+            return { id: image.id, mediaType, blob: toBlob(image), bytes: image.bytes };
+          }),
+          ...(images[0]?.number === undefined ? {} : { first: images[0].number }),
+          bytes: text.length,
+          flight: {
+            id,
+            from: { ...from },
+            reach: reach.map((each) => ({ ...each })),
+            ...(mention ? { mention } : {}),
+          },
+        }),
+      ).catch(() => undefined);
+      return () => land(id);
+    },
+    flights: () =>
+      serial(async () =>
+        Promise.all(
+          (await held()).map(async (row): Promise<Flight> => {
+            const { images } = await decode(row);
+            return {
+              ...row.flight!,
+              text: row.text,
+              images: images.map(({ mediaType, data }, index) => ({
+                mediaType,
+                data,
+                ...(row.first === undefined ? {} : { number: row.first + index }),
+              })),
+            };
+          }),
+        ),
+      ),
+    land,
     stacks,
     open,
     push: (target, content) => serial(() => attempt(target, content)),

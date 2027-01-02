@@ -315,3 +315,151 @@ test('a worktree under the run directory still works after ws merge, and clean p
   expect(clean(merged, env)).toBe(`removed rucher/main/fix-ab12 and its worktree ${after}\n`);
   merged.close();
 });
+
+// A job delivering to `branch`, with the folder made for it.
+function destination(carnet: Carnet, api: string, workspace: Workspace, branch: string) {
+  const job = carnet.jobs.open(SESSION, branch).id;
+  const starts = { [api]: git(api, 'rev-parse', 'HEAD').trim() };
+  carnet.jobs.update(SESSION, job, { destination: { name: branch, starts } });
+  git(api, 'branch', branch);
+  const leaf = `api-${branch.replaceAll('/', '-')}-ab12`;
+  const folder = join(workspace.runDirectory, 'worktrees', 'branches', leaf);
+  git(api, 'worktree', 'add', '-q', folder, branch);
+  return { job, folder };
+}
+
+// A job closes with its last agent.
+function end(carnet: Carnet, job: number): void {
+  const name = `lead${job}`;
+  carnet.agents.start(SESSION, { name, task: 't', kind: 'research', job });
+  carnet.agents.drop(SESSION, name, 'done');
+}
+
+test('a destination folder goes once no open job aims at its branch, and the branch stays', () => {
+  const { env, api, workspace, carnet } = setup();
+  const { job, folder } = destination(carnet, api, workspace, 'feature/cart');
+  writeFileSync(join(folder, 'b.txt'), 'b\n');
+  git(folder, 'add', 'b.txt');
+  git(folder, 'commit', '-q', '-m', 'b');
+  const head = git(folder, 'rev-parse', 'HEAD');
+  const what = `the folder ${folder} of feature/cart`;
+  expect(clean(carnet, env, { force: true })).toBe(
+    `kept ${what}: an open job delivers to its branch\n`,
+  );
+  end(carnet, job);
+  expect(clean(carnet, env, { dryRun: true })).toBe(`would remove ${what}, the branch stays\n`);
+  expect(existsSync(folder)).toBe(true);
+  expect(clean(carnet, env)).toBe(`removed ${what}, the branch stays\n`);
+  expect(existsSync(folder)).toBe(false);
+  expect(git(api, 'rev-parse', 'feature/cart')).toBe(head);
+  expect(clean(carnet, env, { force: true })).toBe('');
+  expect(branches(api)).toContain('feature/cart');
+});
+
+test('an archived session no longer holds a destination folder', () => {
+  const { env, api, workspace, carnet } = setup();
+  const { folder } = destination(carnet, api, workspace, 'feature/cart');
+  carnet.sessions.drop(SESSION);
+  expect(clean(carnet, env)).toContain(`removed the folder ${folder}`);
+});
+
+test('a destination folder with work, an apply or a lock is kept, --force or not', () => {
+  const { env, api, workspace, carnet } = setup();
+  const untracked = destination(carnet, api, workspace, 'untracked');
+  const changed = destination(carnet, api, workspace, 'changed');
+  const locked = destination(carnet, api, workspace, 'locked');
+  const held = destination(carnet, api, workspace, 'held');
+  const queued = destination(carnet, api, workspace, 'queued');
+  const applied = destination(carnet, api, workspace, 'applied');
+  const detached = destination(carnet, api, workspace, 'detached');
+  writeFileSync(join(untracked.folder, 'new.txt'), 'new\n');
+  writeFileSync(join(changed.folder, 'a.txt'), 'two\n');
+  git(api, 'worktree', 'lock', locked.folder);
+  carnet.applies.lock({ repos: [held.folder], operation: 'unapply' });
+  git(detached.folder, 'checkout', '-q', '--detach');
+  const merging = destination(carnet, api, workspace, 'merging');
+  const side = git(api, 'commit-tree', '-p', 'main', '-m', 'side', 'main^{tree}').trim();
+  git(merging.folder, 'commit', '-q', '--allow-empty', '-m', 'ours');
+  git(merging.folder, 'merge', '--no-commit', '-q', '-s', 'ours', side);
+  start(carnet, 'one', join(workspace.runDirectory, 'worktrees', 'main', 'one-ab12'));
+  start(carnet, 'two', join(workspace.runDirectory, 'worktrees', 'main', 'two-ab12'));
+  const enqueue = (name: string, repo: string) =>
+    carnet.applies.enqueue([{ agentId: carnet.agents.get(SESSION, name)!.id, repos: [repo] }])[0]!;
+  enqueue('one', queued.folder);
+  const { id } = enqueue('two', applied.folder);
+  carnet.applies.lock({ repos: [applied.folder], operation: 'apply', applyId: id });
+  carnet.applies.move(id, 'applied');
+  for (const { job } of [untracked, changed, locked, held, queued, applied, detached, merging]) {
+    end(carnet, job);
+  }
+  const output = clean(carnet, env, { force: true });
+  const kept = (folder: string, branch: string, reason: string) =>
+    expect(output).toContain(`kept the folder ${folder}${branch}: ${reason}\n`);
+  kept(untracked.folder, ' of untracked', 'uncommitted changes');
+  kept(changed.folder, ' of changed', 'uncommitted changes');
+  kept(locked.folder, ' of locked', 'locked');
+  kept(held.folder, ' of held', 'an apply holds its lock');
+  kept(queued.folder, ' of queued', 'an apply waits there');
+  kept(applied.folder, ' of applied', 'applied changes not committed there');
+  kept(detached.folder, '', 'no branch checked out');
+  kept(merging.folder, ' of merging', 'a merge, cherry-pick or revert under way');
+  expect(output).not.toContain('removed');
+});
+
+test('a destination named like an agent branch, or in a session named branches, is kept', () => {
+  const { env, api, workspace, carnet } = setup();
+  const aimed = destination(carnet, api, workspace, 'rucher/main/cart');
+  const alone = destination(carnet, api, workspace, 'rucher/branches/total');
+  git(api, 'worktree', 'remove', alone.folder);
+  const agent = worktree(api, workspace, 'fix-ab12', 'branches');
+  start(carnet, 'fix', agent);
+  end(carnet, aimed.job);
+  end(carnet, alone.job);
+  expect(clean(carnet, env, { force: true })).toBe(
+    `removed the folder ${aimed.folder} of rucher/main/cart, the branch stays\n`,
+  );
+  committed(carnet, 'fix');
+  expect(clean(carnet, env)).toBe(`removed rucher/branches/fix-ab12 and its worktree ${agent}\n`);
+  expect(branches(api)).toEqual(['main', 'rucher/branches/total', 'rucher/main/cart']);
+});
+
+test('a folder of the destination made by the user is not touched', () => {
+  const { env, api, carnet } = setup();
+  const own = join(tempDirectory('scratch-'), 'cart');
+  git(api, 'worktree', 'add', '-q', '-b', 'feature/cart', own);
+  const job = carnet.jobs.open(SESSION, 'cart').id;
+  carnet.jobs.update(SESSION, job, { destination: { name: 'feature/cart', starts: {} } });
+  end(carnet, job);
+  expect(clean(carnet, env, { force: true })).toBe('');
+  expect(existsSync(own)).toBe(true);
+});
+
+test('the lock a killed clean left goes, and a clean leaves none of its own', () => {
+  const { env, api, workspace, carnet } = setup();
+  const { job, folder } = destination(carnet, api, workspace, 'feature/cart');
+  end(carnet, job);
+  writeFileSync(join(folder, 'new.txt'), 'new\n');
+  clean(carnet, env);
+  expect(carnet.applies.locks()).toEqual([]);
+  rmSync(join(folder, 'new.txt'));
+  const holder = { processId: process.pid, start: 'another process' };
+  carnet.applies.lock({ repos: [folder], operation: 'unapply', holder });
+  expect(clean(carnet, env)).toContain(`removed the folder ${folder}`);
+  expect(carnet.applies.locks()).toEqual([]);
+});
+
+test('an agent of a session named branches keeps its worktree on whatever branch', () => {
+  const { env, api, workspace, carnet } = setup();
+  const switched = worktree(api, workspace, 'fix-ab12', 'branches');
+  const aimed = worktree(api, workspace, 'feat-cd34', 'branches');
+  start(carnet, 'fix', switched);
+  start(carnet, 'feat', aimed);
+  git(switched, 'checkout', '-q', '-b', 'feature/x');
+  const job = carnet.jobs.open(SESSION, 'total').id;
+  const name = 'rucher/branches/feat-cd34';
+  carnet.jobs.update(SESSION, job, { destination: { name, starts: {} } });
+  end(carnet, job);
+  expect(clean(carnet, env, { force: true })).toBe('');
+  expect(existsSync(switched)).toBe(true);
+  expect(existsSync(aimed)).toBe(true);
+});

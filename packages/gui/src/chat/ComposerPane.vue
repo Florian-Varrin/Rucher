@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onUnmounted, ref, toRef, watch } from 'vue'
 import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
+import { digitRow, isAnswerKey } from '../item/series.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
@@ -20,7 +21,7 @@ import {
 import type { CommandHost } from '../shell/commands.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
-import { capabilitiesOf, harnessIdOf, runnerOf } from './activity.ts';
+import { capabilitiesOf, harnessIdOf, runnerOf, targetRuns } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
 import { createPresetSend } from './preset-send.ts';
@@ -46,7 +47,7 @@ import {
 import { placeMarks, stripMarks, stripUnheld } from './marks.ts';
 import QueuedMessages from './QueuedMessages.vue';
 import { type Chat, type Check, type SendMode, threadKey, type ThreadTarget } from './store.ts';
-import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
+import { queueOf, type QueuedMessage, type Thread, unmarked } from './thread.ts';
 
 const props = defineProps<{
   desk: Desk;
@@ -58,6 +59,8 @@ const props = defineProps<{
   target: Target | null;
   thread: Thread | undefined;
   targetName: string;
+  // Whether an answer key may still be meant for what the composer replaced.
+  guarded?: (() => boolean) | undefined;
   recipient: string;
   interactive: boolean;
   served: boolean;
@@ -453,12 +456,14 @@ const suggestFor = (text: string) =>
     agents: served.value ? choices.value : [],
   });
 
-const queued = computed(() => thread.value?.queued ?? []);
+const queued = computed(() => (thread.value ? queueOf(thread.value) : []));
+// Those the server lists, which gestures can act on.
+const waiting = computed(() => queued.value.filter((each) => !each.unsent));
 // Only the session's own messages wait in a queue that can be rewritten and forced.
 const ownQueue = computed(() => target.value !== null && target.value.agent === null);
 // The queued message selected from the field, and the one being rewritten in it.
 const pickedId = ref<string | undefined>(undefined);
-const picked = computed(() => queued.value.find((each) => each.id === pickedId.value));
+const picked = computed(() => waiting.value.find((each) => each.id === pickedId.value));
 // `opened`: the field as it last matched the message.
 const editing = ref<{
   id: string;
@@ -654,7 +659,7 @@ async function save(): Promise<string | undefined> {
     images: images.value.map((image) => image.id),
   };
   let result: 'saved' | 'gone' | 'failed' = 'gone';
-  if (queued.value.some((each) => each.id === current.id)) {
+  if (waiting.value.some((each) => each.id === current.id)) {
     sending = true;
     result = await props.chat
       .edit(shown, current.id, text, replaced ? toChatImages(images.value, first.value) : undefined)
@@ -717,24 +722,32 @@ async function advance(shown: ThreadTarget, id: string): Promise<void> {
 // Ctrl+Enter: what is written goes into the running turn; a queued message changes moment.
 async function steer(): Promise<void> {
   const shown = target.value;
-  if (!shown || offline()) return;
+  if (!shown || offline() || props.guarded?.()) return;
   if (draftsOpen.value) {
     const item = draftList.value.find((each) => each.id === draftPick.value);
     if (item) await sendDraft(item, 'steer');
     return;
   }
   if (picked.value) {
-    const { id, label } = picked.value;
-    if (ownQueue.value && label === undefined) await advance(shown, id);
+    const { id, label, timing } = picked.value;
+    if (ownQueue.value && (label === undefined || timing?.next)) await advance(shown, id);
   } else if (editing.value) {
     const id = await save();
     if (id) await advance(shown, id);
   } else if (!empty.value) {
     await send('steer');
-  } else if (ownQueue.value && queued.value.length > 0) {
-    const first = queued.value.find((each) => each.state === 'forced') ?? queued.value[0]!;
+  } else if (ownQueue.value && waiting.value.length > 0) {
+    const first = waiting.value.find((each) => each.state === 'forced') ?? waiting.value[0]!;
     await advance(shown, first.id);
   }
+}
+
+// Before the editor, which would send or type them.
+function guard(event: KeyboardEvent): void {
+  if (event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!(isAnswerKey(event) || digitRow(event) !== null) || !props.guarded?.()) return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 // The keys that do more than edit the text; the field keeps the focus throughout.
@@ -743,7 +756,7 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
   const action = composerAction(event, {
     vim,
     empty: empty.value,
-    queued: queued.value.length,
+    queued: waiting.value.length,
     picking: drafting || picked.value !== undefined,
     editing: editing.value !== null,
     suggested: suggested.value !== null,
@@ -765,14 +778,14 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     action === 'previous' &&
     !picked.value &&
     !editing.value &&
-    queued.value.length === 1 &&
-    takeable(queued.value[0]!)
+    waiting.value.length === 1 &&
+    takeable(waiting.value[0]!)
   ) {
-    void takeBack(queued.value[0]!);
+    void takeBack(waiting.value[0]!);
   } else if (action === 'previous' || action === 'next') {
     pickedId.value =
       neighbour(
-        queued.value.map((each) => each.id),
+        waiting.value.map((each) => each.id),
         picked.value?.id,
         action === 'previous' ? -1 : 1,
         letter,
@@ -931,6 +944,7 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       agents: agentNames.value,
       workspace: summary.value?.workspace ?? null,
       working: working.value,
+      busy: (agent) => targetRuns(state, from.session, agent),
       images: toChatImages(pending, numbered),
       mode,
       ...(moves ? { mainOnly: true, attach: () => props.attach(shown) } : {}),
@@ -1129,6 +1143,7 @@ const addressee = computed(() => {
     @dragover="over"
     @drop="drop"
     @paste.capture="paste"
+    @keydown.capture="guard"
   >
     <Composer
       ref="composer"

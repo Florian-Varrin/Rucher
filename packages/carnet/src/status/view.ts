@@ -354,7 +354,9 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   // A loop's agent waits on the target (it was sent back to it): the target's own work comes first.
   const loopHeld = looper && looper.blockedOn !== agent.name ? looper.name : undefined;
   const reviewed = agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
-  const loopAwaited = isUserActionStatus(agent.status) ? loopHeld : undefined;
+  // Its open question stays the human's: the looper's triage may itself wait for the answer.
+  const loopAwaited =
+    agent.status !== 'answer' && isUserActionStatus(agent.status) ? loopHeld : undefined;
   const awaited = blocker ? undefined : (reviewed ?? loopAwaited);
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const blocked = blocker || awaited !== undefined || laterWaiting;

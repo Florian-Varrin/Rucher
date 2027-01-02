@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { BriefSchema, type ModelInfo, StepSchema } from '@rucher/protocol';
+import { BriefSchema, type ModelInfo, WRITTEN_STEP_SHAPE } from '@rucher/protocol';
 import { BRIEF_WRITING_RULE, PLAN_FIX_RULE } from '@rucher/render';
 import { rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
@@ -30,7 +30,10 @@ test("the contract's example passes the check", () => {
 
 test('the contract names every field of a step and of its brief', () => {
   const text = contract();
-  for (const field of [...Object.keys(StepSchema.shape), ...Object.keys(BriefSchema.shape)]) {
+  for (const field of [
+    ...Object.keys(WRITTEN_STEP_SHAPE).filter((key) => key !== 'level'),
+    ...Object.keys(BriefSchema.shape),
+  ]) {
     expect(text).toContain(`\`${field}\``);
   }
 });
@@ -57,7 +60,7 @@ test("a plan agent reads the contract, how to write a brief and its preset's tex
   for (const name of ['with', 'without']) {
     expect(brief(name)).toContain('### The steps block');
     expect(brief(name)).toContain(`## Writing a brief\n\n${BRIEF_WRITING_RULE}`);
-    expect(brief(name)).toContain('## Levels');
+    expect(brief(name)).toContain('## Loads');
   }
   expect(brief('with')).toContain(
     '## Way of working (preset ship)\n\nimplement: sonnet, effort medium.',

@@ -60,6 +60,7 @@ class FakeRoom implements CommandRoom {
 export function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) } = {}) {
   const room = new FakeRoom(free);
   const journal: string[] = [];
+  const tested: string[] = [];
   const ended: EndedCommand[] = [];
   const tracked: { mark: string; pid: number }[] = [];
   const running = { marks: [] as string[] };
@@ -74,6 +75,7 @@ export function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) 
     room,
     machine: {
       onReading: () => () => undefined,
+      reading: () => undefined,
       commands: () => running.marks.map((mark) => ({ mark })),
       usage: () => [],
       trackCommand: (_owner: unknown, mark: string, pid: number) => tracked.push({ mark, pid }),
@@ -83,6 +85,11 @@ export function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) 
       start: (id) => journal.push(`start ${id}`),
       end: (id, { exitCode }) => journal.push(`end ${id} ${exitCode}`),
       open: () => [],
+      code: () => {},
+    },
+    code: (_owner, _command, folder) => {
+      tested.push(folder);
+      return Promise.resolve('tree');
     },
     heavy: () => [{ command: 'pnpm build', points: 2 }],
     rucher: CLI,
@@ -93,7 +100,7 @@ export function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) 
     silentMs: 3000,
   });
   servers.push(server);
-  return { home, env, room, journal, ended, tracked, running, server };
+  return { home, env, room, journal, ended, tracked, running, server, tested };
 }
 
 export function start(args: string[], env: NodeJS.ProcessEnv, options: { cwd?: string } = {}) {

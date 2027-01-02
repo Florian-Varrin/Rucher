@@ -805,6 +805,70 @@ test('a compaction starts, then ends well or with its error, and its boundary gi
   ]);
 });
 
+test("PreCompact gives an agent's brief unless a subagent or a focus already has it", async () => {
+  const asked: unknown[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {},
+      hooks: {
+        ...NO_HOOKS,
+        preCompact: (session, agent) => {
+          asked.push([session, agent]);
+          return agent === undefined ? undefined : 'Keep the files you changed.';
+        },
+      },
+    },
+    startOpts({ agent: { session: 's1', id: 7 } }),
+    runner,
+  );
+  const fire = (input: object) =>
+    options.hooks!.PreCompact![0]!.hooks[0]!(
+      {
+        hook_event_name: 'PreCompact',
+        trigger: 'auto',
+        custom_instructions: null,
+        ...input,
+      } as never,
+      undefined,
+      {} as never,
+    );
+  expect(await fire({})).toEqual({ systemMessage: 'Keep the files you changed.' });
+  expect(await fire({ agent_id: 'sub' })).toEqual({});
+  expect(await fire({ custom_instructions: 'keep the shop name' })).toEqual({});
+  expect(asked).toEqual([['s1', 7]]);
+  const main = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {},
+      hooks: {
+        ...NO_HOOKS,
+        preCompact: (session, agent) => {
+          asked.push([session, agent]);
+          return agent === undefined ? undefined : 'Keep the files you changed.';
+        },
+      },
+    },
+    startOpts({ access: 'main' }),
+    runner,
+  );
+  expect(
+    await main.hooks!.PreCompact![0]!.hooks[0]!(
+      {
+        hook_event_name: 'PreCompact',
+        trigger: 'manual',
+        custom_instructions: null,
+      } as never,
+      undefined,
+      {} as never,
+    ),
+  ).toEqual({});
+  expect(asked).toEqual([
+    ['s1', 7],
+    ['s1', undefined],
+  ]);
+});
+
 test("the hooks report the conversation's effort, not a subagent's", async () => {
   const efforts: string[] = [];
   const options = sessionOptions(
@@ -1042,6 +1106,8 @@ test('its commands start through a file that only lets a noted one reserve', () 
   const options = start({});
   expect(options.sandbox?.filesystem?.allowWrite).toContain(commands.writable);
   expect(options.sandbox?.filesystem?.allowWrite).not.toContain(directory);
+  // On a command it would pass for a hook.
+  expect(start({ CLAUDE_PROJECT_DIR: '/p' }).env).not.toHaveProperty('CLAUDE_PROJECT_DIR');
   const prefix = options.env!.CLAUDE_CODE_SHELL_PREFIX!;
   expect(prefix.startsWith(commands.writable)).toBe(false);
   const through = (line: string, env: Record<string, string> = {}) => {

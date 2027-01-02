@@ -1,9 +1,9 @@
 import { reactive } from 'vue';
 import type { JobStepView } from '@rucher/protocol';
-import type { Desk } from '../desk/store.ts';
+import { choiceEarly, type ChoiceDesk, sendChoice } from './choose.ts';
 import { coalesced } from './read.ts';
 
-export function createJobView(desk: Pick<Desk, 'request'>, session: string, job: number) {
+export function createJobView(desk: ChoiceDesk, session: string, job: number) {
   const state = reactive({
     steps: null as JobStepView[] | null,
     error: null as string | null,
@@ -21,16 +21,17 @@ export function createJobView(desk: Pick<Desk, 'request'>, session: string, job:
     }
   });
 
-  // A step's choice answers the item that waits, as the item itself would.
   async function answer(item: string, option: string): Promise<void> {
-    if (state.busy) return;
-    state.busy = true;
+    if (state.busy || choiceEarly(desk, session, item)?.effect) return;
     state.replyError = null;
+    const { shown, sent } = sendChoice(desk, session, item, option, load);
+    if (!shown) state.busy = true;
     try {
-      await desk.request('pending.reply', { session, item, option }, { timeoutMs: 10 * 60_000 });
+      await sent;
     } catch (error) {
       state.replyError = (error as Error).message;
     }
+    if (shown) return;
     await load();
     state.busy = false;
   }

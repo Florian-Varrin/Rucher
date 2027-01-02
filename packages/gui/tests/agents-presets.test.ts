@@ -11,6 +11,7 @@ import { createLayout } from '../src/layout/layout.ts';
 import Settings from '../src/settings/Settings.vue';
 import { createSettings } from '../src/settings/store.ts';
 import { createVim } from '../src/ui/vim.ts';
+import { choose, openSelect } from './select-helpers.ts';
 
 type Page = MethodResult<'settings.list'>;
 type KindShow = MethodResult<'kinds.show'>;
@@ -621,9 +622,7 @@ test(
     abbr.value = 'zz';
     abbr.dispatchEvent(new Event('change'));
     await vi.waitFor(() => expect(saveStarted).toBe(3), LONG);
-    const start = host.querySelector<HTMLSelectElement>('[aria-label="Start"]')!;
-    start.value = 'cold';
-    start.dispatchEvent(new Event('change'));
+    await choose(host.querySelector<HTMLElement>('[aria-label="Start"]')!, 'cold');
     releaseSave();
     holdSave = undefined;
     await vi.waitFor(() => {
@@ -666,9 +665,7 @@ test(
     expect(settings.state.definitionDraft?.body).toBe('Audit text.');
     expect(settings.state.definitionDraft?.fields.abbr).toBe('au');
     expect(settings.state.definitionDraft?.extends).toBeNull();
-    const auditStart = host.querySelector<HTMLSelectElement>('[aria-label="Start"]')!;
-    auditStart.value = 'cold';
-    auditStart.dispatchEvent(new Event('change'));
+    await choose(host.querySelector<HTMLElement>('[aria-label="Start"]')!, 'cold');
     await vi.waitFor(() => {
       expect(saved.at(-1)).toMatchObject({
         name: 'audit',
@@ -878,11 +875,11 @@ test('a run row shows an effort set without a model', async () => {
   await settings.setCategory('agents');
   await settings.load();
   await flush();
-  const effort = host.querySelector<HTMLSelectElement>(
-    '[data-testid="run-run.default"] select[aria-label="Default effort"]',
+  const effort = host.querySelector<HTMLElement>(
+    '[data-testid="run-run.default"] [aria-label="Default effort"]',
   )!;
-  expect([...effort.options].map((option) => option.value)).toContain('high');
-  expect(effort.value).toBe('high');
+  expect((await openSelect(effort)).map((option) => option.dataset.value)).toContain('high');
+  expect(effort.dataset.value).toBe('high');
 });
 
 test('a harness that is off is marked in run.allowed and cannot be added', async () => {

@@ -11,7 +11,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   interface: DEFAULT_INTERFACE,
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
-  context: { coldAbove: 180_000, compactAbove: 80, harnessMemory: false },
+  context: { coldAbove: 180_000, compactAbove: 200_000, harnessMemory: false },
   systemOne: { light: 'none', dictation: 'none' },
   machine: {
     levels: {

@@ -1,4 +1,6 @@
 import { dismissOpenLaunchProposals } from './launch-proposals.ts';
+import { moveSessionSpecsToDetached } from './specs.ts';
+import { transaction } from './db/transaction.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
@@ -517,16 +519,19 @@ export function clearChosenAge(ctx: Ctx, id: string): void {
 
 // Stamps the date and closes the agents, with no idle check.
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
-  requireSession(ctx, id);
-  closeAgentsWhere(ctx.db, 'session = ?', [id], at);
-  skipStepsWhere(ctx.db, 'session = ?', [id], at);
-  dismissOpenLaunchProposals(ctx, id);
-  ctx.db
-    .prepare(
-      'UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL WHERE id = ?',
-    )
-    .run(at, at, id);
-  return requireSession(ctx, id);
+  return transaction(ctx, () => {
+    requireSession(ctx, id);
+    closeAgentsWhere(ctx.db, 'session = ?', [id], at);
+    skipStepsWhere(ctx.db, 'session = ?', [id], at);
+    dismissOpenLaunchProposals(ctx, id);
+    moveSessionSpecsToDetached(ctx.db, id, at);
+    ctx.db
+      .prepare(
+        'UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL WHERE id = ?',
+      )
+      .run(at, at, id);
+    return requireSession(ctx, id);
+  });
 }
 
 export function dropSession(ctx: Ctx, id: string, overlay: ActivityOverlay = {}): Session {

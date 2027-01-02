@@ -17,7 +17,7 @@ import { runTag } from './run-tag.ts';
 import { CONTEXT_HINT, contextHint } from '../agents/compaction.ts';
 import { PAUSED_NOTE, WAITING_NOTE } from '../agents/machine.ts';
 import { COMMANDS_HEADER, commandLine } from '../agents/room.ts';
-import type { RoomView } from '@rucher/protocol';
+import { LEVEL_WORDS, type RoomView } from '@rucher/protocol';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
@@ -141,7 +141,9 @@ function actionDetail(agent: AgentView): string | null {
 /** The wait of a running agent the machine has no room for. */
 function roomWait(agent: AgentView): string | null {
   if (agent.stopped || agent.status !== 'running' || !agent.waitingForRoom) return null;
-  return `${WAITING_NOTE} (level ${agent.level})`;
+  // Only a big load is worth a word.
+  const word = agent.level! >= 3 ? ` (${LEVEL_WORDS[agent.level!]})` : '';
+  return `${WAITING_NOTE}${word}`;
 }
 
 // A note that tells the wait or the pause again keeps only what it adds.
@@ -149,7 +151,7 @@ function noteBeside(agent: AgentView): string | null {
   if (!agent.note) return null;
   if (agent.state === 'paused' && agent.note.startsWith(PAUSED_NOTE)) return null;
   const prefix = `${WAITING_NOTE}: `;
-  const told = roomWait(agent) !== null && agent.note.startsWith(prefix);
+  const told = roomWait(agent) !== null && agent.note.toLowerCase().startsWith(prefix);
   return told ? agent.note.slice(prefix.length) : agent.note;
 }
 
@@ -251,10 +253,10 @@ export interface SectionOptions {
   permission?: boolean | undefined;
 }
 
-// What the server says of an agent's points; why it waits now replaces what its note holds.
+// What the server says of an agent's room; why it waits now replaces what its note holds.
 function inRoom(agent: AgentView, room: RoomView | undefined): { agent: AgentView; text?: string } {
   const wait = room?.waits.find(({ id }) => id === agent.id)?.text;
-  if (wait && roomWait(agent)) return { agent: { ...agent, note: `${WAITING_NOTE}: ${wait}` } };
+  if (wait && roomWait(agent)) return { agent: { ...agent, note: wait } };
   const text = wait ?? room?.agents.find(({ id }) => id === agent.id)?.text;
   return text ? { agent, text } : { agent };
 }
@@ -281,8 +283,8 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   const widthOf = (agents: readonly AgentView[]) =>
     Math.max(0, ...agents.map((agent) => labelOf(agent, tagOf(agent)).length));
   const line = (row: AgentView, width: number) => {
-    const { agent, text: points } = inRoom(row, options.room);
-    const action = [agentAction(agent), points].filter(Boolean).join(' · ');
+    const { agent, text: load } = inRoom(row, options.room);
+    const action = [agentAction(agent), load].filter(Boolean).join(' · ');
     const text = renderAgentLine(agent, width, action, tagOf(agent));
     return options.contextHints && contextHint(agent) ? `${text}${CONTEXT_HINT_SUFFIX}` : text;
   };
@@ -360,10 +362,10 @@ export function renderAgentListLine(row: AgentView, failure?: string, room?: Roo
   const note = beside ? ` — ${beside}` : '';
   const wait = roomWait(agent);
   const held = wait ? ` [${wait}]` : '';
-  const points = text ? ` [${text}]` : '';
+  const load = text ? ` [${text}]` : '';
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
   const state = failure === undefined ? (stopText(agent) ?? agent.status) : `failed: ${failure}`;
-  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${points}${blocked}${action}${note}${report}${sandbox}${job}`;
+  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${load}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

@@ -21,6 +21,7 @@ export interface LaunchPreset {
   mode?: AgentMode | undefined;
   level?: Level | undefined;
   text: string;
+  warnings: string[];
   // Each value's definition, as the launch names it.
   source: (key: PresetValue) => string;
 }
@@ -54,12 +55,15 @@ export function launchPreset(carnet: Carnet, name: string): LaunchPreset {
     mode: resolved.value.mode,
     level: resolved.value.level,
     text: presetText(resolved),
+    warnings: registry.warnings
+      .filter((warning) => warning.name === name && warning.about === 'text')
+      .map((warning) => `Preset ${name}, ${warning.message}`),
     source: (key) => `preset ${name} (${sources.get(key)?.layer ?? resolved.layer})`,
   };
 }
 
 export function presetSnapshot(preset: LaunchPreset, sources: LaunchSources): PresetSnapshot {
-  const { source: _source, ...rest } = preset;
+  const { source: _source, warnings: _warnings, ...rest } = preset;
   return PresetSnapshotSchema.parse({ ...rest, sources });
 }
 

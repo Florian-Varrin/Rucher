@@ -7,7 +7,7 @@ import ItemDock from '../src/item/ItemDock.vue';
 import { cutBelow, optionRows } from '../src/item/rows.ts';
 import {
   ARM_MS,
-  asksForm,
+  walksQuestions,
   digitRow,
   isHeldPick,
   recommendedRow,
@@ -15,6 +15,7 @@ import {
 } from '../src/item/series.ts';
 import { heldCall } from '../src/item/raw.ts';
 import { plainLine } from '../src/chat/tools.ts';
+import { createEarly, hasLeft } from '../src/desk/early.ts';
 import { createSeries } from '../src/item/store.ts';
 
 const option = (id: string, extra: Partial<PendingOption> = {}): PendingOption => ({
@@ -52,9 +53,23 @@ function world(ids: string[]) {
   const kept: string[] = [];
   let failure: object | null = null;
   let clock = 1000;
+  let held: Promise<void> | null = null;
+  const notices: string[] = [];
+  const early = createEarly({
+    state: {},
+    online: () => true,
+    read: () =>
+      queueMicrotask(() => {
+        early.reading('state')();
+        early.reading('sessions')();
+      }),
+  });
   const series = createSeries({
+    notice: { show: (line) => void notices.push(line) },
     desk: {
+      early,
       request: (async (_: string, params: { item: string }) => {
+        await held;
         if (failure) throw Object.assign(new Error('refused'), failure);
         sent.push(params);
         const at = listed.findIndex((one) => one.id === params.item);
@@ -64,7 +79,7 @@ function world(ids: string[]) {
       refresh: () => Promise.resolve(),
     },
     chat: { keepUnsent: async (_, content) => void kept.push(content.text) },
-    items: () => listed,
+    items: () => listed.filter((one) => !hasLeft(early.state, `s1/${one.id}`)),
     // As the server lists them: the questions of an agent are one.
     entries: () =>
       [...new Set(listed.map((one) => one.agent))].map((agent) => {
@@ -78,6 +93,14 @@ function world(ids: string[]) {
     listed,
     sent,
     kept,
+    notices,
+    early,
+    // Keeps requests unanswered until the returned function is called.
+    hold: () => {
+      let release = () => {};
+      held = new Promise((resolve) => (release = resolve));
+      return release;
+    },
     later: () => (clock += ARM_MS),
     wait: (ms: number) => (clock += ms),
     refuse: (value: object | null) => (failure = value),
@@ -133,7 +156,7 @@ test('skipping goes round without answering, and each item keeps its text', () =
   expect(series.textOf('a')).toBe('half');
 });
 
-test('the form of several questions keeps its picks and texts until the item is answered', async () => {
+test('several questions keep their picks and texts until the item is answered', async () => {
   const { series, later } = world(['a', 'b']);
   series.open('s1');
   series.pickAnswer('a', 0, ['yes']);
@@ -273,7 +296,7 @@ test('the rows are the options, a question adds its descriptions', () => {
   const rows = optionRows(item('a', { question }));
   expect(rows.map((row) => row.id)).toEqual(['yes', 'no']);
   expect(rows[0]!.description).toBe('deployed');
-  expect(asksForm({ question })).toBe(false);
+  expect(walksQuestions({ question })).toBe(false);
   expect(recommendedRow(rows)).toBe(1);
   expect(skipped(['a'], 'a', new Set(['a']))).toBeNull();
   expect(digitRow({ code: 'Digit2', key: 'é' })).toBe(1);
@@ -300,7 +323,7 @@ test('the dock shows what the server says of the item', async () => {
   expect(html).toContain('data-testid="option-no"');
 });
 
-test('several picks draw the whole form, with what else the item offers', async () => {
+test('several picks draw one question, with what else the item offers', async () => {
   const { series } = world(['a']);
   series.open('s1');
   const html = await renderToString(
@@ -319,10 +342,11 @@ test('several picks draw the whole form, with what else the item offers', async 
       }),
     }),
   );
-  expect(html).toContain('data-testid="ask-option-1-1"');
-  expect(html).toContain('data-testid="ask-skip"');
-  expect(html).not.toContain('data-testid="ask-label:0"');
-  expect(html).not.toContain('data-testid="item-options"');
+  expect(html).toContain('data-testid="option-q:0:0"');
+  expect(html).toContain('data-testid="option-skip"');
+  expect(html).toContain('More than one can be picked');
+  expect(html).not.toContain('data-testid="ask-form"');
+  expect(html).not.toContain('data-testid="option-label:0"');
 });
 
 test('a discussed item shows its thread and what the agent proposes', async () => {
@@ -542,4 +566,111 @@ test('what waits on nobody opens by its id, and no series walks into it', () => 
   series.skip();
   series.skip();
   expect(series.state.item?.id).not.toBe('approved');
+});
+
+const leaving = (id: string) => item(id, { options: [option(id, { effect: { type: 'leaves' } })] });
+
+test('the next question shows while the reply is still held', async () => {
+  const { series, listed, sent, later, hold } = world(['a', 'b']);
+  listed.splice(0, 2, leaving('a'), leaving('b'));
+  series.open('s1');
+  const release = hold();
+  const replied = series.reply({ option: 'a' });
+  expect([sent, series.state.item?.id, series.position()]).toEqual([[], 'b', { at: 2, of: 2 }]);
+  // The 400 ms guard runs from the press.
+  void series.reply({ option: 'b' });
+  expect(series.state.item?.id).toBe('b');
+  later();
+  const second = series.reply({ option: 'b' });
+  expect(series.state.item).toBeNull();
+  release();
+  await Promise.all([replied, second]);
+  expect([sent.length, series.state.item]).toEqual([2, null]);
+});
+
+test('a refused answer comes back with its text and reason, without taking the screen', async () => {
+  const { series, listed, notices, kept, hold, refuse } = world(['a', 'b']);
+  listed[0] = item('a', { freeTextEffect: { type: 'leaves' } });
+  series.open('s1');
+  series.write('a', 'ioredis');
+  const release = hold();
+  refuse({});
+  const replied = series.reply({ text: 'ioredis' });
+  expect(series.state.item?.id).toBe('b');
+  release();
+  await replied;
+  expect([series.state.item?.id, series.state.error]).toEqual(['b', null]);
+  expect([notices, series.textOf('a'), kept]).toEqual([
+    ['Not answered, a asks: refused'],
+    'ioredis',
+    [],
+  ]);
+  series.skip();
+  expect([series.state.item?.id, series.state.error]).toEqual(['a', 'refused']);
+});
+
+test('an answer without an effect waits for the reply', async () => {
+  const { series, hold } = world(['a', 'b']);
+  series.open('s1');
+  const release = hold();
+  const replied = series.reply({ option: 'yes' });
+  expect([series.state.item?.id, series.state.busy]).toEqual(['a', true]);
+  release();
+  await replied;
+  expect(series.state.item?.id).toBe('b');
+});
+
+test("the server's next opens once read, when the series had ended, and never over a message", async () => {
+  for (const composing of [false, true]) {
+    const listed = [leaving('a')];
+    const state = {};
+    const early = createEarly({
+      state,
+      online: () => true,
+      read: () =>
+        queueMicrotask(() => {
+          listed.push(leaving('b'));
+          early.reading('state')();
+          early.reading('sessions')();
+        }),
+    });
+    const series = createSeries({
+      desk: {
+        early,
+        request: (async () => ({ line: null, next: 'b' })) as never,
+        refresh: () => Promise.resolve(),
+      },
+      chat: { keepUnsent: async () => {} },
+      composing: () => composing,
+      items: () => listed.filter((one) => !hasLeft(state, `s1/${one.id}`)),
+    });
+    series.open('s1');
+    const replied = series.reply({ option: 'a' });
+    expect(series.state.item).toBeNull();
+    await replied;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(series.state.item?.id ?? null).toBe(composing ? null : 'b');
+  }
+});
+
+test('a text begun beside a chosen option goes to the drafts once the answer is confirmed', async () => {
+  const { series, listed, kept } = world(['a', 'b']);
+  listed[0] = leaving('a');
+  series.open('s1');
+  series.write('a', 'not now');
+  await series.reply({ option: 'a' });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect([kept, series.textOf('a')]).toEqual([['not now'], '']);
+});
+
+test('the composer is guarded only right after it replaces an answered item', async () => {
+  const { series, listed, later } = world(['a']);
+  listed[0] = leaving('a');
+  series.open('s1');
+  expect(series.guarded()).toBe(false);
+  const replied = series.reply({ option: 'a' });
+  expect(series.guarded()).toBe(true);
+  later();
+  expect(series.guarded()).toBe(false);
+  await replied;
 });

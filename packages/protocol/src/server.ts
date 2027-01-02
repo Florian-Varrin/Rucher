@@ -376,6 +376,15 @@ export const QueuedMessageSchema = z.object({
   label: z.string().optional(),
   // The session's queue only.
   timing: SendTimingSchema.optional(),
+  // A message the server wrote on its own, told in words; a client without it shows `label`.
+  notice: z
+    .object({
+      title: z.string(),
+      text: z.string(),
+      details: z.object({ label: z.string(), text: z.string() }).optional(),
+      removal: z.string(),
+    })
+    .optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 
@@ -599,6 +608,7 @@ export const PlanSaveResultSchema = z.object({
 });
 
 const planRunField = z.enum(['harness', 'model', 'effort']);
+const planStepField = z.enum([...planRunField.options, 'load']);
 // Null: the step names nothing.
 const planRunValue = z.string().min(1).nullable();
 
@@ -624,6 +634,14 @@ export const PlanStepChoicesResultSchema = z.object({
       ),
     }),
   ),
+  // The load the step has now, its kind's or preset's included.
+  load: z
+    .object({
+      label: z.string(),
+      value: z.string().nullable(),
+      choices: z.array(z.object({ value: z.string(), label: z.string(), explanation: z.string() })),
+    })
+    .optional(),
 });
 
 export const PlanSetStepParamsSchema = z.object({
@@ -632,7 +650,7 @@ export const PlanSetStepParamsSchema = z.object({
   // The version the step was read from.
   base: planVersion,
   step: z.string().min(1),
-  field: planRunField,
+  field: planStepField,
   value: planRunValue,
 });
 

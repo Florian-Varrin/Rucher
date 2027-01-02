@@ -72,7 +72,7 @@ A spec folder is attached at three levels, and they add up: an agent gets the wo
 { "specs": ["~/code/shop-api/specs", { "path": "/data/shop-spec", "index": "index.yaml" }] }
 ```
 
-A path is absolute or starts with `~`. The index is a file at the root of the folder, `rucher-index.yaml` unless `index` names another. A session's or agent's folders are kept in Rucher's database, and need a readable index to be attached.
+A path is absolute or starts with `~`. The index is a file at the root of the folder, `rucher-index.yaml` unless `index` names another. A session's or agent's folders are kept in Rucher's database, and need a readable index to be attached. A detach, an archive or a purge keeps the folder in that database, with the place it last had, so the attachment is not lost. Sessions that are past or dormant keep theirs attached.
 
 ## Reading
 
@@ -91,7 +91,7 @@ Instead of the files, a reader is given one line per entry (id, type, status, de
 - the session's own, when its conversation starts, resumes or is compacted: the workspace's and the session's folders;
 - an agent, in its brief: those, then its own.
 
-A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out, then entries, from the first folders on; each folder says what it lost and which index to read. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
+A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out one at a time, deepest first and spread across the files; the files stay. Sections named in an agent's brief stay as long as they fit, including every section of an entry named whole. One line says how many sections are missing, and to open a file with `spec_read` of its id or to `search` a word. If the files themselves do not fit, entries go from the first folders on, those named in the brief last, and the line says that `spec_read` of an unknown ref lists every id. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
 
 The orchestrator of a job gets its map in its brief too. An agent that writes a plan is also told, when specs are attached, to read the entries its task needs first and to put the useful ones in each step's `refs`.
 
@@ -110,11 +110,13 @@ The [Rucher server](server/sessions.md#server-sessions) compares what each reade
 
 The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id), `part`. The answer is headed by the revision, the status, the file and, for a section, its lines.
 
+`search` finds a word or a phrase in the attached spec files: case, accents, apostrophes and quotes aside, and a phrase may wrap over lines of a paragraph. A limited number of hits come with the total, spread across the files, each with its section, the line where the match starts, and the text around it. When several folders hold the id, the hit names the folder. A folder or file that cannot be read is said, and so is a search through a last valid index. `ref` or `folder` narrows the search. Seeing a hit is not a read; opening the section is. Search the spec with this, not in its files.
+
 A file or section over 20 kB comes in numbered parts: the first answer says how many there are, and `part` asks for the next ones. A part ends after a line, a tag or a space where it can, and the parts joined give the whole text back. The first part is what counts as the read: a later one says when the file changed since it, and the parts then have to be read again.
 
 ## In a brief
 
-A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece of a spec as `id` or `id#start of a title`, seen from the workspace's and the session's folders (at the brief, the agent's own too). Once a folder is attached, anything that is no absolute path or link is read as such a name, in this order: an entry of that id; else a file of that relative path in a repo of the workspace, which stays a file; else it is refused. Without a folder it is listed as written. A launch's `doc` that is an existing file stays a file unless an entry has its name.
+A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece of a spec as `id` or `id#start of a title`, seen from the workspace's and the session's folders (at the brief, the agent's own too). The server puts a step's pieces in the brief of every review, verify or fix about it, and joins what the launch adds. Once a folder is attached, anything that is no absolute path or link is read as such a name, in this order: an entry of that id; else a file of that relative path in a repo of the workspace, which stays a file; else it is refused. Without a folder it is listed as written. A launch's `doc` that is an existing file stays a file unless an entry has its name.
 
 - The brief carries the piece with the author's revision and the whole title of the section's heading, and it counts as read by the agent once the brief has gone to it: a resumed agent is sent none. The [size rule of attached files](references.md) applies (4 kB per item, 16 kB per brief, shared with them): past it the brief names the piece and the agent reads it with `spec_read`.
 - An unknown entry or title is told when the brief is written: the plan check names its line, a launch or a launch proposal is refused with the list of what there is.
@@ -124,9 +126,11 @@ A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece 
 
 ## In the app
 
-The Specs panel, under the sessions (`/gui:specs` shows it), lists every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in a reading window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
+The Specs panel, at the bottom of the right column (`/gui:specs` shows it, opening that column when it is hidden), lists the specs of the selected session, its agents' included, one line each with its name; outside a session, those of the workspace. `See all` shows every group: this session, the workspace, the other sessions and their agents (archived sessions aside), and what was detached; a second click goes back. In a session, a line such as `+ 2 from workspace · 1 detached` opens the same view. A click on the panel's header folds it, which then says how many specs are attached, and the bar above it resizes it.
 
-A click on the panel's header folds it, and the bar above it resizes it. The panel also attaches a folder, by its path, the folder picker or a drop on the panel (the last two in the desktop app), to the selected session or to the workspace; `+` shows the form. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` show the panel on the matching control.
+A click on a line unfolds its path, its buttons and its entries, with its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. A folded line with a problem carries a mark. An entry opens in a reading window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
+
+The buttons are `Move to this session`, `Move to workspace` and `Detach`; a detached spec has `Reattach`, which puts it back where it was, and `Remove from list` once unfolded. A spec whose folder is gone can only be detached, and a detached one only removed from the list. Detaching, moving and removing from the list act at once, with `Undo` for about 8 seconds; undoing a detach works even when the folder is gone or its index invalid. When agents at work would lose the spec, the line names them and asks for `Detach anyway` (or `Move anyway`) or `Keep it`. `+` shows the form that attaches a folder, by its path, the folder picker or a drop on the panel (the last two in the desktop app), to the selected session or to the workspace. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason, which closing the form clears. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` show the panel on the matching control.
 
 `Regenerate these entries`, and `Create the index`, offered when a folder without an index is refused, start a [`spec-index` agent](#writing-an-index) on the selected session at once, without a turn of its conversation; `Create the index` attaches the folder at the level chosen once you accept. A refusal shows in the panel with its reason, and a folder whose agent is still open gets no second one. Nothing is regenerated on its own.
 
@@ -143,7 +147,7 @@ Each time it reads an index, Rucher keeps a hash of every entry and listed secti
 | Command                            | Effect                                                                                          |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `rucher spec import <folder>`      | attaches the folder to the session, or with `--agent` to one agent; without an index, see below |
-| `rucher spec remove <folder>`      | detaches it                                                                                     |
+| `rucher spec remove <folder>`      | detaches it and keeps the folder as detached; asks for no confirmation                          |
 | `rucher spec index [<folder>]`     | checks the index of the folder, or of each attached one, against its files                      |
 | `rucher spec diff [--since <rev>]` | what changed since a revision or a date; without `--since`, the last change Rucher saw          |
 | `rucher spec regen [<id>…]`        | prints the request that redoes these entries, by default those that need it                     |

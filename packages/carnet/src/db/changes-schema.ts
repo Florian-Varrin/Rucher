@@ -5,6 +5,7 @@ import {
   V22_CHANGE_SOURCES,
 } from './v22-change-sources.ts';
 import { V68_CHANGE_SOURCES } from './v68-change-sources.ts';
+import { V73_DETACHED_SPECS_CHANGE_SOURCE } from './v73-change-sources.ts';
 
 // Every state change reaches the feed through triggers, so no write site has to remember it.
 // No trigger names a column list: an ADD COLUMN leaves them as they are. A migration that rebuilds
@@ -113,6 +114,7 @@ export const UNFED_TABLES: Readonly<Record<string, string>> = {
   load_spare_waits: 'a journal of the load, read when asked for',
   load_wait_steps: 'a journal of the load, read when asked for',
   load_waits: 'a journal of the load, read when asked for',
+  machine_limits: 'dates the limit in force, which no view holds',
   main_context: 'what the session is yet to be told, which no view holds',
   message_queue: 'told by the chat events',
   reply_lines: 'told by reply.changed',
@@ -133,6 +135,7 @@ const CHANGE_SOURCES: readonly ChangeSource[] = [
   PASSED_UP_CHANGE_SOURCE,
   ...V68_CHANGE_SOURCES,
   RAISE_PROPOSAL_CHANGE_SOURCE,
+  V73_DETACHED_SPECS_CHANGE_SOURCE,
 ];
 
 const OPS = [

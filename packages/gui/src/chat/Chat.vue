@@ -5,6 +5,7 @@ import type { Launcher } from '../launch/store.ts';
 import type { Desk, Target } from '../desk/store.ts';
 import ItemDock from '../item/ItemDock.vue';
 import type { Series } from '../item/store.ts';
+import type { Modal } from '../modal/store.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { isCompacting, runnerOf, targetRuns } from './activity.ts';
@@ -25,6 +26,7 @@ const props = defineProps<{
   // What `/` offers on top of the harness's own commands.
   actions?: Registry<CommandHost> | undefined;
   series?: Series | undefined;
+  modal?: Modal | undefined;
   // A plan edit not saved yet, whose modal is closed.
   unsaved?: string | undefined;
   // The open item's plan has an unsaved edit.
@@ -237,6 +239,7 @@ defineExpose({
         :series="series"
         :session="session.id"
         :item="item"
+        :modal="modal"
         @edit="(one) => emit('edit', one)"
         @detail="(one) => emit('detail', one)"
       />
@@ -276,6 +279,7 @@ defineExpose({
           :served="served"
           :running="running"
           :item-open="item !== null"
+          :guarded="series?.guarded"
           :attach="attachToServer"
           @sent="threadPane?.followBottom()"
         />
@@ -318,6 +322,10 @@ header {
 }
 .chat > .item-column {
   box-sizing: border-box;
+}
+.chat:has(.with-plan) > :deep(.thread) {
+  flex: 0 1 auto;
+  max-height: 2.8rem;
 }
 .composer-pane {
   flex: none;

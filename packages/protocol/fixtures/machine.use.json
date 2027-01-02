@@ -1,0 +1,24 @@
+{
+  "method": "machine.use",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "machine.use",
+    "params": {}
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {
+      "processors": { "total": 16, "used": 7.4, "rucher": 6.2, "others": 1.2 },
+      "memory": {
+        "total": 68719476736,
+        "used": 22548578304,
+        "rucher": 10737418240,
+        "others": 9663676416
+      },
+      "agents": [{ "id": 3, "processors": 1.3, "memory": 3435973837 }],
+      "commands": [{ "id": "shop-3/test" }]
+    }
+  }
+}

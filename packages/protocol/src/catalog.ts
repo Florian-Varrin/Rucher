@@ -195,7 +195,7 @@ const PresetProblemSchema = z.object({
 export const PresetsListResultSchema = z.object({
   presets: z.array(PresetRowSchema),
   problems: z.array(PresetProblemSchema),
-  // Names a command or skill file has too.
+  // About presets that resolve.
   warnings: z.array(PresetProblemSchema),
 });
 

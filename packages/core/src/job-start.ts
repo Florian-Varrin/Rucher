@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type FrozenStep, JOB_TITLE_MAX } from '@rucher/carnet';
+import { type FrozenStep, JOB_TITLE_MAX, type ProviderData } from '@rucher/carnet';
 import {
+  type DestinationInput,
+  type DestinationView,
   type Handover,
   type JobStartResult,
   RucherError,
@@ -10,6 +12,8 @@ import { jobNeedsServerText, jobStartedText, renderMainContext } from '@rucher/r
 import { stringify } from 'yaml';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
+import { jobDestinationView } from './destination-views.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { jobLeader, startLeader } from './orchestrator.ts';
 import { DEFAULT_HARNESS } from '@rucher/protocol';
 import { servedHarness } from './harnesses/served.ts';
@@ -26,6 +30,8 @@ export interface JobStartRequest {
   // What an orchestrator is told when its harness cannot fork the session.
   brief?: string | undefined;
   host?: StepRunHost | undefined;
+  // Where the job is to deliver; one already open under this title keeps its own.
+  destination?: DestinationInput | undefined;
 }
 
 export interface JobStarted {
@@ -41,9 +47,17 @@ function checkSteps(
   session: string,
   steps: readonly unknown[],
   host: StepRunHost,
+  destination: ProviderData | undefined,
 ): { frozen: FrozenStep[]; problems: StepProblem[]; warnings: StepProblem[] } {
   const block = `\`\`\`yaml\n${stringify({ steps }, { lineWidth: 0 })}\`\`\`\n`;
-  const { result, steps: frozen } = resolvePlan(carnet, session, block, host);
+  const { result, steps: frozen } = resolvePlan(
+    carnet,
+    session,
+    block,
+    host,
+    undefined,
+    destination,
+  );
   // The lines are those of a text the caller never wrote.
   const unplaced = (list: readonly StepProblem[] = []) =>
     list.map(({ line: _line, ...problem }) => problem);
@@ -81,6 +95,32 @@ function openedAlready(
   );
 }
 
+export interface JobDestination {
+  job: number;
+  title: string;
+  // Absent: the main folder.
+  view?: DestinationView | undefined;
+  changed: boolean;
+  kept: string[];
+}
+
+/** Changes where an open job delivers, back to the main folder when none is given. */
+export function setJobDestination(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  input: DestinationInput | undefined,
+): JobDestination {
+  if (!runsAgents(carnet, session)) {
+    throw new RucherError('INTERFACE_MISMATCH', jobNeedsServerText);
+  }
+  const { title, state } = carnet.jobs.require(session, id);
+  if (state !== 'open') throw new RucherError('JOB_NOT_FOUND', `No open job ${id} in this session`);
+  const { changed, kept } = WORKSPACE_PROVIDER.retarget(carnet, session, id, input);
+  const view = jobDestinationView(carnet, session, id);
+  return { job: id, title, view, changed, kept };
+}
+
 /** Opens a job from steps the session wrote, as the approval of a plan would. */
 export function startJob(carnet: Carnet, session: string, request: JobStartRequest): JobStarted {
   if (!runsAgents(carnet, session)) {
@@ -92,11 +132,16 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
   }
   // It would read as a job's number.
   if (/^\d+$/.test(title)) throw new RucherError('INVALID_INPUT', 'A job title needs a word');
+  const open = carnet.jobs
+    .list(session, 'open')
+    .find((job) => job.title.toLowerCase() === title.toLowerCase());
+  const asked = request.destination;
   const { frozen, problems, warnings } = checkSteps(
     carnet,
     session,
     request.steps,
     request.host ?? {},
+    open?.destination ?? (asked && { name: asked.name, ...(asked.from && { from: asked.from }) }),
   );
   const noted = warnings.length ? { warnings } : {};
   if (problems.length) return { result: { problems, ...noted }, effects: [] };
@@ -114,40 +159,49 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
       'The orchestrator of this job does not see the conversation: pass a brief',
     );
   }
-  const job = known?.id ?? carnet.jobs.open(session, title).id;
-  const effects: AgentEffect[] = [];
-  if (known === undefined) {
-    // No agent wrote them: a number no agent bears keeps them apart, job by job.
-    carnet.steps.setPlan(session, job, -job, frozen);
-    carnet.jobs.claim(session, job, request.handover);
-    confirmPlan(carnet, session, job);
-    if (frozen.length > 1) {
-      const leader = startLeader(carnet, session, job, request.handover, brief);
-      effects.push({ type: 'launch', agent: leader.id });
+  // Before anything is written: a destination that cannot be honoured opens no job.
+  const aim =
+    asked && WORKSPACE_PROVIDER.aim(carnet, session, { job: known?.id, destination: asked });
+  try {
+    const job = known?.id ?? carnet.jobs.open(session, title).id;
+    aim?.record(job);
+    const effects: AgentEffect[] = [];
+    if (known === undefined) {
+      // No agent wrote them: a number no agent bears keeps them apart, job by job.
+      carnet.steps.setPlan(session, job, -job, frozen);
+      carnet.jobs.claim(session, job, request.handover);
+      confirmPlan(carnet, session, job);
+      if (frozen.length > 1) {
+        const leader = startLeader(carnet, session, job, request.handover, brief);
+        effects.push({ type: 'launch', agent: leader.id });
+      }
     }
-  }
-  const lead = jobLeader(carnet, session, job)?.name;
-  const line = {
-    job,
-    title: known?.title ?? title,
-    steps: frozen.length,
-    ...(lead ? { lead } : {}),
-  };
-  if (known === undefined) {
-    // The answer tells the launch: the line only marks the job as one to follow.
-    const item = carnet.mainContext.enqueue(session, { kind: 'job.launched', data: line });
-    carnet.mainContext.deliver(session, 'tool', [item.id]);
-    carnet.mainContext.setText(session, item.id, renderMainContext([item]).lines[0]!);
-  }
-  return {
-    result: {
+    const lead = jobLeader(carnet, session, job)?.name;
+    const line = {
       job,
-      title: line.title,
-      lead: carnet.jobs.require(session, job).owner,
-      steps: carnet.steps.views(session, job),
-      ...noted,
-    },
-    text: jobStartedText(line, { again: known !== undefined, warnings }),
-    effects,
-  };
+      title: known?.title ?? title,
+      steps: frozen.length,
+      ...(lead ? { lead } : {}),
+    };
+    if (known === undefined) {
+      // The answer tells the launch: the line only marks the job as one to follow.
+      const item = carnet.mainContext.enqueue(session, { kind: 'job.launched', data: line });
+      carnet.mainContext.deliver(session, 'tool', [item.id]);
+      carnet.mainContext.setText(session, item.id, renderMainContext([item]).lines[0]!);
+    }
+    return {
+      result: {
+        job,
+        title: line.title,
+        lead: carnet.jobs.require(session, job).owner,
+        steps: carnet.steps.views(session, job),
+        ...noted,
+      },
+      text: jobStartedText(line, { again: known !== undefined, warnings }),
+      effects,
+    };
+  } catch (error) {
+    aim?.discard();
+    throw error;
+  }
 }

@@ -30,3 +30,22 @@ export function contextHint(agent: { status: string; contextWarned: boolean }): 
 export function compactionFailedLabel(error: string): string {
   return `Compaction failed: ${error}`;
 }
+
+const COMPACTION_BRIEFS: Record<string, string> = {
+  implement:
+    'Keep the files you changed, the decisions you made, the checks you ran and their result, and what is left.',
+  review: 'Keep the findings with file:line, and what you already ruled out.',
+  plan: "Keep the human's decisions and the mission.",
+  orchestrator:
+    "Keep the state of the steps, the human's instructions, and what waits for an answer.",
+  research: 'Keep what is established, with its source, and what is left to check.',
+  verify: 'Keep what is established, with its source, and what is left to check.',
+};
+
+const GENERAL_COMPACTION_BRIEF =
+  'Keep what you have established, the decisions taken, and what is left.';
+
+/** What an agent of this type keeps when its context is compacted. */
+export function compactionBriefText(type: string | undefined): string {
+  return (type && COMPACTION_BRIEFS[type]) || GENERAL_COMPACTION_BRIEF;
+}

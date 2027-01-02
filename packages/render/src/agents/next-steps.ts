@@ -288,6 +288,8 @@ export interface NextStepsInput {
   // The other agents at work: a Later can wait on each.
   running?: readonly string[] | undefined;
   delivery?: Delivery | undefined;
+  // In a job that delivers to a branch: its name, and the folder this agent's work goes into.
+  destination?: { name: string; folder: string } | undefined;
   // The one the main asks with; absent when its harness has none to name.
   questionTool?: string | undefined;
   // The server runs the agents: no launch call and no SendMessage for the main to make.
@@ -372,9 +374,21 @@ function askText(
   return part(gesture, 'ask', server) ?? '';
 }
 
+// The action files say the main repo, which such work never touches.
+function inDestination(
+  text: string | undefined,
+  destination: NextStepsInput['destination'],
+): string | undefined {
+  if (!text || !destination) return text;
+  const { name, folder } = destination;
+  const told = `This job delivers to branch ${name}: apply, test and commit in ${folder}, never in the main repo.`;
+  // A function, so that a `$` in the path is kept.
+  return `${told}\n\n${text.replaceAll('the main repo', () => folder)}`;
+}
+
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
 export function nextStepsText(input: NextStepsInput): string | undefined {
-  const text = stepsText(input);
+  const text = inDestination(stepsText(input), input.destination);
   const { questionTool } = input;
   if (!questionTool) return text;
   // The action files name Claude Code's tool.
@@ -467,7 +481,7 @@ function stepsText(input: NextStepsInput): string | undefined {
       asked = true;
       parts.push(askText(gesture, agent, input));
       parts.push(...optionsBlock(input, input.applicable, step, own));
-      if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target === 'main') {
+      if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target !== 'own') {
         parts.push(part('apply', 'now', server) ?? '');
       }
     }

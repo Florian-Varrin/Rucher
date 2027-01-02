@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { harnessDialect, registerHarness } from '@rucher/core';
+import { harnessDialect, registerConversationFiles, registerHarness } from '@rucher/core';
 import { grokBuildHarness } from '@rucher/harness-grok-build';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
@@ -543,6 +543,148 @@ test('a fork step that names no harness is told why the other is greyed, its own
   await expect.poll(refusal).toContain('set the mode to cold');
   s.other.reason = 'not connected';
   await expect.poll(refusal).toBe('not connected');
+});
+
+test('a round back compact uses no focus when the harness takes none', async () => {
+  const s = await boot((other) => {
+    other.givesSessionState = false;
+    other.capabilities.compactFocus = false;
+  });
+  const created = await s.create('look', { kind: 'implement', mission: 'Build.' });
+  await expect.poll(() => s.other.runners[0]?.sent.length).toBe(1);
+  const first = s.other.runners[0]!;
+  const report = (name: string) => {
+    const path = join(s.host.root, `${name}.md`);
+    writeFileSync(path, '## Done\n\n- x\n');
+    return path;
+  };
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'agent', name: 'look' },
+    text: `call agent_done ${JSON.stringify({ name: 'look', report_path: report('look'), produced: ['changes'] })}`,
+  });
+  await expect.poll(async () => (await s.listed('look')).status).not.toBe('running');
+  await s.client.request('agent.create', {
+    session: s.session.id,
+    name: 'look-check',
+    task: 'Review look',
+    kind: 'review',
+    target: 'look',
+    mode: 'cold',
+    mission: 'Review.',
+    harness: 'grok-build',
+  });
+  await expect
+    .poll(
+      () => s.other.runners.find((runner) => runner.opts.agent && runner !== first)?.sent.length,
+    )
+    .toBe(1);
+  const review = s.other.runners.find(
+    (runner) => runner.opts.agent?.id !== created.agent.id && runner.opts.agent,
+  )!;
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'agent', name: 'look-check' },
+    text: `call agent_done ${JSON.stringify({
+      name: 'look-check',
+      report_path: report('look-check'),
+      findings: [{ severity: 'blocking', text: 'never expires' }],
+    })}`,
+  });
+  await expect.poll(async () => (await s.listed('look-check')).status).not.toBe('running');
+  s.other.live = {
+    turnTokens: 0,
+    context: { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true },
+  };
+  await s.client.request('findings.decide', {
+    session: s.session.id,
+    agent: 'look-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const woken = s.other.runners.findLast((runner) => runner.opts.agent?.id === created.agent.id)!;
+  await expect
+    .poll(() => woken.sent.some((input) => input.text.includes('never expires')))
+    .toBe(true);
+  expect(woken.sent[0]?.text).toBe('/compact');
+  expect(review.compactions).toBe(0);
+  woken.report({ type: 'compacted', id: 'c1', trigger: 'manual' });
+  const restated = () =>
+    woken.sent.filter((input) => input.text.includes('Your context was just compacted'));
+  for (const text of ['one', 'two']) {
+    await s.client.request('chat.send', {
+      session: s.session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  }
+  await expect.poll(() => woken.sent.some((input) => input.text.endsWith('two'))).toBe(true);
+  expect(restated()).toHaveLength(1);
+  expect(restated()[0]?.text).toContain('Build.');
+});
+
+test('a harness without an interface is compacted after a restart, by the size its files give', async () => {
+  const s = await boot((other) => {
+    other.givesSessionState = false;
+  });
+  let holder = '';
+  registerConversationFiles('grok-build', {
+    transcriptFiles: ({ id }) => [join(s.host.root, `${id}.jsonl`)],
+    lastContext: (path) => (path.endsWith(`${holder}.jsonl`) ? 250_000 : undefined),
+  });
+  const { session } = await s.client.request('session.create', {
+    workspace: 'shop',
+    name: 'checkout',
+    kind: 'active',
+    harness: 'grok-build',
+  });
+  const report = join(s.host.root, 'report.md');
+  writeFileSync(report, '## Done\n\n- x\n');
+  const runners = (agent: number) =>
+    s.other.runners.filter((runner) => runner.opts.agent?.id === agent);
+  const handedIn = async (name: string, extra: object, more: object = {}) => {
+    const { agent } = await s.client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind: 'implement',
+      mode: 'cold',
+      mission: 'Build.',
+      ...extra,
+    });
+    await expect.poll(() => runners(agent.id)[0]?.sent.length).toBe(1);
+    await s.client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: `call agent_done ${JSON.stringify({ name, report_path: report, ...more })}`,
+    });
+    await expect.poll(() => runners(agent.id)[0]!.closed).toBe(true);
+    return agent.id;
+  };
+  const look = await handedIn('look', {}, { produced: ['changes'] });
+  holder = runners(look)[0]!.id;
+  await handedIn(
+    'look-check',
+    { kind: 'review', target: 'look' },
+    { findings: [{ severity: 'blocking', text: 'never expires' }] },
+  );
+  s.client.close();
+  await s.host.restart();
+  const again = await s.connect();
+  await again.request('session.resume', { session: session.id });
+  await again.request('findings.decide', {
+    session: session.id,
+    agent: 'look-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await expect
+    .poll(() =>
+      runners(look)
+        .at(-1)!
+        .sent.some((input) => input.text.includes('never expires')),
+    )
+    .toBe(true);
+  expect(runners(look)).toHaveLength(2);
+  expect(runners(look)[1]!.compactions).toBe(1);
 });
 
 test.each([

@@ -1,4 +1,5 @@
-import { plainDecider, ROOM_FULL, type RoomChoices, type RoomState, type Waiting } from './room.ts';
+import { ROOM_FULL } from '@rucher/render';
+import { plainDecider, type RoomChoices, type RoomState, type Waiting } from './room.ts';
 
 const OLDER_COMMAND = 'an older heavy command waits for its room';
 const COMMAND_FIRST = 'a heavy command goes first';

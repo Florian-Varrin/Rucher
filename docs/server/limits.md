@@ -2,7 +2,7 @@
 
 ## Levels
 
-Every agent has a level, the load it is expected to put on the machine. It says how many points of the machine's [room](#room) the agent starts with; from then on its points [follow what it uses](#points-that-follow-use).
+Every agent has a level, the load it is expected to put on the machine: `light` (1), `medium` (2), `heavy` (3) or `very heavy` (4). Plans and the tools say it as `load`, in words, a number being taken too; kind, agent type and preset files keep their `level` key, a number. It says how many points of the machine's [room](#room) the agent starts with; from then on its points [follow what it uses](#points-that-follow-use).
 
 | Level | Points | Default description                                                      |
 | ----- | ------ | ------------------------------------------------------------------------ |
@@ -25,14 +25,16 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 **Starting by hand**: `agent.resume` with `force` and the agents' names starts them without room, with a `warning`. It is refused during an emergency ([`machine.brake`](../config.md#the-machine)), for as long as one still holds agents or commands frozen or pauses agents.
 
-**What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. They also show the server's current figures, the same words everywhere:
+**What is shown**: the server words the room for the app, the terminal and the agents, in shares of the machine and never in points or level numbers: the share of the [computed limit](#the-total), in whole percents. `rucher status` and `agent_list` say `waiting for room (heavy)` on a waiting agent (`waiting for room` alone for a light or medium one); the app shows the sentence of its wait there, with `heavy` or `very heavy` beside its name. The three say `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. They also show the server's current figures, the same words everywhere:
 
-- **The room**: `6 of 8 points used · limit 10, lowered: the machine was hot`, with the total and, while it is under the [limit](#the-total), the limit and why. The app has it under **Computer**, at the end of the jobs panel, `rucher status` under its clock line, `rucher server status` on its `room` line. The points used can be over the total.
-- **An agent's points** now, with those it started with and why they last changed (in the app, on hover).
-- **A wait**: the points a waiting or paused agent needs and why it waits now. The note of a paused one keeps why it was paused.
-- **Each heavy command**: whose it is, its points, whether it waits (and why) or runs, and for how long from the first minute on. The check of an apply reads `apply check of cache`, the one before a commit `check before the commit`. The app and `rucher status` list those of every session; `agent_list`, those of its session, or of its job for an orchestrator.
+- **The room**: `70% reserved, 10% free, 20% held back · reduced, it got hot`. The shares are reserved, free, held back (the room is under its [limit](#the-total) for now) and kept free by your setting; they add up to 100, or to the limit when it is set above 100. `rucher status` has it under its clock line, `rucher server status` on its `room` line. A gauge reads `27% reserved`, or `full` when nothing is free, and is tight from 85 % of the room available now, or when something waits for room. A reduced room comes with a sentence saying that nothing is stopped and that the room comes back by itself. Until the machine is read, no share is given.
+- **Each agent and command**: its share, and `heavy` from 4 points or `very heavy` from 8. An agent says why: the load it started with, more processor or memory use, less than it started with, or kept from before a pause.
+- **A wait**: one sentence with the current reason, such as `Waiting for room: cache-layer and pnpm test are heavy.` or `Waiting for room: room is reduced, the machine got hot.`; the heavy ones are named only when they hold most of what is used. Agents that hold room only to wait for you are named, and not counted as running. The agent's note, its session and the load journal keep a short reason that does not change each time another agent starts. The note of a paused one keeps why it was paused.
+- **Each heavy command**: whose it is, its share, whether it waits (and why) or runs, and for how long from the first minute on. The check of an apply reads `apply check of cache`, the one before a commit `check before the commit`. The app and `rucher status` list those of every session; `agent_list`, those of its session, or of its job for an orchestrator.
 
-In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
+The real use, apart from what is reserved, is read on demand (`machine.use`): processor threads and memory, in all, by Rucher and by other programs, and for each agent and command that holds room. What is not measured is absent, and there is no split where other programs are not measured (outside Linux).
+
+In the app, the row of a waiting or paused agent has **Start now…**, which asks `Start it without waiting? The machine may slow down or get hot.` (with the cause for a paused agent), and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
 
 While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen`, `heavy commands frozen` (when only those of sessions or orchestrators are) or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent and command it holds or pauses. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
 
@@ -65,23 +67,27 @@ A full test suite, end-to-end tests or a large build reserves its own points bef
 
 ### The total
 
-The total is what the room offers now. [`machine.points`](../config.md#the-machine) is its limit: the total goes under it when the machine has less to give, never over it. A lower total stops no agent; it only keeps new ones from starting.
+The total is what the room offers now. It goes under its limit when the machine has less to give, never over it. A lower total stops no agent; it only keeps new ones from starting.
 
-- **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as `machine.points`, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
+The computed limit is the real capacity of the machine: the smaller of its processor threads / 2, rounded down, and its memory in GiB / 4, rounded to the nearest whole (a machine sold with 16 or 32 GB reports a little less), never under 2. 22 threads and 61 GiB give 11, 8 threads and 15.5 GiB give 4. [`machine.points`](../config.md#the-machine) sets another limit, as a number or as a percentage of the computed one.
+
+- **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as the limit, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
 - **Heat**: each heat limit passed, [close or emergency](#pause-and-emergency-brake), takes 2 points at once.
 - **Back up**: 1 point for every 3 calm minutes, with no heat limit passed and other programs leaving more than the total.
 - **Server restart**: a total that heat had lowered stays lowered, and comes back the same way.
-- **Never under 2 points**, or `machine.points` when that is less.
+- **Never under 2 points**, or the limit when that is less.
 - **Not measured**: other programs are measured on Linux only, and lower nothing elsewhere. If their measure fails after they lowered the total, what they took comes back only once they are measured again; what heat took comes back as usual.
 
 ### Raising the limit
 
-The server never goes over `machine.points` by itself. When the limit alone keeps work waiting on a machine with plenty left, it asks you whether to raise it, with its figures.
+The server never goes over the limit by itself. When the limit alone keeps work waiting on a machine with plenty left, it asks you whether to raise it, with its figures.
 
-- **When**: agents and heavy commands waited more than an hour in all over the last 7 days, under the present limit. Each one's wait counts, so two that wait 30 minutes together make an hour.
+- **When**: agents and heavy commands waited more than an hour in all over the last 7 days, since the limit last changed and since your last answer. Each one's wait counts, so two that wait 30 minutes together make an hour.
+- **A change of the limit** starts the count again, however it was made: an accepted offer, the Settings screen, an edit of the file, even with the server stopped, the setting removed, or other hardware. The server keeps each limit with the date it noticed it, and compares at each reading of the machine. The same limit written another way is no change. While the config file is broken and none has loaded since the server started, or before the machine is read, nothing is counted or offered.
 - **What counts**: only time with the total at its limit, processors under 60 %, more than 30 % of the memory available, and no sensor that stayed within 10 °C of its first limit for `machine.close.seconds` (a shorter peak is ignored). Time from 2 minutes before a pause or a freeze to 10 minutes after it does not count, nor do the first 10 minutes of a server, which does not know what the one before it paused.
-- **The question** offers 2 points more. It shows in each session that waited, with one notification. Accepted, it writes `machine.points` in the global config and changes nothing else there; the new limit applies at once, and only waits after your answer count from then on, even if you put the old limit back by hand. Refused, it writes nothing and is not asked again for 7 days.
-- **If the limit is changed by hand** meanwhile, the question goes away.
+- **The offer** is 2 points more, or what is left: up to 100 % of the computed limit when it starts under it, else up to 125 %, rounded down to whole points. None is made once that is reached, so none on a machine of 2 points.
+- **The question** speaks of the maximum room in percent of the machine, as in "Raise the maximum room from 73% to 91%?". Over 100 % it says that it goes over the real capacity of the machine, so agents may reserve more than it has. It shows in each session that waited, with one notification. Accepted, it writes in `machine.points` of the global config the percentage that gives the new limit, or removes the key at 100 %, and changes nothing else there; the new limit applies at once. Refused, it writes nothing and is not asked again for 7 days, even if the limit changes meanwhile.
+- **If the limit changes** meanwhile, the question goes away, as does one of an older version that goes further than an offer made now would.
 
 The heat, memory and processor limits do not change.
 
@@ -89,7 +95,7 @@ The heat, memory and processor limits do not change.
 
 The server says what may run; the orchestrator of a job says which of its agents go first. It is asked only where there is something to choose between at least two of its agents:
 
-- **Room frees up** and not all of its waiting agents fit: it picks those to start now. A pick that takes more than the free points is refused. Those not picked wait until more room is free, counted from what the question announced. They are let go before that when the pick can no longer lead to a start (none of those picked is left to start and none did, the orchestrator no longer leads them), and nothing stays held by a pick while no agent runs. An agent that no longer waits cannot be picked.
+- **Room frees up** and not all of its waiting agents fit: it picks those to start now. A pick that takes more than what is free is refused. Those not picked wait until more room is free, counted from what the question announced. They are let go before that when the pick can no longer lead to a start (none of those picked is left to start and none did, the orchestrator no longer leads them), and nothing stays held by a pick while no agent runs. An agent that no longer waits cannot be picked.
 - **A limit gets close**: it puts its agents in the order to pause them. It is asked once for the episode, which ends when no limit has been passed for 2 minutes: the order holds until then, and after a brake that cut the question short the plain rule applies.
 - **Paused agents go on**: it puts them in the order to resume them.
 
@@ -167,3 +173,5 @@ While it runs, the server reads the machine and its agents every 5 seconds. They
 ### The load journal
 
 The server keeps 30 days of what the load did, in its [database](../reference/files-and-env.md): each wait for room, with its reasons, who held the points and the state of the machine meanwhile; each change of an agent's points or of the total, with its cause; each heavy command, with its points, its times, its return code and what it really used, to correct its `points` in the [`heavy`](../config.md#detailed-keys) list. For an `apply.check`, neither the return code nor the use is kept; on Windows, the use is not. No command or screen shows it yet.
+
+For a heavy command, the journal also keeps the folder `rucher run` was in and, when it is certain, the code it tested: a name for everything in the agent's worktree, untracked files included and ignored ones left out, which committing those files does not change. It is kept only when it is the same at the start and at the end of the command. The command starts once the first one is read, and after 2 seconds without it, with no code kept. None is kept for a command of a session or of an agent without a worktree, for one run outside that worktree or in an ignored folder of it, for a folder outside it named by an option such as `-C`, `--dir` or `--prefix`, for a worktree holding another repository or a submodule, for a command a restarted server found again, nor when the return code may not be the command's own: a pipe, `;`, `||`, `&`, several lines, or a construct such as `!`, `if`, `$(…)` or a shell script not given as a plain `-c`. The code leaves out ignored files, such as `node_modules` and build output, and does not show a file changed then put back while the command ran: to rely on a past result, compare the whole command and its folder, not the code alone.

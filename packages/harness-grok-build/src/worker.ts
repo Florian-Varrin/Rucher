@@ -311,6 +311,12 @@ async function connectAgent(sdk: Sdk, agentId: string, resume: boolean): Promise
   }
 }
 
+async function dropSandbox(): Promise<void> {
+  sandboxed = false;
+  post({ type: 'unsandboxed' });
+  agent = await connectAgent(await load(), agent!.agentId, true);
+}
+
 async function open(message: Open): Promise<void> {
   const { agentId, resume } = message;
   config = message.config;
@@ -407,10 +413,8 @@ async function deliver(message: Parameters<SDKAgent['send']>[0], delta: Delta): 
       return agent!.send(message, { ...own, local: { force: true } });
     }
     if (!noSandbox(error)) throw error;
-    sandboxed = false;
-    post({ type: 'unsandboxed' });
-    agent = await connectAgent(await load(), agent!.agentId, true);
-    return agent.send(message, own);
+    await dropSandbox();
+    return agent!.send(message, own);
   }
 }
 
@@ -515,8 +519,18 @@ async function send(message: Send, job: Job): Promise<void> {
   ended(await follow(run, job));
 }
 
+async function summarize(): Promise<Run> {
+  try {
+    return await agent!.summarize();
+  } catch (error) {
+    if (!noSandbox(error)) throw error;
+    await dropSandbox();
+    return agent!.summarize();
+  }
+}
+
 async function compact(seq: number, job: Job): Promise<void> {
-  const run = await agent!.summarize();
+  const run = await summarize();
   current = run;
   if (job.cancelled) await run.cancel();
   // summarize() takes no onDelta: its progress is only in the stream.

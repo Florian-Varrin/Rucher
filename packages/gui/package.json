@@ -39,6 +39,7 @@
     "@rucher/core": "workspace:*",
     "@rucher/harness-claude-code": "workspace:*",
     "@rucher/server": "workspace:*",
+    "@rucher/system": "workspace:*",
     "@tauri-apps/cli": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",

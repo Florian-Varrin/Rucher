@@ -4,6 +4,7 @@ import {
   type ChainStep,
   CLEARABLE_LAUNCH_FIELDS,
   type DeliverInput,
+  type DestinationInput,
   type Effort,
   type HarnessId,
   type LaunchProposalView,
@@ -35,6 +36,7 @@ export interface LaunchForm {
   mission: string;
   attachments: AttachmentInput[];
   deliver: DeliverInput | null;
+  destination: DestinationInput | null;
   // The steps after the pick, fixed now; null: none.
   then: ChainStep[] | null;
 }
@@ -55,6 +57,7 @@ export function emptyForm(): LaunchForm {
     mission: '',
     attachments: [],
     deliver: null,
+    destination: null,
     then: null,
   };
 }
@@ -124,6 +127,7 @@ export function createParams(
     ...mission,
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
     ...(form.deliver ? { deliver: form.deliver } : {}),
+    ...(form.destination ? { destination: form.destination } : {}),
     ...(proposal ? { proposal } : {}),
     ...(proposal && opened?.version ? { proposalVersion: opened.version } : {}),
     ...(cleared.length > 0 ? { cleared } : {}),
@@ -253,6 +257,7 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
     mission: fields?.mission ?? '',
     attachments: fields?.attachments ?? proposal.request.attachments ?? [],
     deliver: fields?.deliver ?? null,
+    destination: fields?.destination ?? null,
     then: fields?.then ?? null,
   };
 }

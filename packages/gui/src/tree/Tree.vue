@@ -8,6 +8,7 @@ import {
   onUpdated,
   reactive,
   ref,
+  watch,
 } from 'vue';
 import { direction, matchKey } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
@@ -25,8 +26,9 @@ import {
   sessionActions,
   SESSION_FILTERS,
   type SessionFilter,
-  sessionUnread,
+  sessionNews,
   timeLabel,
+  unreadHint,
   treeOf,
   type TreeSession,
   workspaceChoice,
@@ -160,6 +162,7 @@ async function createSession(): Promise<void> {
 }
 
 async function act(run: () => Promise<void>): Promise<void> {
+  state.error = null;
   try {
     await run();
   } catch (error) {
@@ -172,7 +175,6 @@ const detaching = ref<{ session: string; text: string } | null>(null);
 
 function detach(session: string, confirmed = false): void {
   detaching.value = null;
-  state.error = null;
   void act(async () => {
     const text = await props.desk.detachSession(session, confirmed);
     if (text) detaching.value = { session, text };
@@ -195,13 +197,15 @@ function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
   void act(run);
 }
 
-const renaming = ref<{ session: string; name: string; busy: boolean } | null>(null);
+const renaming = ref<{ session: string; name: string } | null>(null);
+// A name that did not go, for the next rename to start from.
+const unsentNames = new Map<string, string>();
 
 const rowOf = (session: string) =>
   root.value?.querySelector<HTMLElement>(`[data-session="${session}"]`);
 
 function startRename(session: TreeSession): void {
-  renaming.value = { session: session.id, name: session.name, busy: false };
+  renaming.value = { session: session.id, name: unsentNames.get(session.id) ?? session.name };
   void nextTick(() => {
     const input = rowOf(session.id)?.querySelector('input');
     input?.focus();
@@ -213,6 +217,11 @@ function endRename(refocus: boolean): void {
   const session = renaming.value?.session;
   renaming.value = null;
   if (refocus && session) void nextTick(() => rowOf(session)?.focus());
+}
+
+function cancelRename(): void {
+  if (renaming.value) unsentNames.delete(renaming.value.session);
+  endRename(true);
 }
 
 // A refresh may move the row being renamed, which takes the focus from its field.
@@ -243,25 +252,25 @@ onUpdated(() => {
 
 // Only a focus the user takes elsewhere in the app gives the edit up, not another window.
 function renameBlur(): void {
-  if (patching || renaming.value?.busy || !document.hasFocus()) return;
+  if (patching || !document.hasFocus()) return;
   endRename(false);
 }
 
-async function rename(session: TreeSession): Promise<void> {
+function rename(session: TreeSession): void {
   const current = renaming.value;
-  if (!current || current.busy) return;
+  if (!current) return;
   const name = current.name.trim();
-  if (!name || name === session.name) return endRename(true);
-  current.busy = true;
-  try {
-    await props.desk.renameSession(session.id, name);
-    if (renaming.value?.session !== session.id) return;
-    const field = renameField();
-    endRename(document.activeElement === field || document.activeElement === document.body);
-  } catch (error) {
-    state.error = (error as Error).message;
-    current.busy = false;
-  }
+  endRename(true);
+  unsentNames.delete(session.id);
+  if (!name || name === session.name) return;
+  void act(async () => {
+    try {
+      await props.desk.renameSession(session.id, name);
+    } catch (error) {
+      unsentNames.set(session.id, name);
+      throw error;
+    }
+  });
 }
 
 function menuItem(session: TreeSession, action: SessionAction): MenuItem {
@@ -346,9 +355,72 @@ function isUnread(session: string, agent: string | null): boolean {
   return props.chat.seen.unread(threadKey({ session, agent }));
 }
 
-function rowUnread(session: TreeSession): boolean {
-  return sessionUnread(session, (agent) => isUnread(session.id, agent));
+function arrivedAt(session: string, agent: string | null): string | undefined {
+  return props.chat.seen.last(threadKey({ session, agent }))?.arrived;
 }
+
+function rowNews(session: TreeSession) {
+  return sessionNews(
+    session,
+    (agent) => arrivedAt(session.id, agent),
+    props.chat.seen.sessionOpened(session.id),
+    (agent) => isUnread(session.id, agent),
+  );
+}
+
+function rowUnread(session: TreeSession): boolean {
+  const news = rowNews(session);
+  return news.own || news.agents.length > 0;
+}
+
+function rowUnreadHint(session: TreeSession): string {
+  const news = rowNews(session);
+  return unreadHint(news.own, news.agents);
+}
+
+const windowPresent = () => document.visibilityState === 'visible' && document.hasFocus();
+
+function openSelected(): void {
+  const session = state.selected?.session;
+  if (session) props.chat.seen.openSession(session, new Date().toISOString());
+}
+
+function openSelectedIfPresent(): void {
+  if (windowPresent()) openSelected();
+}
+
+watch(
+  () => state.selected?.session,
+  (session) => {
+    if (session) openSelected();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => {
+    const id = state.selected?.session;
+    if (!id) return '';
+    const session = sessions.value.find((each) => each.id === id);
+    const agents = session?.view
+      ? [
+          ...session.view.agents.map((agent) => agent.name),
+          ...session.view.jobs.flatMap((job) => job.finished.map((done) => done.name)),
+        ]
+      : [];
+    return [null, ...agents].map((agent) => arrivedAt(id, agent) ?? '').join('\n');
+  },
+  () => openSelectedIfPresent(),
+);
+
+onMounted(() => {
+  window.addEventListener('focus', openSelectedIfPresent);
+  document.addEventListener('visibilitychange', openSelectedIfPresent);
+});
+onUnmounted(() => {
+  window.removeEventListener('focus', openSelectedIfPresent);
+  document.removeEventListener('visibilitychange', openSelectedIfPresent);
+});
 
 function isSelected(session: string): boolean {
   return state.selected?.session === session;
@@ -356,7 +428,7 @@ function isSelected(session: string): boolean {
 
 // A past session with nothing going on takes one line.
 function isShort(session: TreeSession, level: 1 | 2): boolean {
-  return level === 2 && rowState(session).tone === 'idle';
+  return level === 2 && !session.settling && !session.saying && rowState(session).tone === 'idle';
 }
 
 function selectSession(session: TreeSession): void {
@@ -585,7 +657,7 @@ function key(
             :aria-level="entry.level"
             :class="{ indented: entry.level === 2 }"
             :aria-selected="isSelected(session.id)"
-            :aria-label="`Session ${session.name}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
+            :aria-label="`Session ${session.name}, ${session.saying ?? rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
             :tabindex="tabIndex(session.id, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
             :data-session="session.id"
@@ -610,10 +682,9 @@ function key(
                   class="rename"
                   aria-label="Session name"
                   data-testid="tree-rename"
-                  :readonly="renaming.busy"
                   @click.stop
                   @keydown.enter.exact.prevent="rename(session)"
-                  @keydown.esc.stop.prevent="endRename(true)"
+                  @keydown.esc.stop.prevent="cancelRename"
                   @blur="renameBlur"
                 />
                 <span
@@ -634,7 +705,7 @@ function key(
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
-                  title="Unread messages"
+                  :title="rowUnreadHint(session)"
                   data-testid="tree-unread"
                   aria-hidden="true"
                 ></span>
@@ -674,14 +745,14 @@ function key(
                 <span
                   class="dot"
                   :class="rowState(session).tone"
-                  :title="`${session.activity} · ${session.mode}`"
+                  :title="session.settling ? session.mode : `${session.activity} · ${session.mode}`"
                   data-testid="tree-attach"
                   aria-hidden="true"
                 ></span>
                 <span
                   class="name"
                   :data-testid="session.waiting > 0 ? 'tree-waiting' : 'tree-state'"
-                  >{{ rowState(session).text }}</span
+                  >{{ session.saying ?? rowState(session).text }}</span
                 >
                 <span class="time" data-testid="tree-time">{{
                   timeLabel(session.lastActiveAt, now)

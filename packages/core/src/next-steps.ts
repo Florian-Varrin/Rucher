@@ -15,6 +15,7 @@ import {
   splitMessage,
 } from '@rucher/render';
 import { delivery } from './code/deliver.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { hasInjectable } from './actions/report.ts';
 import { allInterfaces } from './harnesses/registry.ts';
 import { canSplit, planChoice } from './plan-choice.ts';
@@ -146,9 +147,22 @@ function nextStepsInput(
       !kept.includes(agent.recommendedThen?.then ?? '');
     return orphaned ? ['none', ...kept.filter((text) => text !== 'none')] : kept;
   };
+  const delivered = held ? undefined : delivery(carnet, agent);
+  const server = runsAgents(carnet, session);
+  // The server applies such work itself.
+  const aimed =
+    !server && delivered?.deliver.target === 'task' && agent.job !== null
+      ? carnet.jobs.require(session, agent.job).destination
+      : null;
   return {
     held,
     agent,
+    destination: aimed
+      ? {
+          name: WORKSPACE_PROVIDER.aimView(carnet.workspace, aimed).label,
+          folder: WORKSPACE_PROVIDER.aimFolder(carnet, aimed, delivered!.worktree!),
+        }
+      : undefined,
     questionTool: questionToolOf(carnet.sessions.get(session)?.harness),
     step,
     wholePlan: isWholePlan('implement', context.planSteps),
@@ -170,8 +184,8 @@ function nextStepsInput(
       .list(session)
       .filter((other) => other.status === 'running' && other.name !== agent.name)
       .map((other) => other.name),
-    delivery: held ? undefined : delivery(carnet, agent),
-    server: runsAgents(carnet, session),
+    delivery: delivered,
+    server,
     spec: specInput(carnet, session, agent),
   };
 }

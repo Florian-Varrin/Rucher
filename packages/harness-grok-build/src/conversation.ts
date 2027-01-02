@@ -53,7 +53,9 @@ type Line =
   // Where the entry of this id goes, once written; the next turn line forgets one never written.
   | { place: string }
   // A turn that started and has no end was cut.
-  | { turn: 'open' | 'closed' };
+  | { turn: 'open' | 'closed' }
+  // The context's size; null once a compaction has made it unknown.
+  | { context: number | null };
 
 const RUCHER_CONTEXT = /^<rucher-context>\n?([\s\S]*?)\n?<\/rucher-context>\s*/;
 const LAUNCH_REQUEST = /^Launch request (\d+)\./;
@@ -74,6 +76,26 @@ export function userEntry(input: RunnerInput, id: string, at: string): HistoryEn
   return { ...entry, text: typed };
 }
 
+function linesOf(path: string): Line[] {
+  if (!exists(path)) return [];
+  return readFile(path)
+    .split('\n')
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Line];
+      } catch {
+        // A process killed mid-write leaves a half line.
+        return [];
+      }
+    });
+}
+
+export function lastContext(path: string): number | undefined {
+  let context: number | null = null;
+  for (const line of linesOf(path)) if ('context' in line) context = line.context;
+  return context ?? undefined;
+}
+
 export class Conversations {
   private readonly folder: string;
 
@@ -86,18 +108,7 @@ export class Conversations {
   }
 
   private lines(id: string): Line[] {
-    const path = this.path(id);
-    if (!exists(path)) return [];
-    return readFile(path)
-      .split('\n')
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as Line];
-        } catch {
-          // A process killed mid-write leaves a half line.
-          return [];
-        }
-      });
+    return linesOf(this.path(id));
   }
 
   append(id: string, line: Line): void {

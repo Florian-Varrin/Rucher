@@ -1,4 +1,12 @@
-import type { JobStepView, StepLive, StepProblem, StepState, UndrawnStep } from '@rucher/protocol';
+import {
+  type JobStepView,
+  type Level,
+  LEVEL_WORDS,
+  type StepLive,
+  type StepProblem,
+  type StepState,
+  type UndrawnStep,
+} from '@rucher/protocol';
 import type { Direction } from '../shell/commands.ts';
 import { path, type Point, route } from './routes.ts';
 
@@ -51,7 +59,10 @@ export interface Node {
   agent: string | null;
   live: boolean;
   runTag: string | null;
-  level: number | null;
+  level: Level | null;
+  load: NonNullable<JobStepView['load']> | null;
+  // The load of a step that takes much of the machine.
+  heavy: string | null;
   follows: string[];
   errors: StepProblem[];
   warnings: StepProblem[];
@@ -220,7 +231,7 @@ export function graphOf(
       kind,
       view.reads ? `reads ${view.reads}` : '',
       view.runTag?.replaceAll('·', ' '),
-      view.level ? `load ${view.level}` : '',
+      view.level ? `load ${LEVEL_WORDS[view.level]}` : '',
       waits && !repeats ? '' : state.replace('✓ ', ''),
       repeats ? '' : why,
       view.change ?? '',
@@ -253,6 +264,8 @@ export function graphOf(
       live: live !== undefined,
       runTag: view.runTag ?? null,
       level: view.level ?? null,
+      load: view.load ?? null,
+      heavy: view.level && view.level >= 3 ? LEVEL_WORDS[view.level] : null,
       follows: follows.map((id) => titles.get(id)!),
       errors,
       warnings: noted,

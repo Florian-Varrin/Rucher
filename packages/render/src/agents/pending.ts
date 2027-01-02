@@ -207,6 +207,7 @@ export function substituteText(
 }
 
 export interface RaiseFigures {
+  // Percent of the machine.
   from: number;
   to: number;
   // Milliseconds.
@@ -216,21 +217,29 @@ export interface RaiseFigures {
   memory: number;
 }
 
-export const raiseTitle = (to: number) => `Raise the room to ${to} points?`;
+export function raiseTitle(from: number, to: number): string {
+  const over = to > 100 ? ', over the real capacity of the machine' : '';
+  return `Raise the maximum room from ${from}% to ${to}%${over}?`;
+}
+
 export const RAISE_LABELS = {
-  accept: (to: number) => `Raise to ${to}`,
-  refuse: (from: number) => `Keep ${from}`,
+  accept: (to: number) => `Raise to ${to}%`,
+  refuse: (from: number) => `Keep ${from}%`,
 };
 
 export function raiseText({ from, to, waited, cpu, memory }: RaiseFigures, config: string): string {
   const percent = (share: number) => `${Math.round(share * 100)} %`;
+  const over =
+    to > 100
+      ? 'This goes over the real capacity of the machine, so agents may reserve more than it has. '
+      : '';
   return (
-    `In 7 days, agents and heavy commands waited ${formatDuration(waited / 1000)} in all for the ` +
-    `room's ${from} points while this computer was far from its limits: processors at ` +
-    `${percent(cpu)} at most, ${percent(memory)} of the memory available at least, and no sensor ` +
-    `that stayed within 10 °C of its limit. Raising sets machine.points to ${to} in ${config}; the ` +
-    `heat, memory and processor limits do not change. If you keep ${from}, this is not asked again ` +
-    `for 7 days.`
+    `${over}In 7 days, agents and heavy commands waited ${formatDuration(waited / 1000)} in all ` +
+    `for a maximum room of ${from}% of the machine while this computer was far from its limits: ` +
+    `processors at ${percent(cpu)} at most, ${percent(memory)} of the memory available at least, ` +
+    `and no sensor that stayed within 10 °C of its limit. Raising writes the new maximum in ` +
+    `${config}; the heat, memory and processor limits do not change. If you keep ${from}%, this ` +
+    `is not asked again for 7 days.`
   );
 }
 
