@@ -188,6 +188,13 @@ export function stepRestarted(ctx: Ctx, session: string, job: number, step: stri
   );
 }
 
+/** The agents that did a step before it was started again. */
+export function formerStepAgents(ctx: Ctx, session: string, job: number, step: string): number[] {
+  return payloads(ctx, session, 'step_restarted', job)
+    .map((payload) => payload as { step: string; agent?: number | null })
+    .flatMap((payload) => (payload.step === step && payload.agent ? [payload.agent] : []));
+}
+
 /** A step nobody started is set aside, with why. False when it was no longer to start. */
 export function blockStep(
   ctx: Ctx,
@@ -228,14 +235,14 @@ function stepAt(ctx: Ctx, job: number, step: string) {
     .prepare("SELECT name FROM agents WHERE id = ? AND status != 'closed'")
     .get(row.agentId) as { name: string } | undefined;
   const held = row.agentId !== null && verifyHolds(ctx, row.step, getAgentById(ctx, row.agentId));
-  return { status: row.status, agent: open?.name, held };
+  return { status: row.status, agentId: row.agentId, agent: open?.name, held };
 }
 
 /** A blocked step is to start again, by another agent. */
 export function restartStep(ctx: Ctx, session: string, job: number, step: string): void {
   requireJob(ctx, session, job);
   transaction(ctx, () => {
-    const { status } = stepAt(ctx, job, step);
+    const { status, agentId } = stepAt(ctx, job, step);
     if (status !== 'blocked') {
       throw new RucherError(
         'INVALID_STATUS',
@@ -248,7 +255,7 @@ export function restartStep(ctx: Ctx, session: string, job: number, step: string
          WHERE job = ? AND id = ?`,
       )
       .run(nowIso(ctx), job, step);
-    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step } });
+    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step, agent: agentId } });
   });
 }
 
@@ -256,13 +263,14 @@ export function restartStep(ctx: Ctx, session: string, job: number, step: string
 export function rerunStep(ctx: Ctx, session: string, job: number, step: string): void {
   requireJob(ctx, session, job);
   transaction(ctx, () => {
+    const { agentId } = stepAt(ctx, job, step);
     ctx.db
       .prepare(
         `UPDATE job_steps SET status = 'pending', agent_id = NULL, updated_at = ?
          WHERE job = ? AND id = ?`,
       )
       .run(nowIso(ctx), job, step);
-    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step } });
+    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step, agent: agentId } });
   });
 }
 

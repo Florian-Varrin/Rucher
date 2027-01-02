@@ -9,6 +9,8 @@ import {
   MACHINE_ELSEWHERE,
   obsoleteKeys,
   obsoleteMessage,
+  oldCompactAbove,
+  oldCompactAboveMessage,
   parseConfig,
   type Source,
 } from './schema.ts';
@@ -106,7 +108,12 @@ export function obsoleteFileWarnings(paths: readonly string[]): string[] {
   return paths.flatMap((path) => {
     if (!existsSync(path)) return [];
     try {
-      return obsoleteKeys(readJson(path)).map((key) => obsoleteMessage(path, key));
+      const json = readJson(path);
+      const old = oldCompactAbove(json);
+      return [
+        ...obsoleteKeys(json).map((key) => obsoleteMessage(path, key)),
+        ...(old === undefined ? [] : [oldCompactAboveMessage(path, old)]),
+      ];
     } catch {
       return [];
     }

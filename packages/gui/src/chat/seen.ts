@@ -10,6 +10,8 @@ export interface SeenEntry {
 export interface ThreadSeen extends SeenEntry {
   // The last reply that reached this client.
   arrived?: string;
+  // When the thread was last opened: the dot uses this, the separator still uses `at`.
+  opened?: string;
 }
 
 // By thread key. A thread never opened has none.
@@ -60,7 +62,13 @@ export function localSeenStore(
       const ours = threads[thread];
       const seen = !ours || later(theirs.at, ours.at) ? theirs : ours;
       const arrived = later(theirs.arrived, ours?.arrived) ? theirs.arrived : ours?.arrived;
-      threads[thread] = { id: seen.id, at: seen.at, ...(arrived ? { arrived } : {}) };
+      const opened = later(theirs.opened, ours?.opened) ? theirs.opened : ours?.opened;
+      threads[thread] = {
+        id: seen.id,
+        at: seen.at,
+        ...(arrived ? { arrived } : {}),
+        ...(opened ? { opened } : {}),
+      };
     }
   });
 
@@ -89,7 +97,12 @@ export interface Seen {
   // Only moves forward.
   mark(thread: string, entry: SeenEntry): void;
   arrived(thread: string, at: string): void;
+  // Opening clears the dot without moving what the separator counts as seen.
+  open(thread: string, at: string): void;
   unread(thread: string): boolean;
+  // Opening a session clears its row; agents keep their own dots.
+  openSession(session: string, at: string): void;
+  sessionOpened(session: string): string | undefined;
 }
 
 export function createSeen(store: SeenStore): Seen {
@@ -103,9 +116,23 @@ export function createSeen(store: SeenStore): Seen {
       const known = store.get(thread);
       if (known && later(at, known.arrived)) store.set(thread, { ...known, arrived: at });
     },
+    open(thread, at) {
+      const known = store.get(thread);
+      if (known && later(at, known.opened)) store.set(thread, { ...known, opened: at });
+    },
     unread(thread) {
       const known = store.get(thread);
-      return known !== undefined && later(known.arrived, known.at);
+      if (!known) return false;
+      const cleared = later(known.opened, known.at) ? known.opened : known.at;
+      return later(known.arrived, cleared);
+    },
+    openSession(session, at) {
+      const key = `session:${session}`;
+      const known = store.get(key);
+      if (!known || later(at, known.at)) store.set(key, { id: null, at, opened: at });
+    },
+    sessionOpened(session) {
+      return store.get(`session:${session}`)?.at;
     },
   };
 }

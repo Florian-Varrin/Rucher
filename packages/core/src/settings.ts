@@ -1,17 +1,21 @@
 import {
-  defaultPoints,
+  computedLimit,
   deliverProblems,
   editJsonKey,
   GESTURES,
   globalConfigPath,
+  limitPercent,
+  machineGibibytes,
   machineProblems,
   machineSettings,
   parseConfig,
+  pointsLimit,
   readJsonKey,
   REMOVE,
   kindBases,
   resolveConfig,
   resolveDeliver,
+  roomWorth,
   sensorLevel,
   sensorOverride,
   sensorProblem,
@@ -26,21 +30,27 @@ import {
   EFFORTS,
   HARNESS_IDS,
   INTERFACES,
+  LEVEL_POINTS,
+  LEVEL_WORDS,
+  LEVELS,
   RucherError,
   type SettingCategory,
   type SettingColumn,
   type SettingControl,
+  type SettingRoom,
   type SettingRow,
   SettingsListResultSchema,
   type HarnessLoginStatus,
   type RunChoices,
 } from '@rucher/protocol';
+import { loadChoiceLabel } from '@rucher/render';
 import { exists, lstat, readFile, realPath, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { createHash } from 'node:crypto';
 import { globalConfigProblem, keepValidGlobal, keepValidWorkspace } from './config-store.ts';
 import { configLevels, definitions, resolvedConfig } from './config.ts';
 import { type EditorCatalogue, editorRunChoices } from './editor-choices.ts';
 import { keySet, keyVariable, keysProblem, keysSet } from './keys.ts';
+import { COMMAND_POINTS } from './points.ts';
 import { loadWorkspace, workspaceFilePath } from './workspace/workspace.ts';
 
 interface CatalogRow {
@@ -180,7 +190,7 @@ const KIND_TEXT: Record<string, string> = {
   plan: 'Splits the work into steps. A fork keeps the model of the session.',
   implement: 'Writes the code.',
   review: 'Reads the code and lists findings.',
-  verify: 'Runs the full test suite, tries the result if needed.',
+  verify: 'Runs the tests its brief asks for, tries the result if needed.',
   free: 'Anything that fits no other type.',
   'spec-index': 'Writes the index of a spec folder.',
 };
@@ -447,7 +457,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       key: 'context.compactAt',
       path: ['context', 'compactAt'],
       label: 'Compact at',
-      explanation: 'Size at which an agent compacts its context.',
+      explanation: "The harness's own limit: where an agent compacts its context.",
       category: 'context',
       group: null,
       control: 'text',
@@ -458,12 +468,14 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
     {
       key: 'context.compactAbove',
       path: ['context', 'compactAbove'],
-      label: 'Suggest compacting above',
-      explanation: 'Share of that size at which Rucher suggests it for the session.',
+      label: 'Compact above',
+      explanation:
+        "Past this, or 80 % of the harness's limit if lower, Rucher suggests compacting a session between two steps, and compacts an agent before new work.",
       category: 'context',
       group: null,
       control: 'text',
-      unit: '%',
+      unit: 'tokens',
+      placeholder: '200k',
       input: 'number',
     },
     {
@@ -693,21 +705,25 @@ function machineRows(): CatalogRow[] {
     input: 'number',
   });
   return [
-    number(
-      'machine.points',
-      ['machine', 'points'],
-      'Point limit',
-      'Agents and heavy commands share these points. Rucher can go lower when the machine is busy or hot, never higher.',
-      'Load',
-      'points',
-    ),
-    ...(['1', '2', '3', '4'] as const).map((level): CatalogRow => ({
-      key: `machine.levels.${level}`,
-      path: ['machine', 'levels', level],
-      label: `Level ${level}`,
-      explanation: 'What this level means, given to whoever chooses one.',
+    {
+      key: 'machine.points',
+      path: ['machine', 'points'],
+      label: 'Maximum room',
+      explanation:
+        'How much of this machine agents and heavy commands can reserve. Rucher goes lower by itself when the machine is hot or busy.',
       category: 'machine',
-      group: 'Levels',
+      group: 'Load',
+      control: 'text',
+      globalOnly: true,
+      input: 'text',
+    },
+    ...LEVELS.map((level): CatalogRow => ({
+      key: `machine.levels.${level}`,
+      path: ['machine', 'levels', String(level)],
+      label: loadChoiceLabel(level),
+      explanation: 'What this load means, given to whoever chooses one.',
+      category: 'machine',
+      group: 'Meaning of each load',
       control: 'text',
       globalOnly: true,
       input: 'text',
@@ -963,8 +979,10 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
     }
     return parsed;
   }
+  if (row.key === 'machine.points' && typeof raw === 'string' && /^\d+%$/.test(raw)) return raw;
   if (
     row.key === 'context.coldAbove' ||
+    row.key === 'context.compactAbove' ||
     row.key === 'context.compactAt' ||
     row.key === 'autonomy.budget.tokens'
   ) {
@@ -973,6 +991,12 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
     );
     if (!parsed.success)
       throw new RucherError('CONFIG_INVALID', `${row.key}: ${parsed.error.issues[0]?.message}`);
+    if (row.key === 'context.compactAbove' && parsed.data <= 100) {
+      const why = parsed.data
+        ? `${parsed.data} reads as an old percent`
+        : '0 would compact before each new work';
+      throw new RucherError('CONFIG_INVALID', `${row.key}: ${why}; give tokens, such as 200k`);
+    }
     return parsed.data;
   }
   if (row.key === 'autonomy.budget.timeout') {
@@ -983,7 +1007,7 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
       throw new RucherError('CONFIG_INVALID', `${row.key}: ${parsed.error.issues[0]?.message}`);
     return parsed.data;
   }
-  if (row.input === 'number') {
+  if (row.input === 'number' || row.key === 'machine.points') {
     if (typeof raw !== 'number' && typeof raw !== 'string') {
       throw new RucherError('CONFIG_INVALID', `${row.key}: a number`);
     }
@@ -1182,7 +1206,7 @@ function resolvedValue(
   if (key === 'machine.points' && !resolved.values.has(key)) {
     return {
       value: machine
-        ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+        ? computedLimit({ processors: machine.processors, memory: machine.memory })
         : null,
       source: { level: 'default', origin: 'default' },
     };
@@ -1289,7 +1313,7 @@ function defaultValue(key: string, machine?: MachineLive): unknown {
   if (key === 'tokens.equivalents') return {};
   if (key === 'machine.points') {
     return machine
-      ? defaultPoints({ processors: machine.processors, memory: machine.memory })
+      ? computedLimit({ processors: machine.processors, memory: machine.memory })
       : null;
   }
   if (key.startsWith('machine.')) {
@@ -1584,6 +1608,65 @@ function asMachine(text: string): Record<string, unknown> {
     // A broken file is refused before a write.
   }
   return {};
+}
+
+const ROOM_PERCENTS = [20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+// `set` is what the file holds, absent when the room is automatic.
+function settingRoom(set: number | string | undefined, machine: MachineLive): SettingRoom {
+  const computed = computedLimit(machine);
+  const size = `${machine.processors} threads and ${machineGibibytes(machine)} GiB`;
+  const told = (points: number) => {
+    const { threads, gibibytes } = roomWorth(points, machine);
+    return `Up to about ${threads} threads and ${gibibytes} GiB, on a machine with ${size}`;
+  };
+  const points = pointsLimit(set, computed);
+  const percent =
+    typeof set === 'string' ? Number.parseInt(set, 10) : limitPercent(points, computed);
+  const onSlider =
+    set === undefined || (typeof set === 'string' && ROOM_PERCENTS.includes(percent));
+  const notes = [
+    ...(onSlider ? [] : ['Set in your config file.']),
+    ...(points > computed ? ['This goes over the real capacity of the machine.'] : []),
+  ];
+  return {
+    custom: set !== undefined,
+    automatic: `Worked out from ${size}`,
+    choices: ROOM_PERCENTS.map((choice) => ({
+      percent: choice,
+      text: told(pointsLimit(`${choice}%`, computed)),
+    })),
+    current: { percent, text: told(points), note: notes.join(' ') || null },
+    position: Math.min(100, Math.max(20, Math.round(percent / 10) * 10)),
+  };
+}
+
+// A heavy command says its room as a load; its file holds the points of the level.
+function loadColumn(heavy: unknown): SettingColumn {
+  const loads = LEVELS.map((level) => ({
+    value: LEVEL_POINTS[level] as number | string,
+    label: LEVEL_WORDS[level],
+  }));
+  const usual = LEVELS.find((level) => LEVEL_POINTS[level] === COMMAND_POINTS)!;
+  const byHand = (Array.isArray(heavy) ? heavy : [])
+    .map((entry) => (entry as { points?: number }).points)
+    .filter((points) => points !== undefined && !loads.some((load) => load.value === points));
+  return {
+    id: 'points',
+    label: 'Load',
+    control: 'list',
+    values: [
+      ...loads,
+      { value: '', label: `${LEVEL_WORDS[usual]}, by default`, kept: true },
+      ...[...new Set(byHand)].map((points) => ({
+        value: points!,
+        label: 'set by hand',
+        kept: true,
+      })),
+    ],
+    unit: null,
+    readOnly: false,
+  };
 }
 
 function machineReading(row: CatalogRow, machine?: MachineLive): string | null {
@@ -1977,14 +2060,7 @@ function rowOf(
               unit: null,
               readOnly: false,
             },
-            {
-              id: 'points',
-              label: 'Points',
-              control: 'text',
-              values: null,
-              unit: null,
-              readOnly: false,
-            },
+            loadColumn(shown),
           ]
         : null),
     fixed: row.control === 'records' ? (row.fixed ?? false) : null,
@@ -1998,7 +2074,21 @@ function rowOf(
         ? 'From this computer.'
         : sourceText(source, page, changed),
     changed,
-    reset: changed ? (page ? 'Use the inherited value' : 'Back to default') : null,
+    // The room has its own Automatic choice.
+    reset:
+      changed && row.key !== 'machine.points'
+        ? page
+          ? 'Use the inherited value'
+          : 'Back to default'
+        : null,
+    ...(row.key === 'machine.points' && machine
+      ? {
+          room: settingRoom(
+            source.origin === 'key' ? (value as number | string) : undefined,
+            machine,
+          ),
+        }
+      : {}),
     item: row.item ?? null,
   };
 }

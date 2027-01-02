@@ -79,7 +79,9 @@ test('unknown keys, bad values and literal secrets are refused', () => {
   expect(codeOf(() => parse({ context: { coldAbove: 'lots' } }))).toBe('CONFIG_INVALID');
   expect(parse({ context: { compactAt: '150k' } }).get('context.compactAt')).toBe(150_000);
   expect(codeOf(() => parse({ context: { compactAt: '80k' } }))).toBe('CONFIG_INVALID');
-  expect(codeOf(() => parse({ context: { compactAbove: 120 } }))).toBe('CONFIG_INVALID');
+  expect(parse({ context: { compactAbove: '200k' } }).get('context.compactAbove')).toBe(200_000);
+  expect(parse({ context: { compactAbove: 120 } }).get('context.compactAbove')).toBe(120);
+  expect(codeOf(() => parse({ context: { compactAbove: 'lots' } }))).toBe('CONFIG_INVALID');
   expect(parse({ waves: { launch: 'auto' } }).get('waves.launch')).toBe('auto');
   expect(
     parse({ providers: { ollama: { url: 'http://spark:11434', local: true } } }).get(
@@ -110,6 +112,14 @@ test('obsolete permission keys are dropped with a warning, not refused', () => {
   ]);
 });
 
+test('an old compactAbove percent is ignored, never refused', () => {
+  const source = parse({ context: { compactAbove: 80 } });
+  expect(source.has('context.compactAbove')).toBe(false);
+  expect(parse({ context: { compactAbove: 1 } }).has('context.compactAbove')).toBe(false);
+  expect(parse({ context: { compactAbove: 100 } }).has('context.compactAbove')).toBe(false);
+  expect(resolveConfig({ global: source }).values.get('context.compactAbove')).toBe(200_000);
+});
+
 test('no config resolves to profile off: confirm, everything human, every kind on claude', () => {
   const { values, sources, problems } = resolveConfig();
   expect(values.get('autonomy.profile')).toBe('off');
@@ -119,8 +129,10 @@ test('no config resolves to profile off: confirm, everything human, every kind o
   expect(values.has('deliver')).toBe(false);
   expect(values.get('decide.model')).toBe('none');
   expect(values.get('context.coldAbove')).toBe(180000);
+  expect(values.get('context.compactAbove')).toBe(200000);
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
   expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
+  expect(sourceLabel(sources.get('context.compactAbove')!)).toBe('default');
   expect(problems).toEqual([]);
   const research = launchRun({ kind: 'research', context: 'cold', interface: 'claude-code' });
   expect(research.harness).toBe('claude-code');

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type Mode, RucherError } from '@rucher/protocol';
+import { LOAD_TWICE, type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import {
@@ -87,6 +87,18 @@ function formerKeys(schema: z.ZodObject): string[] {
   return 'isolated' in schema.shape ? ['worktree'] : [];
 }
 
+// `level` is still taken where `load` is: the number means the same.
+function withLoad(schema: z.ZodObject, args: Record<string, unknown>): Record<string, unknown> {
+  const load = schema.shape['load'] as z.ZodType | undefined;
+  if (!load || args['level'] === undefined) return args;
+  if (args['load'] !== undefined) throw new RucherError('INVALID_INPUT', LOAD_TWICE);
+  const parsed = load.safeParse(args['level']);
+  if (!parsed.success) {
+    throw new RucherError('INVALID_INPUT', parsed.error.issues[0]!.message);
+  }
+  return { ...args, load: parsed.data };
+}
+
 function leanInputSchema(advertised: z.ZodObject, validating: z.ZodObject): z.ZodObject {
   const standard = advertised['~standard'];
   const lean =
@@ -135,15 +147,20 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
   );
   for (const tool of toolsFor(mode, { asks: options.asks })) {
     const former = formerKeys(tool.schema);
-    const unadvertised = [...(takesSession(tool.schema) ? [] : ['session']), ...former];
+    const unadvertised = [
+      ...(takesSession(tool.schema) ? [] : ['session']),
+      ...('load' in tool.schema.shape ? ['level'] : []),
+      ...former,
+    ];
     const validating = tool.schema.extend(
       Object.fromEntries(unadvertised.map((key) => [key, z.unknown().optional()])),
     );
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
-      async (args: Record<string, unknown>, context): Promise<CallToolResult> => {
+      async (given: Record<string, unknown>, context): Promise<CallToolResult> => {
         try {
+          const args = withLoad(tool.schema, given);
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
           }

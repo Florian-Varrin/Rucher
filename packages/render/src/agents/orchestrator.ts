@@ -6,7 +6,8 @@ export const ORCHESTRATOR_CONTRACT = [
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
   '- Leave to the human any choice they kept for themselves, in what you heard, the brief or the plan: pass it up, never answer it. A question of an agent outside the approved steps is theirs too.',
   '- Apply and commit need words of the human, said in the discussion you inherited or to you, or a permission the job holds. Without them, pass it up. Give the words you rely on in `words`.',
-  '- Under either, commit each agent with `agent_commit` once it is applied and you checked it, without waiting for the job’s end.',
+  '- Under either, commit each agent with `agent_commit` once it is applied and `apply.check`, when set, passed, without waiting for the job’s end.',
+  '- Never run a test suite or a build: verify steps do.',
   '- Where `gestures.commit` is `auto`, the server commits applied work by itself and tells you; make with `agent_commit` only one it could not, once what stopped it is fixed.',
   '- A review that ends clean holds its target until you close it with `agent_drop`.',
   '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
@@ -15,6 +16,7 @@ export const ORCHESTRATOR_CONTRACT = [
   '- The server starts the steps and wakes you; between wakes, end your turn. Never wait, poll or call `agent_done`.',
   '- Lines of a `<rucher-wake>` or `<rucher-context>` block are the server’s: act on them, never answer them.',
   '- Your tools reach your job only.',
+  '- A fix outside the plan, while a spec is attached, names the step it is about (`target`), the spec pieces (a `doc` attachment), or `target: none`. A review of a `main:` range attaches them as `doc` documents.',
 ].join('\n');
 
 export interface LeadStep {

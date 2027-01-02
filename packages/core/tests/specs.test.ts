@@ -9,7 +9,15 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { Carnet, MEMORY_DB, openDatabase, type Workspace } from '../src/index.ts';
+import {
+  Carnet,
+  createWorkspace,
+  loadWorkspace,
+  MEMORY_DB,
+  openDatabase,
+  type Workspace,
+} from '../src/index.ts';
+import { writeWorkspaceSpecs } from '../src/workspace/workspace.ts';
 import { makeClock, SESSION, tempDirectory, testHome, testWorkspace } from './helpers.ts';
 
 const OVERVIEW = `# Overview
@@ -325,6 +333,102 @@ test('each reader sees what it read that changed since', () => {
   ]);
 });
 
+function detachedRows(carnet: Carnet) {
+  return carnet.db
+    .prepare('SELECT path, place, session_id AS sessionId FROM detached_specs ORDER BY id')
+    .all() as { path: string; place: string; sessionId: string | null }[];
+}
+
+test('a detach keeps the folder, and past or dormant sessions keep theirs attached', () => {
+  const { carnet } = setup();
+  const folder = shopSpec();
+  carnet.specs.add(SESSION, { path: folder });
+  const stored = carnet.specs.folders(SESSION)[0]!.path;
+  carnet.specs.remove(SESSION, { path: folder });
+  expect(carnet.specs.folders(SESSION)).toEqual([]);
+  expect(detachedRows(carnet)).toEqual([{ path: stored, place: 'session', sessionId: SESSION }]);
+
+  carnet.specs.add(SESSION, { path: folder });
+  expect(detachedRows(carnet)).toEqual([]);
+  carnet.sessions.done(SESSION);
+  expect(carnet.specs.folders(SESSION).map((item) => item.path)).toEqual([stored]);
+  carnet.sessions.hide(SESSION);
+  expect(carnet.specs.folders(SESSION).map((item) => item.path)).toEqual([stored]);
+  expect(detachedRows(carnet)).toEqual([]);
+});
+
+test('archive by hand, by age, of a workspace, and purge keep the folders', () => {
+  const { carnet, root } = setup();
+  const folder = shopSpec();
+  carnet.specs.add(SESSION, { path: folder });
+  const stored = carnet.specs.folders(SESSION)[0]!.path;
+  carnet.sessions.drop(SESSION);
+  expect(carnet.specs.folders(SESSION)).toEqual([]);
+  expect(detachedRows(carnet)).toEqual([{ path: stored, place: 'session', sessionId: SESSION }]);
+
+  const aged = '11111111-99c7-4c8f-8447-50ce30696e5a';
+  carnet.sessions.upsertFromHook({ session_id: aged, cwd: root, source: 'startup' });
+  carnet.specs.add(aged, { path: folder });
+  carnet.db
+    .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
+    .run('2020-01-01T00:00:00.000Z', aged);
+  // Age counts the workspace's active days after the session went idle.
+  for (let day = 1; day <= 10; day++) {
+    carnet.db
+      .prepare(`INSERT INTO events (session, type, at) VALUES (?, 'session.started', ?)`)
+      .run(SESSION, `2026-10-${String(day).padStart(2, '0')}T12:00:00.000Z`);
+  }
+  carnet.sessions.sweepAged();
+  expect(detachedRows(carnet).find((row) => row.sessionId === aged)).toMatchObject({
+    path: stored,
+    place: 'session',
+  });
+
+  const kept = '22222222-99c7-4c8f-8447-50ce30696e5a';
+  carnet.sessions.upsertFromHook({ session_id: kept, cwd: root, source: 'startup' });
+  carnet.specs.add(kept, { path: folder });
+  carnet.workspaces.archive();
+  expect(carnet.specs.folders(kept)).toEqual([]);
+  expect(detachedRows(carnet).find((row) => row.sessionId === kept)).toMatchObject({
+    path: stored,
+    place: 'session',
+  });
+
+  carnet.db
+    .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
+    .run('2020-01-01T00:00:00.000Z', SESSION);
+  carnet.sessions.purge(kept, 3);
+  expect(detachedRows(carnet).some((row) => row.path === stored)).toBe(true);
+});
+
+test('a workspace detach records the typed path, and a later attach by another spelling clears it', () => {
+  const home = tempDirectory('home-');
+  const folder = write(join(home, 'specs'), {
+    'rucher-index.yaml': index(ENTRIES),
+    'overview.md': OVERVIEW,
+    'features/checkout.md': '# Checkout\nPay.\n',
+  });
+  const env = { ...testHome(), HOME: home };
+  const created = createWorkspace('shop', { env });
+  writeWorkspaceSpecs(created.definition, ['~/specs']);
+  const workspace = loadWorkspace('shop', env);
+  const carnet = new Carnet(openDatabase(MEMORY_DB), workspace, { now: makeClock(), env });
+  carnet.sessions.upsertFromHook({
+    session_id: SESSION,
+    cwd: workspace.runDirectory,
+    source: 'startup',
+  });
+
+  carnet.specs.detachFromWorkspace({ path: '~/specs' });
+  expect(detachedRows(carnet)).toEqual([{ path: '~/specs', place: 'workspace', sessionId: null }]);
+  expect(
+    JSON.parse(readFileSync(join(workspace.definition, 'workspace.json'), 'utf8')).specs,
+  ).toEqual([]);
+
+  carnet.specs.add(SESSION, { path: folder });
+  expect(detachedRows(carnet)).toEqual([]);
+});
+
 test('a session merged into another brings its folders and reads', () => {
   const { carnet, root } = setup();
   const [shared, own] = [shopSpec(), shopSpec()];
@@ -424,4 +528,21 @@ test('files are read while other connections can write', () => {
   expect(locked).toBe(0);
   db.close();
   other.close();
+});
+
+test('a detach from an agent is undone for it, also once it is closed', () => {
+  const { carnet } = setup();
+  const folder = shopSpec();
+  addAgent(carnet, 'cart');
+  carnet.specs.add(SESSION, { path: folder, agent: 'cart' });
+  carnet.specs.remove(SESSION, { path: folder, agent: 'cart' });
+  carnet.agents.drop(SESSION, 'cart');
+
+  expect(
+    carnet.specs.undetach({ level: 'session', session: SESSION }, { path: folder }),
+  ).toBeUndefined();
+  carnet.specs.undetach({ level: 'agent', session: SESSION, agent: 'cart' }, { path: folder });
+  expect(carnet.specs.folders(SESSION, { agent: 'cart' })).toMatchObject([
+    { level: 'agent', path: folder },
+  ]);
 });

@@ -34,7 +34,11 @@ test('a compacted agent is told what to reread, the main keeps its digest', () =
   const plan = carnet.agents.start('s1', { name: 'map', task: 't', kind: 'plan' });
   const implement = carnet.agents.start('s1', { name: 'fix', task: 't', kind: 'implement' });
   const store = { forSession: () => carnet } as unknown as CarnetStore;
-  const main = { context: () => undefined } as unknown as MainChannel;
+  let starting = false;
+  const main = {
+    context: () => undefined,
+    compactingAtStart: () => starting,
+  } as unknown as MainChannel;
   const agentHooks = hooks(store, main);
   const notes = join(cwd, 'notes', `map-${plan.id}.md`);
 
@@ -47,10 +51,12 @@ test('a compacted agent is told what to reread, the main keeps its digest', () =
     `reread your notes in \`${notes}\``,
   );
   expect(agentHooks.sessionStart('s1', 'compact', implement.id)).toContain(
-    'reread your brief with `agent_brief` and your diff',
+    'reread your brief with `agent_brief` (name `fix`) and your diff',
   );
   expect(agentHooks.sessionStart('s1', 'compact', implement.id + 1)).toBeUndefined();
   expect(agentHooks.sessionStart('s1', 'startup', plan.id)).toBeUndefined();
+  starting = true;
+  expect(agentHooks.sessionStart('s1', 'compact', plan.id)).toBeUndefined();
   const digest = agentHooks.sessionStart('s1', 'compact', undefined);
   expect(digest).toContain('Agents: 2 running');
   expect(digest).not.toContain('just compacted');
@@ -65,7 +71,8 @@ function compactedAgent(kind: 'research' | 'plan') {
   carnet.sessions.upsertFromHook({ session_id: 's1', cwd, source: 'startup' });
   const { id } = carnet.agents.start('s1', { name: 'map', task: 't', kind });
   const store = { forSession: () => carnet } as unknown as CarnetStore;
-  const agentHooks = hooks(store, {} as MainChannel);
+  const main = { compactingAtStart: () => false } as unknown as MainChannel;
+  const agentHooks = hooks(store, main);
   const notes = join(cwd, 'notes', `map-${id}.md`);
   mkdirSync(dirname(notes), { recursive: true });
   const reminder = () => agentHooks.sessionStart('s1', 'compact', id);
@@ -76,11 +83,11 @@ test('a promoted read-only agent rereads its brief too', () => {
   const { carnet, notes, reminder } = compactedAgent('research');
   carnet.agents.promote('s1', 'map', { kind: 'plan' });
   expect(reminder()).toContain(
-    `reread your brief with \`agent_brief\`. You have no notes: start \`${notes}\``,
+    `reread your brief with \`agent_brief\` (name \`map\`). You have no notes: start \`${notes}\``,
   );
   writeFileSync(notes, 'finding\n');
   expect(reminder()).toContain(
-    `reread your brief with \`agent_brief\` and your notes in \`${notes}\``,
+    `reread your brief with \`agent_brief\` (name \`map\`) and your notes in \`${notes}\``,
   );
   carnet.close();
 });
@@ -89,8 +96,25 @@ test('a read-only agent with no usable notes path is told of no diff', () => {
   const { carnet, notes, reminder } = compactedAgent('research');
   symlinkSync('elsewhere', notes);
   expect(reminder()).toBe(
-    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief`, then recheck in the code any reference you can no longer vouch for.',
+    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` (name `map`), then recheck in the code any reference you can no longer vouch for.',
   );
+  carnet.close();
+});
+
+test("an agent's compaction brief follows its type; a main gets none", () => {
+  const root = mkdtempSync(join(tmpdir(), 'run-hooks-'));
+  const env = { RUCHER_HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  const cwd = createWorkspace('shop', { env, repos: [] }).runDirectory;
+  const carnet = openCarnet({ cwd, env });
+  carnet.sessions.upsertFromHook({ session_id: 's1', cwd, source: 'startup' });
+  const plan = carnet.agents.start('s1', { name: 'map', task: 't', kind: 'plan' });
+  const store = { forSession: () => carnet } as unknown as CarnetStore;
+  const agentHooks = hooks(store, {} as MainChannel);
+  expect(agentHooks.preCompact?.('s1', plan.id)).toContain("human's decisions");
+  expect(agentHooks.preCompact?.('s1', undefined)).toBeUndefined();
+  expect(agentHooks.preCompact?.('s1', plan.id + 1)).toBeUndefined();
+  carnet.agents.promote('s1', 'map', { kind: 'implement' });
+  expect(agentHooks.preCompact?.('s1', plan.id)).toContain('files you changed');
   carnet.close();
 });
 

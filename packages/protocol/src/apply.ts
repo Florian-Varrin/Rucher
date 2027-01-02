@@ -79,6 +79,8 @@ export type ApplyEntry = z.infer<typeof ApplyEntrySchema>;
 
 export const ApplyRepoSchema = z.object({
   repo: z.string().min(1),
+  // What to show in place of `repo`.
+  label: z.string().optional(),
   // Who is writing to the repo; `apply` is absent for a gesture on several entries.
   lock: z
     .object({

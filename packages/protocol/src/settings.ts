@@ -42,6 +42,8 @@ export type SettingControl = z.infer<typeof SettingControlSchema>;
 export const SettingValueSchema = z.object({
   value: z.unknown(),
   label: z.string().min(1),
+  // Offered only where it is the current value.
+  kept: z.boolean().optional(),
 });
 
 // Wire form of a run pair in a row and in settings.set: the parsed object, never the short string.
@@ -70,6 +72,21 @@ export const RunChoicesSchema = z.object({
   starts: z.array(z.object({ value: AgentModeSchema, label: z.string().min(1) })).nullable(),
 });
 export type RunChoices = z.infer<typeof RunChoicesSchema>;
+
+export const RoomShareSchema = z.object({
+  percent: z.number().int(),
+  text: z.string().min(1),
+});
+
+// The maximum room as a share of the machine; `custom` false is automatic.
+export const SettingRoomSchema = z.object({
+  custom: z.boolean(),
+  automatic: z.string().min(1),
+  choices: z.array(RoomShareSchema),
+  current: RoomShareSchema.extend({ note: z.string().nullable() }),
+  position: z.number().int(),
+});
+export type SettingRoom = z.infer<typeof SettingRoomSchema>;
 
 export const SettingColumnSchema = z.object({
   id: z.string().min(1),
@@ -145,6 +162,8 @@ export const SettingRowSchema = z.object({
   sourceText: z.string().min(1),
   changed: z.boolean(),
   reset: z.string().nullable(),
+  // Older servers omit it.
+  room: SettingRoomSchema.nullable().optional(),
   // The Agents list item this row belongs to: `default`, or a kind name. Older servers omit it.
   item: z.string().min(1).nullable().optional(),
 });

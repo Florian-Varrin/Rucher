@@ -499,3 +499,137 @@ test('a valid config still loads when the last valid copy cannot be written', ()
   }
   expect(readFileSync(global, 'utf8')).toContain('pnpm lint');
 });
+
+test('compact above is a number of tokens', () => {
+  const env = testHome();
+  settingsSet(env, { key: 'context.compactAbove', value: '150k' });
+  const row = settingsList(env, {}).settings.find((item) => item.key === 'context.compactAbove');
+  expect(row).toMatchObject({ value: 150_000, unit: 'tokens', placeholder: '200k' });
+});
+
+test('compact above refuses an old percent and 0', () => {
+  const env = testHome();
+  for (const value of ['1', '80', '100']) {
+    expect(() => settingsSet(env, { key: 'context.compactAbove', value })).toThrow('old percent');
+  }
+  expect(() => settingsSet(env, { key: 'context.compactAbove', value: '0' })).toThrow(
+    'compact before each new work',
+  );
+  settingsSet(env, { key: 'context.compactAbove', value: '101' });
+});
+
+const GIBIBYTE = 1024 ** 3;
+const LARGE = { processors: 22, memory: 61 * GIBIBYTE, sensors: [] };
+const SMALL = { processors: 8, memory: 15.5 * GIBIBYTE, sensors: [] };
+
+function roomRow(points?: number | string, machine = LARGE) {
+  const { env, global } = setup();
+  if (points !== undefined) writeFileSync(global, JSON.stringify({ machine: { points } }));
+  return settingsList(env, { machine }).settings.find((row) => row.key === 'machine.points')!;
+}
+
+test.each([
+  {
+    machine: LARGE,
+    size: '22 threads and 61 GiB',
+    most: '22 threads and 44 GiB',
+    least: '4 threads and 8 GiB',
+  },
+  {
+    machine: SMALL,
+    size: '8 threads and 16 GiB',
+    most: '8 threads and 16 GiB',
+    least: '4 threads and 8 GiB',
+  },
+])('an automatic room on $size says how it is worked out', ({ machine, size, most, least }) => {
+  const row = roomRow(undefined, machine);
+  expect(row.label).toBe('Maximum room');
+  expect(row.reset).toBeNull();
+  expect(row.room).toMatchObject({
+    custom: false,
+    automatic: `Worked out from ${size}`,
+    current: {
+      percent: 100,
+      text: `Up to about ${most}, on a machine with ${size}`,
+      note: null,
+    },
+    position: 100,
+  });
+  expect(row.room!.choices.map((choice) => choice.percent)).toEqual([
+    20, 30, 40, 50, 60, 70, 80, 90, 100,
+  ]);
+  expect(row.room!.choices[0]!.text).toBe(`Up to about ${least}, on a machine with ${size}`);
+});
+
+const OVER = 'This goes over the real capacity of the machine.';
+const FROM_FILE = 'Set in your config file.';
+
+test.each([
+  ['70%', 70, 70, '14 threads and 28 GiB', null],
+  ['75%', 75, 80, '16 threads and 32 GiB', FROM_FILE],
+  ['10%', 10, 20, '4 threads and 8 GiB', FROM_FILE],
+  ['125%', 125, 100, '26 threads and 52 GiB', `${FROM_FILE} ${OVER}`],
+  [6, 55, 60, '12 threads and 24 GiB', FROM_FILE],
+  [20, 182, 100, '40 threads and 80 GiB', `${FROM_FILE} ${OVER}`],
+])('a room written %s shows as %i %%', (points, percent, position, worth, note) => {
+  expect(roomRow(points).room).toMatchObject({
+    custom: true,
+    current: {
+      percent,
+      text: `Up to about ${worth}, on a machine with 22 threads and 61 GiB`,
+      note,
+    },
+    position,
+  });
+});
+
+test('the room is written as a percentage, and Automatic removes it', () => {
+  const { env, global, read } = setup();
+  const points = () =>
+    (JSON.parse(read(global)) as { machine?: { points?: unknown } }).machine?.points;
+  settingsSet(env, { key: 'machine.points', value: '70%', machine: LARGE });
+  expect(points()).toBe('70%');
+  const reset = settingsReset(env, { key: 'machine.points', machine: LARGE });
+  expect(points()).toBeUndefined();
+  expect(reset.setting.room?.custom).toBe(false);
+  settingsUndo(env, { token: reset.undo!, machine: LARGE });
+  expect(points()).toBe('70%');
+  expect(() => settingsSet(env, { key: 'machine.points', value: '130%', machine: LARGE })).toThrow(
+    'percentage',
+  );
+  expect(points()).toBe('70%');
+});
+
+test('a heavy command set by hand is offered as it is, and another edit leaves it', () => {
+  const { env, global, read } = setup();
+  writeFileSync(
+    global,
+    JSON.stringify({
+      heavy: [{ command: 'pnpm test', points: 6 }, { command: 'pnpm build' }],
+    }),
+  );
+  const row = () => settingsList(env, {}).settings.find((one) => one.key === 'heavy')!;
+  const load = row().columns![1]!;
+  expect(load).toMatchObject({ label: 'Load', control: 'list' });
+  expect(load.values).toEqual([
+    { value: 1, label: 'light' },
+    { value: 2, label: 'medium' },
+    { value: 4, label: 'heavy' },
+    { value: 8, label: 'very heavy' },
+    { value: '', label: 'heavy, by default', kept: true },
+    { value: 6, label: 'set by hand', kept: true },
+  ]);
+  settingsSet(env, {
+    key: 'heavy',
+    value: [
+      { command: 'pnpm test', points: 6 },
+      { command: 'pnpm build', points: 8 },
+      { command: 'pnpm lint', points: '' },
+    ],
+  });
+  expect((JSON.parse(read(global)) as { heavy: unknown }).heavy).toEqual([
+    { command: 'pnpm test', points: 6 },
+    { command: 'pnpm build', points: 8 },
+    { command: 'pnpm lint' },
+  ]);
+});

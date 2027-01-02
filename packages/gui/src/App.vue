@@ -35,6 +35,8 @@ import DataBand from './shell/DataBand.vue';
 import { offered } from './shell/actions.ts';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
+import { createMachine } from './shell/machine.ts';
+import MachineGauge from './shell/MachineGauge.vue';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
@@ -44,15 +46,21 @@ import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
 import { OPEN_AGENT } from './chat/thread.ts';
 import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
-import { treeOf } from './tree/tree.ts';
+import { treeOf, waitingIn } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
 const chat = createChat();
-const launcher = createLauncher();
+const launcher = createLauncher((session, proposal) =>
+  desk.dismissProposal(session, proposal).catch((error: unknown) => {
+    notice.show(`Not dismissed: ${(error as Error).message}`);
+    throw error;
+  }),
+);
 const references = createReferences();
 const presets = createPresets();
 const specs = createSpecs();
+const machine = createMachine();
 const layout = createLayout();
 const settings = createSettings(
   { vim: vimStore, layout, times },
@@ -66,6 +74,7 @@ const desk = createDesk(currentPlatform(), {
     presets.attach(client);
     specs.attach(client);
     settings.attach(client);
+    machine.attach(client);
   },
 });
 const modal = createModal();
@@ -77,9 +86,12 @@ const sessionOf = (session: string) =>
 const series = createSeries({
   desk,
   chat,
-  items: (session) => sessionOf(session)?.pending ?? [],
+  notice,
+  composing: () => chat.field.text !== '',
+  items: (session) => waitingIn(desk.state, session),
   aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],
+  storage: globalThis.localStorage,
 });
 const state = desk.state;
 const saveUnsent = createSaveUnsent({
@@ -100,7 +112,7 @@ provide(
     paletteOpen,
     launcher,
     () => chatView.value?.referencesOpen === true || specs.state.shown !== null,
-    () => settings.state.open,
+    () => settings.state.open || machine.state.open,
     (at) => specs.state.shown !== null || specsView.value?.takesDrop(at) === true,
   ),
 );
@@ -228,6 +240,7 @@ const { host, open } = createHost({
   specs: () => specsView.value,
   tree: () => treeView.value,
   jobs: () => jobsView.value,
+  machine,
 });
 const offeredPresets = computed(() =>
   presetsOf(presets.state.listed, COMMANDS, served.value !== null),
@@ -298,6 +311,7 @@ watch(
   () => JSON.stringify([selectedSession.value?.pending, selectedSession.value?.aside]),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
+    else series.forgetOutdated();
   },
 );
 // What is read, like what is answered, belongs to the session in view.
@@ -423,7 +437,8 @@ onUnmounted(() => {
         <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
+        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" :notice="notice" />
+        <MachineGauge :desk="desk" :machine="machine" :settings="settings" />
       </template>
     </TopBar>
     <VersionGate :desk="desk" :save-unsent="saveUnsent" />
@@ -468,17 +483,6 @@ onUnmounted(() => {
             @palette="openPalette"
           />
         </div>
-        <SpecsPanel
-          ref="specsView"
-          :specs="specs"
-          :layout="layout"
-          :workspace="workspace"
-          :away="!workspaces.active.value"
-          :offline="state.connection !== 'open'"
-          :can-launch="selectedSession?.can.message === true"
-          :session="selectedSession?.id ?? null"
-          :platform="desk.platform"
-        />
       </div>
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
       <main class="center" data-testid="panel-center">
@@ -488,6 +492,7 @@ onUnmounted(() => {
             :series="series"
             :unsaved="unsaved?.agent"
             :unsaved-item="unsavedItem"
+            :modal="modal"
             @edit="editProposal"
             @detail="host.openDetail"
             @plan="host.openDetail"
@@ -515,8 +520,8 @@ onUnmounted(() => {
                 type="button"
                 class="toggle"
                 data-testid="toggle-jobs"
-                :aria-label="layout.hidden.right ? 'Show jobs' : 'Hide jobs'"
-                title="Jobs (Alt+D)"
+                :aria-label="layout.hidden.right ? 'Show jobs and specs' : 'Hide jobs and specs'"
+                title="Jobs and specs (Alt+D)"
                 @click="layout.toggle('right')"
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
@@ -542,22 +547,35 @@ onUnmounted(() => {
       />
       <div
         v-show="!layout.hidden.right"
-        class="panel"
+        class="panel column"
         :style="{ width: `${layout.widths.right}px` }"
         data-testid="panel-right"
       >
-        <JobsPanel
-          ref="jobsView"
-          :desk="desk"
-          :chat="chat"
-          :notice="notice"
-          :session="selectedSession"
-          :current="openedItem?.id"
-          :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
-          @open="(item) => open(item.id)"
-          @agent="openAgent"
-          @plan="openPlan"
-          @graph="openJob"
+        <div class="agents">
+          <JobsPanel
+            ref="jobsView"
+            :desk="desk"
+            :chat="chat"
+            :notice="notice"
+            :session="selectedSession"
+            :current="openedItem?.id"
+            :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
+            @open="(item) => open(item.id)"
+            @agent="openAgent"
+            @plan="openPlan"
+            @graph="openJob"
+          />
+        </div>
+        <SpecsPanel
+          ref="specsView"
+          :specs="specs"
+          :layout="layout"
+          :workspace="workspace"
+          :away="!workspaces.active.value"
+          :offline="state.connection !== 'open'"
+          :can-launch="selectedSession?.can.message === true"
+          :session="selectedSession?.id ?? null"
+          :platform="desk.platform"
         />
       </div>
     </div>
@@ -640,7 +658,6 @@ body,
 }
 button,
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
@@ -656,7 +673,6 @@ button:disabled {
   cursor: default;
 }
 input,
-select,
 textarea {
   background: var(--field);
 }
@@ -666,7 +682,6 @@ textarea::placeholder {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible,
 textarea:focus-visible {
   outline: 1px solid var(--focus);
   outline-offset: 0;
@@ -723,7 +738,12 @@ dialog::backdrop {
 }
 .sessions {
   flex: 1 1 0;
-  min-height: 260px;
+  min-height: 0;
+}
+.agents {
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow: hidden;
 }
 .center {
   flex: 1;

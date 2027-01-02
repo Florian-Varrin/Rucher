@@ -1,5 +1,12 @@
 import { reactive } from 'vue';
-import type { Client, MethodResult, SettingCategory, SettingRow } from '@rucher/protocol';
+import {
+  type Client,
+  isTimeout,
+  type MethodResult,
+  type SettingCategory,
+  type SettingRow,
+} from '@rucher/protocol';
+import { createEarly, earlyValue, type EarlyState, LOST, unanswered } from '../desk/early.ts';
 import {
   interfaceRows,
   interfaceValue,
@@ -10,6 +17,10 @@ import {
 } from './interface.ts';
 
 type Page = MethodResult<'settings.list'>;
+
+// `pending`: shows a change the server has not confirmed.
+export type ShownRow = SettingRow & { pending?: true };
+
 type File = Page['file'];
 
 export interface FrameItem {
@@ -99,6 +110,8 @@ export interface SettingsState {
   warnings: string[];
   showDiff: boolean;
   definitionDraft: DefinitionDraft | null;
+  // What row changes show before the server confirms them, by `page|key`.
+  early: EarlyState;
 }
 
 export interface Settings {
@@ -129,7 +142,10 @@ export interface Settings {
   deleteInstruction(): Promise<void>;
   newRule(): Promise<void>;
   openInstruction(): Promise<void>;
-  rows(): SettingRow[];
+  rows(): ShownRow[];
+  // Why the last change of the row was refused.
+  refusal(key: string): string | undefined;
+  clearRefusal(key: string): void;
   categories(): Page['categories'];
   broken(): { file: File; line: number | null } | null;
   locked(): boolean;
@@ -198,6 +214,7 @@ export function createSettings(
     warnings: [],
     showDiff: false,
     definitionDraft: null,
+    early: {},
   });
   let client: Client | undefined;
   let asked = 0;
@@ -215,6 +232,39 @@ export function createSettings(
   const definitionUndos = new Map<string, DefinitionUndo>();
   let undoSeq = 0;
   let saveLock = Promise.resolve();
+  const sending = new Set<Promise<unknown>>();
+  const attached = new Set<() => void>();
+  // The page being read again after a reply was lost.
+  let rereading: Promise<void> | null = null;
+
+  function reread(lost: Client, error: unknown): void {
+    // A dropped connection is read on the next one; a timeout leaves this one.
+    const dropped = !isTimeout(error) && client === lost;
+    const back = dropped ? new Promise<void>((resolve) => attached.add(resolve)) : undefined;
+    const done: Promise<void> = (back ? back.then(load) : load()).then(() => {
+      if (rereading === done) rereading = null;
+    });
+    rereading = done;
+  }
+
+  // A confirmed row is put in the list by its request, so only a lost reply leaves some to read.
+  const early = createEarly({
+    state: state.early,
+    online: () => true,
+    read: () => {
+      const over = (): void => {
+        early.reading('state')();
+        early.reading('sessions')();
+      };
+      if (rereading) void rereading.then(over);
+      else over();
+    },
+  });
+  const subject = (key: string): string => `${state.page ?? ''}|${key}`;
+
+  function forgetRefusals(): void {
+    for (const at of Object.keys(state.early)) early.clear(at);
+  }
 
   const params = (workspace: string | null = state.page) => (workspace ? { workspace } : {});
   const instructionKey = (workspace: string | null, id: string) => `${workspace ?? ''}\n${id}`;
@@ -576,8 +626,30 @@ export function createSettings(
     }
   }
 
-  function rows(): SettingRow[] {
-    const server = state.list?.settings ?? [];
+  // The slider follows a share on its way.
+  function roomShown(room: NonNullable<SettingRow['room']>, value: unknown) {
+    const choice = room.choices.find((one) => `${one.percent}%` === value);
+    if (!choice) return room;
+    return { ...room, position: choice.percent, current: { ...choice, note: null } };
+  }
+
+  function shown(row: SettingRow): ShownRow {
+    const value = earlyValue(state.early, subject(row.key));
+    // A fixed or growing list shows its own cells, and is sent only what changed.
+    if (value === undefined || row.control === 'records') return row;
+    return {
+      ...row,
+      value,
+      typed: typeof value === 'string' ? value : null,
+      ...(row.room
+        ? { room: { ...roomShown(row.room, value), custom: value !== row.inherited } }
+        : {}),
+      pending: true,
+    };
+  }
+
+  function rows(): ShownRow[] {
+    const server = (state.list?.settings ?? []).map(shown);
     if (state.page) return server.filter((row) => row.category !== 'interface');
     return [...interfaceRows(device), ...server.filter((row) => row.category !== 'interface')];
   }
@@ -766,6 +838,70 @@ export function createSettings(
     return shown?.originalLayer === 'user';
   }
 
+  // One row's changes go in order; the value shows at once, the rest once the server confirms.
+  async function write(
+    key: string,
+    value: unknown,
+    request: () => Promise<MethodResult<'settings.set'>>,
+  ): Promise<boolean> {
+    const pageSent = state.page;
+    const at = subject(key);
+    const used = client!;
+    const held = () => {
+      const row = state.list?.settings.find((item) => item.key === key);
+      return { value: JSON.stringify(row?.value), typed: row?.typed };
+    };
+    const before = held();
+    // Neither what was sent nor anything else new: it was not saved.
+    const unsaved = (): boolean => {
+      const now = held();
+      if (state.page !== pageSent) return false;
+      if (now.value === JSON.stringify(value) || (value !== null && now.typed === value)) {
+        return false;
+      }
+      return now.value === before.value && now.typed === before.typed;
+    };
+    state.message = 'Saving…';
+    const saving = early.sendOrSay(
+      at,
+      { type: 'value', value },
+      async () => {
+        try {
+          const result = await request();
+          if (state.page === pageSent) apply(result.setting);
+          return result;
+        } catch (error) {
+          if (unanswered(error)) reread(used, error);
+          throw error;
+        }
+      },
+      unsaved,
+      undefined,
+      LOST.setting,
+    );
+    const settled = saving.catch(() => undefined);
+    sending.add(settled);
+    try {
+      const sent = await saving;
+      if (sent.lost) {
+        if (state.page === pageSent) state.message = '';
+        return true;
+      }
+      const { result } = sent;
+      epoch += 1;
+      state.undo = result.undo;
+      state.message = result.message;
+      state.error = result.setting.error;
+      await load();
+      return true;
+    } catch (error) {
+      await refused(error, pageSent);
+      return false;
+    } finally {
+      sending.delete(settled);
+    }
+  }
+
   async function change(key: string, value: unknown): Promise<boolean> {
     if (locked() && !isInterfaceKey(key)) return false;
     if (isInterfaceKey(key)) {
@@ -777,21 +913,10 @@ export function createSettings(
       state.message = 'Saved on this device.';
       return true;
     }
-    if (!client) return false;
-    const pageSent = state.page;
-    try {
-      const result = await client.request('settings.set', { ...params(), key, value });
-      apply(result.setting);
-      epoch += 1;
-      state.undo = result.undo;
-      state.message = result.message;
-      state.error = result.setting.error;
-      await load();
-      return true;
-    } catch (error) {
-      await refused(error, pageSent);
-      return false;
-    }
+    const current = client;
+    if (!current) return false;
+    const sent = { ...params(), key, value };
+    return write(key, value, () => current.request('settings.set', sent));
   }
 
   async function reset(key: string): Promise<void> {
@@ -800,19 +925,11 @@ export function createSettings(
       await change(key, row?.default === true);
       return;
     }
-    if (!client || locked()) return;
-    const pageSent = state.page;
-    try {
-      const result = await client.request('settings.reset', { ...params(), key });
-      apply(result.setting);
-      epoch += 1;
-      state.undo = result.undo;
-      state.message = result.message;
-      state.error = result.setting.error;
-      await load();
-    } catch (error) {
-      await refused(error, pageSent);
-    }
+    const current = client;
+    if (!current || locked()) return;
+    const sent = { ...params(), key };
+    const inherited = state.list?.settings.find((row) => row.key === key)?.inherited;
+    await write(key, inherited, () => current.request('settings.reset', sent));
   }
 
   async function undo(offered?: string | null): Promise<void> {
@@ -824,7 +941,7 @@ export function createSettings(
       return;
     }
     // A save still on its way replaces the Undo once it lands.
-    await queued;
+    await Promise.all([queued, ...sending]);
     if (replaced(token)) return;
     const local = undos.get(token);
     if (local) {
@@ -857,6 +974,7 @@ export function createSettings(
     }
     if (!client) return;
     const pageSent = state.page;
+    forgetRefusals();
     try {
       const result = await client.request('settings.undo', { ...params(), token });
       apply(result.setting);
@@ -985,6 +1103,8 @@ export function createSettings(
     state,
     attach(next) {
       client = next;
+      for (const done of attached) done();
+      attached.clear();
       next.on('settings.changed', (event) => {
         if (!state.open) return;
         if ((event.workspace ?? null) !== state.page && event.workspace !== null) return;
@@ -1011,6 +1131,7 @@ export function createSettings(
       state.query = '';
       state.message = '';
       state.undo = null;
+      forgetRefusals();
       state.error = heldRefusal();
       epoch += 1;
       await load();
@@ -1057,6 +1178,7 @@ export function createSettings(
       state.undo = null;
       state.message = '';
       state.error = null;
+      forgetRefusals();
       clearShown();
       epoch += 1;
       await load();
@@ -1072,6 +1194,7 @@ export function createSettings(
       }
       if (state.category === 'instructions' && !(await leaveInstruction())) return;
       await flushDraft();
+      forgetRefusals();
       state.category = category;
       state.query = '';
       state.selected = category === 'agents' ? 'default' : null;
@@ -1087,6 +1210,8 @@ export function createSettings(
     change,
     reset,
     undo,
+    refusal: (key) => state.early[subject(key)]?.refused,
+    clearRefusal: (key) => early.clear(subject(key)),
     async reveal(id) {
       if (!client) return;
       try {

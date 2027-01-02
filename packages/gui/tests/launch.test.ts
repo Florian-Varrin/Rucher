@@ -210,6 +210,27 @@ test('the mock main prepares the requested proposal, and a dismissed proposal go
   expect(await proposalsNow()).toEqual([]);
 });
 
+test('the window dismisses at once through the dismissal it is given', async () => {
+  const dismissed: unknown[] = [];
+  let refuse!: (error: Error) => void;
+  const launcher = createLauncher((session, proposal) => {
+    dismissed.push([session, proposal]);
+    return new Promise((_, reject) => (refuse = reject));
+  });
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  launcher.attach(rpc);
+  await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
+  await launcher.direct();
+  launcher.state.proposal = 7;
+  const gone = launcher.dismiss();
+  expect([launcher.state.session, dismissed]).toEqual([null, [[SESSION, 7]]]);
+  refuse(new Error('no'));
+  expect(await gone).toBe(false);
+});
+
 test('the list holds every kind, after leaving the choice to the main', () => {
   const kinds = kindsList.response.result.kinds as KindRow[];
   expect(launchOptions(kinds).map((option) => option.name)).toEqual([
@@ -295,4 +316,19 @@ test('the model is chosen from the list, keeping one the list lacks', () => {
   ]);
   expect(modelChoices(suggestion, 'custom-x')[0]).toEqual({ id: 'custom-x', label: 'custom-x' });
   expect(modelChoices(null, '')).toEqual([]);
+});
+
+test("a proposal's destination is sent on with the launch", () => {
+  const destination = { name: 'feature/carts', from: 'develop' };
+  const form = formFromProposal({
+    id: 7,
+    status: 'ready',
+    request: { instruction: 'Add carts' },
+    label: 'Add carts',
+    fields: { name: 'carts', task: 'Add carts', destination },
+    problem: null,
+    createdAt: '2026-01-01T00:00:00Z',
+  });
+  expect(createParams(SESSION, form, suggestion, 7)).toMatchObject({ destination });
+  expect(createParams(SESSION, emptyForm(), suggestion)).not.toHaveProperty('destination');
 });

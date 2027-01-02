@@ -3,6 +3,7 @@ import type { AttachedTo } from './sessions.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { transaction } from './db/transaction.ts';
 import { skipStepsWhere } from './step-records.ts';
+import { moveSessionSpecsToDetached } from './specs.ts';
 
 export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): string | undefined {
   const row = db.prepare('SELECT workspace FROM sessions WHERE id = ?').get(sessionId) as
@@ -15,6 +16,10 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
   return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     skipStepsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
+    const sessions = db
+      .prepare('SELECT id FROM sessions WHERE workspace = ? AND archived_at IS NULL')
+      .all(name) as { id: string }[];
+    for (const { id } of sessions) moveSessionSpecsToDetached(db, id, at);
     db.prepare(
       `UPDATE launch_proposals SET status = 'dismissed', updated_at = ?
        WHERE session IN (SELECT id FROM sessions WHERE workspace = ?)
@@ -82,6 +87,66 @@ const RUN_PATH_COLUMNS = [
   ['spec_indexes', 'folder'],
 ] as const;
 
+function movedPath(path: string, from: string, to: string): string | undefined {
+  if (path === from) return to;
+  if (path.startsWith(`${from}/`)) return to + path.slice(from.length);
+  return undefined;
+}
+
+// Unique on workspace, path and index: keep the later detached_at when two paths become one.
+function rewriteDetachedSpecPaths(db: DatabaseSync, from: string, to: string): number {
+  const rows = db
+    .prepare('SELECT id, workspace, path, index_file, detached_at FROM detached_specs')
+    .all() as {
+    id: number;
+    workspace: string;
+    path: string;
+    index_file: string;
+    detached_at: string;
+  }[];
+  let changed = 0;
+  for (const row of rows) {
+    const next = movedPath(row.path, from, to);
+    if (next === undefined) continue;
+    if (!db.prepare('SELECT 1 FROM detached_specs WHERE id = ?').get(row.id)) continue;
+    const clash = db
+      .prepare(
+        `SELECT id, detached_at FROM detached_specs
+         WHERE workspace = ? AND path = ? AND index_file = ? AND id != ?`,
+      )
+      .get(row.workspace, next, row.index_file, row.id) as
+      | { id: number; detached_at: string }
+      | undefined;
+    if (clash && clash.detached_at > row.detached_at) {
+      db.prepare('DELETE FROM detached_specs WHERE id = ?').run(row.id);
+    } else {
+      if (clash) db.prepare('DELETE FROM detached_specs WHERE id = ?').run(clash.id);
+      db.prepare('UPDATE detached_specs SET path = ? WHERE id = ?').run(next, row.id);
+    }
+    changed += 1;
+  }
+  return changed;
+}
+
+function moveDetachedSpecsWorkspace(db: DatabaseSync, from: string, to: string): void {
+  db.prepare(
+    `INSERT INTO detached_specs (
+       workspace, path, index_file, place, session_id, session_name, agent_name, detached_at, removed_at
+     )
+     SELECT ?, path, index_file, place, session_id, session_name, agent_name, detached_at, removed_at
+     FROM detached_specs WHERE workspace = ?
+     ON CONFLICT (workspace, path, index_file) DO UPDATE SET
+       place = excluded.place,
+       session_id = excluded.session_id,
+       session_name = excluded.session_name,
+       agent_name = excluded.agent_name,
+       detached_at = excluded.detached_at,
+       removed_at = excluded.removed_at
+     WHERE excluded.detached_at >= detached_specs.detached_at`,
+  ).run(to, from);
+  db.prepare('DELETE FROM detached_specs WHERE workspace = ?').run(from);
+}
+
 // realFrom is realpath(from) taken before the directory moves. After the move, from is gone,
 // and a row stored as that real path would miss the logical prefix.
 export function rewriteRunDirectory(
@@ -94,7 +159,7 @@ export function rewriteRunDirectory(
     RUN_PATH_COLUMNS.reduce(
       (total, [table, column]) => total + rewritePrefix(db, table, column, prefix, to),
       0,
-    );
+    ) + rewriteDetachedSpecPaths(db, prefix, to);
   const rewritten = rewrite(from);
   return realFrom && realFrom !== from ? rewritten + rewrite(realFrom) : rewritten;
 }
@@ -149,6 +214,7 @@ export function renameWorkspaceRows(
   return transaction(db, () => {
     const counts = workspaceRowCounts(db, names.from);
     db.prepare('UPDATE sessions SET workspace = ? WHERE workspace = ?').run(names.to, names.from);
+    moveDetachedSpecsWorkspace(db, names.from, names.to);
     return {
       ...counts,
       paths: rewriteRunDirectory(db, runDirectories.from, runDirectories.to, realFrom),
@@ -178,6 +244,7 @@ export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): Wor
       );
     }
     db.prepare('UPDATE sessions SET workspace = ? WHERE workspace = ?').run(into, from);
+    moveDetachedSpecsWorkspace(db, from, into);
     const fromDirectory = input.runDirectories.from;
     for (const [oldPath, newPath] of input.paths) {
       // A row stored under the real path of a renamed file must follow the rename too.

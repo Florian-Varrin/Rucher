@@ -348,7 +348,7 @@ test('a failed compaction of the server neither fails the session nor holds its 
   await expect.poll(() => runner.compactions).toBe(1);
   await send('three');
   runner.gauge = undefined;
-  runner.compactFails('no summary');
+  await runner.compactFails('no summary');
   await expect.poll(() => runner.sent.map((input) => input.text)).toContain('three');
 
   // The next turn past the threshold is compacted again.

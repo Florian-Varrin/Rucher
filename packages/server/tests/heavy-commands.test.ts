@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +17,7 @@ import {
   createWorkspace,
   globalConfigPath,
   openCarnetStore,
+  SENSOR_LIMITS,
 } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, rucherPaths } from '@rucher/system';
@@ -45,7 +54,7 @@ function fakeRoom() {
   return { room, asked, left, shares };
 }
 
-async function boot({ tells = false } = {}) {
+async function boot({ tells = false, git = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-heavy-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const env: NodeJS.ProcessEnv = {
@@ -55,6 +64,12 @@ async function boot({ tells = false } = {}) {
   };
   const repo = join(root, 'repos', 'shop-api');
   mkdirSync(repo, { recursive: true });
+  if (git) {
+    const run = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo });
+    run('init', '-q');
+    run('commit', '-q', '--allow-empty', '-m', 'first');
+  }
   createWorkspace('shop', { repos: [repo], env });
   mkdirSync(join(globalConfigPath(rucherPaths(env).config), '..'), { recursive: true });
   writeFileSync(
@@ -97,7 +112,7 @@ async function boot({ tells = false } = {}) {
     session: session.id,
     name: 'look',
     task: 't',
-    kind: 'research',
+    kind: git ? 'implement' : 'research',
     mode: 'cold',
     mission: 'Look.',
   });
@@ -119,6 +134,40 @@ async function boot({ tells = false } = {}) {
     } as Parameters<typeof guard.preToolUse>[0]);
   return { ...given, env, harness, client, session, agent, runner, guard, judge, store };
 }
+
+// A command asked, started and ended at once, as `rucher run` says it.
+async function ran(
+  runner: FakeRunner,
+  command: string,
+  more: Partial<CommandRequest>,
+  during: () => void = () => {},
+) {
+  const { id, say } = asking(runner, command);
+  const answer = join(runner.opts.commands!.directory, 'out', `${id}.json`);
+  say(more);
+  await vi.waitFor(() => expect(readFileSync(answer, 'utf8')).toContain('granted'), LONG);
+  during();
+  say({ ...more, state: 'ended', exitCode: 0 });
+  await vi.waitFor(() => expect(existsSync(answer)).toBe(false), LONG);
+}
+
+test('a command of an agent with a worktree is kept with the code it ran on', async () => {
+  const { runner, store, session, agent } = await boot({ git: true });
+  const { loadJournal } = store.workspace(null);
+  const space = store.forSession(session.id).agents.byId(agent.id)!.isolatedSpace!;
+  await ran(runner, 'pnpm test | tail', { folder: space });
+  await ran(runner, 'pnpm test', { folder: tmpdir() });
+  await ran(runner, 'pnpm test', {});
+  await ran(runner, 'pnpm test', { folder: space }, () =>
+    writeFileSync(join(space, 'late.ts'), 'late\n'),
+  );
+  await ran(runner, 'pnpm test', { folder: space });
+  await vi.waitFor(() => expect(loadJournal.commands().at(-1)!.code).not.toBeNull(), LONG);
+  const rows = loadJournal.commands();
+  expect(rows.map((row) => row.folder)).toEqual([space, tmpdir(), null, space, space]);
+  expect(rows.slice(0, 3).map((row) => row.code)).toEqual([null, null, null]);
+  expect(loadJournal.commandsOnCode(rows.at(-1)!.code!)).toMatchObject([{ id: rows.at(-1)!.id }]);
+});
 
 // What `rucher run` writes, from inside a conversation.
 function asking(runner: FakeRunner, command: string, id: string = randomUUID()) {
@@ -168,6 +217,14 @@ test('an agent and a session are told that their command ended, where the harnes
     { owner: { session: session.id }, points: 3 },
   ]);
   expect(store.workspace(null).loadJournal.openCommands()).toEqual([]);
+});
+
+test('a conversation is given the sensor limits of its server', async () => {
+  const { runner } = await boot();
+  expect(JSON.parse(runner.opts.env![SENSOR_LIMITS]!)).toEqual({
+    sensors: {},
+    ignoredSensors: [],
+  });
 });
 
 test('a harness that tells it itself is left to do so', async () => {
@@ -278,7 +335,8 @@ test('a command that waits keeps its place while its agent is frozen', async () 
     env,
     room,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
-    journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [] },
+    journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [], code: () => {} },
+    code: () => Promise.resolve(undefined),
     heavy: () => [],
     rucher: ['rucher'],
     ended: () => {},
@@ -299,6 +357,93 @@ test('a command that waits keeps its place while its agent is frozen', async () 
   await vi.waitFor(() => expect(left).toEqual([asked[0]!.key]), LONG);
 });
 
+test('a code is kept only when the same at the start and at the end', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-code-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const { room } = fakeRoom();
+  const codes: (string | undefined | Error | Promise<never>)[] = [];
+  const kept: string[] = [];
+  const logged: string[] = [];
+  let rows = 0;
+  const commands = new HeavyCommands({
+    env: { RUCHER_HOME: root, HOME: root },
+    room,
+    machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
+    journal: {
+      ask: () => ++rows,
+      start: () => {},
+      end: () => {},
+      open: () => [],
+      code: (id, code) => kept.push(`${id} ${code}`),
+    },
+    code: (_owner, _command, _folder, signal) => {
+      const next = codes.shift();
+      if (next === never) signals.push(signal);
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(next);
+    },
+    heavy: () => [],
+    rucher: ['rucher'],
+    ended: () => {},
+    frozen: () => false,
+    log: (line) => logged.push(line),
+    pollMs: 5,
+  });
+  cleanups.unshift(() => commands.stop());
+  const opened = commands.open({ session: 's', agent: 1 });
+  const runner = { opts: { commands: opened.commands } } as FakeRunner;
+  // Changed meanwhile, unknown at the start, gone at the end, failing, never read in time, then the
+  // same twice.
+  const never = new Promise<never>(() => {});
+  const signals: (AbortSignal | undefined)[] = [];
+  codes.push('a', 'b', undefined, 'a', undefined, 'a', new Error('gone'), never, 'c', 'c');
+  for (let index = 0; index < 6; index++) await ran(runner, 'pnpm test', { folder: root });
+  await vi.waitFor(() => expect(kept).toEqual(['6 c']), LONG);
+  expect(logged).toEqual(['code of a command not read: gone']);
+  expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+});
+
+test('a stop while the start code is read keeps the command from starting', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-stop-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const { room, asked, left } = fakeRoom();
+  const started: number[] = [];
+  let read: ((code: string) => void) | undefined;
+  const commands = new HeavyCommands({
+    env: { RUCHER_HOME: root, HOME: root },
+    room,
+    machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
+    journal: {
+      ask: () => 1,
+      start: (id) => started.push(id),
+      end: () => {},
+      open: () => [],
+      code: () => {},
+    },
+    code: () => new Promise((resolve) => (read = resolve)),
+    heavy: () => [],
+    rucher: ['rucher'],
+    ended: () => {},
+    frozen: () => false,
+    log: () => {},
+    pollMs: 5,
+  });
+  cleanups.unshift(() => commands.stop());
+  const owner = { session: 's', agent: 1 };
+  const runner = { opts: { commands: commands.open(owner).commands } } as FakeRunner;
+  const { id, key, say } = asking(runner, 'pnpm test');
+  say({ folder: root });
+  await vi.waitFor(() => expect(read).toBeDefined(), LONG);
+  commands.dropWaiting(owner);
+  read!('a');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const answer = join(runner.opts.commands!.directory, 'out', `${id}.json`);
+  expect(JSON.parse(readFileSync(answer, 'utf8'))).toEqual({ state: 'dropped' });
+  expect(asked).toHaveLength(1);
+  expect(left).toEqual([key]);
+  expect(started).toEqual([]);
+});
+
 test('only a command its server left running is found again', async () => {
   const root = mkdtempSync(join(tmpdir(), 'rucher-found-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -309,7 +454,8 @@ test('only a command its server left running is found again', async () => {
       env: { RUCHER_HOME: root, HOME: root },
       room,
       machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
-      journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [] },
+      journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [], code: () => {} },
+      code: () => Promise.resolve(undefined),
       heavy: () => [],
       rucher: ['rucher'],
       ended: (command) => ended.push(command),

@@ -2,6 +2,7 @@ import { plannedSteps } from '@rucher/carnet';
 import {
   type MethodResult,
   readableStepFields,
+  LOAD_TWICE,
   readSteps,
   type Step,
   STEP_ID,
@@ -69,7 +70,7 @@ function offsetOf(document: Document, path: StepPath): number {
 }
 
 const STEP_FIELDS =
-  'id, title, kind, preset, run, mode, level, repos, deps, target, continue, loop, deliver, brief';
+  'id, title, kind, preset, run, mode, load, repos, deps, target, continue, loop, deliver, brief';
 const FIELDS_OF: Record<string, string> = {
   '': STEP_FIELDS,
   brief: 'goal, why, done, budget, refs',
@@ -91,7 +92,8 @@ const FORMS: Record<string, string> = {
   'run.model': 'model: <a model name>',
   'run.effort': 'effort: low, medium, high, xhigh or max',
   mode: 'mode: fork or mode: cold',
-  level: 'level: 1 (light), 2, 3 or 4 (very heavy)',
+  load: 'load: light, medium, heavy or very heavy',
+  level: 'load: light, medium, heavy or very heavy',
   repos: 'repos: [<repo>], each once',
   deps: 'deps: [<step id>], each once',
   target: 'target: <step id>, job or main:<range>',
@@ -122,6 +124,7 @@ function shapeFix(field: string, message: string): string | undefined {
     return 'keep one of kind: <name> and preset: <name>';
   }
   if (field === 'mode' && message.startsWith('a continued step')) return 'remove mode';
+  if (message === LOAD_TWICE) return 'remove level';
   if (message.startsWith('a step cannot')) return 'write the id of another step, or remove it';
   const usable = usableHarnessIds();
   const harness = usable.length > 1 ? `<${usable.join(' or ')}>` : (usable[0] ?? '<harness>');
@@ -142,6 +145,11 @@ function shapeProblems(value: unknown, draft: DraftStep): StepProblem[] {
   const kindWritten = written['kind'] !== undefined || written['preset'] !== undefined;
   const unreadKind = draft.fields.kind === undefined && draft.fields.preset === undefined;
   const whole = StepSchema.safeParse({ ...placeholder, id: 'step-draft', ...draft.fields });
+  // What was read holds one key of the two.
+  const { load, level } = written;
+  if (load !== undefined && level !== undefined && !own.some(({ field }) => field === 'level')) {
+    own.push({ field: 'level', message: LOAD_TWICE });
+  }
   for (const issue of whole.error?.issues ?? []) {
     const field = issue.path.join('.') || 'step';
     if (kindWritten && unreadKind && field === 'kind') continue;

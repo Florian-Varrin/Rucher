@@ -14,6 +14,7 @@ import { reportPath } from '@rucher/system';
 import { specMap } from './spec-map.ts';
 import { servedHarness } from './harnesses/served.ts';
 import type { Carnet } from './carnet.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
 import { permissionFor } from './permissions.ts';
@@ -314,7 +315,7 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
         .map((one) => one.reportPath ?? reportPath(carnet.workspace!, one.name, one.id)),
     ),
   ];
-  return leadBrief({
+  const told = leadBrief({
     name: agent.name,
     job: job.id,
     title: job.title,
@@ -326,6 +327,8 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     specs: specMap(carnet, session, agent.name),
     allowed: allowedPickLine(carnet.env, carnet.workspace),
   });
+  if (!job.destination) return told;
+  return `${told}\n\n${WORKSPACE_PROVIDER.aimNote(carnet.workspace, job.destination, null)}`;
 }
 
 /**

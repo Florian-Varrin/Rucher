@@ -807,7 +807,7 @@ test('closing the session while a message waits on a closing runner opens no oth
   await client.request('session.resume', { session: session.id });
   await modify('the fix, again');
   await until(() => started().length === 1, 'the resumed agent');
-  expect(started()[0]!.sent.map((message) => message.text)).toEqual(['the fix, again']);
+  expect(started()[0]!.sent.map((message) => message.text)).toEqual(['the fix', 'the fix, again']);
 });
 
 // A cold agent whose start waits on its usage read, with two messages sent meanwhile.

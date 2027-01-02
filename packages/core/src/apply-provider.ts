@@ -86,8 +86,11 @@ export interface Followed {
 
 // How a domain brings an agent's work from its isolated space into a repo.
 export interface ApplyProvider {
-  /** The repos the agent's work goes into, one spelling each. */
-  repos(carnet: Carnet, agent: Agent): Promise<string[]>;
+  /**
+   * The repos the agent's work goes into, one spelling each. `queued` are those an apply holds,
+   * refused when they no longer can.
+   */
+  repos(carnet: Carnet, agent: Agent, queued?: readonly string[]): Promise<string[]>;
   /**
    * `tag` names what is kept in the repo for this attempt. `anyway`: a conflict is to be written,
    * so what would be in the way of the write refuses too.
@@ -110,10 +113,19 @@ export interface ApplyProvider {
   differing(repo: string, data: ProviderData): Promise<string[]>;
   /** Takes back a write that did not finish. */
   restore(repo: string, data: ProviderData): Promise<Restored>;
+  /** Whether the folder an apply was written to is gone, or was made again since. */
+  lost(repo: string, data: ProviderData): Promise<boolean>;
+  /**
+   * For each apply of a stack, oldest first, why the branch it went into does not hold its agent's
+   * work. Nothing is said of a repo without destination.
+   */
+  lacking(repo: string, steps: CommitStep): Promise<(string | undefined)[]>;
+  /** Refuses a commit of these applies where the repo no longer is the folder they went into. */
+  requireFolder(repo: string, steps: CommitStep): Promise<void>;
   /** The files of a written apply whose change is no longer in the repo. */
   missing(repo: string, data: ProviderData): Promise<string[]>;
   /** How to read both sides of an apply handed back, in the agent's space. */
-  sides(data: ProviderData): string[];
+  sides(data: ProviderData, repo: string): string[];
   /**
    * Whether the agent's space can take `data` back, without writing to it: `stale` once it changed
    * since the apply was tried.

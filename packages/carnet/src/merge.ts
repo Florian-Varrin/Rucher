@@ -1,6 +1,6 @@
 import { RucherError } from '@rucher/protocol';
 import { mergeReferences } from './references.ts';
-import { mergeSpecRows } from './specs.ts';
+import { mergeSpecRows, moveSessionSpecsToDetached } from './specs.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
@@ -108,6 +108,8 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     mergeReferences(ctx, fromId, intoId, at);
     mergeTokenHolds(ctx, fromId, intoId);
     mergeRaiseSessions(ctx, fromId, intoId);
+    // An archived session holds no folder.
+    if (into.archivedAt !== null) moveSessionSpecsToDetached(ctx.db, fromId, at);
     mergeSpecRows(ctx, fromId, intoId);
     const movedEvents = Number(
       ctx.db

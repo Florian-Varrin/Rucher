@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUpdated, ref, watch } from 'vue';
-import type { JobStepView, StepProblem, UndrawnStep } from '@rucher/protocol';
+import {
+  type JobStepView,
+  LEVEL_WORDS,
+  type StepProblem,
+  type UndrawnStep,
+} from '@rucher/protocol';
+import { type Early, earlyWords } from '../desk/early.ts';
 import { direction, stepOf } from '../shell/commands.ts';
 import { dragToPan } from '../ui/pan.ts';
 import {
@@ -13,7 +19,7 @@ import {
   plural,
   problemText,
 } from './graph.ts';
-import type { RunField, StepFields } from './plan.ts';
+import type { RunField, RunRow, StepFields, StepLoad } from './plan.ts';
 import StepRun from './StepRun.vue';
 
 const props = defineProps<{
@@ -24,9 +30,12 @@ const props = defineProps<{
   selected: string | null;
   // What the current step may run on, when it can be changed.
   choices?: { step: string; fields: StepFields } | null | undefined;
+  load?: StepLoad | null | undefined;
   // Why no step can be changed.
   locked?: string | undefined;
   busy?: boolean | undefined;
+  // What a choice of this item shows before the server confirms it.
+  early?: ((item: string) => Early | undefined) | undefined;
 }>();
 const emit = defineEmits<{
   select: [id: string];
@@ -42,6 +51,37 @@ const current = computed(
     graph.value.nodes.find((node) => node.id === props.selected) ?? firstNode(graph.value.nodes),
 );
 const live = computed(() => graph.value.nodes.some((node) => node.live));
+const sending = (item: string): boolean => props.early?.(item)?.effect !== undefined;
+const offered = computed(() =>
+  (current.value?.choices ?? []).filter(({ item }) => {
+    const early = props.early?.(item);
+    return early?.effect?.type !== 'leaves' || early.checking;
+  }),
+);
+const doing = computed(() => {
+  const words = (current.value?.choices ?? []).map(({ item }) => {
+    const early = props.early?.(item);
+    return early?.effect ? earlyWords(early) : null;
+  });
+  return words.find(Boolean) ?? null;
+});
+const load = computed(() => (props.load?.step === current.value?.id ? props.load : null));
+// The rows of the current step when it can be changed, its load last.
+const rows = computed((): RunRow[] | null => {
+  const id = current.value?.id;
+  if (props.locked || !id || props.choices?.step !== id) return null;
+  if (!load.value) return props.choices.fields;
+  const { label, value, choices } = load.value;
+  return [...props.choices.fields, { field: 'load', label, value, choices }];
+});
+// The load of a step that cannot be changed: as approved, else as its text gives it.
+const shownLoad = computed(() => {
+  if (current.value?.load) return current.value.load;
+  const level = current.value?.level;
+  const value = level ? LEVEL_WORDS[level] : load.value?.value;
+  const choice = load.value?.choices.find((one) => one.value === value);
+  return choice && { name: load.value!.label, ...choice };
+});
 const graphRoot = ref<HTMLElement | null>(null);
 const actions = ref<HTMLElement | null>(null);
 const root = ref<HTMLElement | null>(null);
@@ -87,8 +127,8 @@ function keydown(event: KeyboardEvent): void {
     // Instead of the click a button makes of it.
     event.preventDefault();
     if (event.repeat) return;
-    const { agent, choices } = current.value;
-    if (choices.length > 0) buttons()[0]?.focus();
+    const { agent } = current.value;
+    if (offered.value.length > 0) buttons()[0]?.focus();
     else if (agent !== null) emit('agent', agent);
     return;
   }
@@ -132,7 +172,7 @@ function reveal(control: Element | null): void {
 // What an update moves or removes drops the focus.
 let held = false;
 watch(
-  () => props.steps,
+  [() => props.steps, () => offered.value.length],
   () => (held = graphRoot.value?.contains(document.activeElement) === true),
 );
 onUpdated(() => {
@@ -226,7 +266,7 @@ defineExpose({ focus });
             <span v-if="node.change" class="change" data-testid="graph-change"
               >Δ {{ node.change }}</span
             >
-            <span v-else-if="node.level">load {{ node.level }}</span>
+            <span v-else-if="node.heavy">{{ node.heavy }}</span>
             <span v-if="node.marks" class="marks" data-testid="graph-marks"
               >⚠ {{ node.marks }}</span
             >
@@ -247,8 +287,9 @@ defineExpose({ focus });
         <p class="now" data-testid="graph-now">{{ current.state }}</p>
         <p v-if="current.why" data-testid="graph-why">{{ current.why }}</p>
         <p v-if="current.change" class="warning">{{ current.change }}</p>
+        <p v-if="doing" role="status" data-testid="graph-doing">{{ doing }}</p>
         <div
-          v-if="current.choices.length > 0 || current.agent !== null"
+          v-if="offered.length > 0 || current.agent !== null"
           ref="actions"
           class="actions"
           role="group"
@@ -256,12 +297,12 @@ defineExpose({ focus });
           @keydown="actionKey"
         >
           <button
-            v-for="choice in current.choices"
+            v-for="choice in offered"
             :key="`${choice.item}/${choice.option}`"
             type="button"
             :data-testid="`step-choice-${choice.option}`"
-            :aria-disabled="busy"
-            @click="!busy && emit('choose', choice.item, choice.option)"
+            :aria-disabled="busy || sending(choice.item)"
+            @click="!busy && !sending(choice.item) && emit('choose', choice.item, choice.option)"
           >
             {{ choice.label }}
           </button>
@@ -275,6 +316,12 @@ defineExpose({ focus });
           </button>
         </div>
       </template>
+      <div v-if="!rows && shownLoad" class="load" data-testid="step-load-read">
+        <p>
+          <span class="muted">{{ shownLoad.name }}</span> {{ shownLoad.label }}
+        </p>
+        <p class="muted">{{ shownLoad.explanation }}</p>
+      </div>
       <p>{{ current.goal }}</p>
       <p v-if="current.reads" class="muted" data-testid="graph-reads">Reads {{ current.reads }}</p>
       <p v-if="current.runTag" class="muted">{{ current.runTag }}</p>
@@ -289,11 +336,11 @@ defineExpose({ focus });
       </p>
       <p v-if="locked" class="muted" data-testid="graph-locked">{{ locked }}</p>
       <StepRun
-        v-else-if="choices?.step === current.id"
+        v-if="rows"
         ref="stepRun"
         :key="current.id"
         :title="current.title"
-        :fields="choices.fields"
+        :fields="rows"
         :busy="busy"
         @set="(field, value) => emit('set', current!.id, field, value)"
         @leave="focus"
@@ -548,6 +595,9 @@ h3 {
 }
 .muted {
   color: var(--muted);
+}
+.load {
+  margin: 6px 0;
 }
 @media (max-height: 700px) {
   .graph {

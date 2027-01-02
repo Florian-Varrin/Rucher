@@ -1,5 +1,6 @@
 import { transaction } from './db/transaction.ts';
-import type { Ctx } from './context.ts';
+import { type Ctx, nowIso } from './context.ts';
+import { moveSessionSpecsToDetached } from './specs.ts';
 
 export const DEFAULT_PURGE_DAYS = 3;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -35,6 +36,8 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
       .prepare(`SELECT id FROM sessions WHERE ${PURGEABLE}`)
       .all(ctx.workspace, keepId, cutoff, cutoff) as unknown as { id: string }[];
     const ids = rows.map((row) => row.id);
+    const at = nowIso(ctx);
+    for (const id of ids) moveSessionSpecsToDetached(ctx.db, id, at);
     for (const table of [
       'table_items',
       'reference_docs',

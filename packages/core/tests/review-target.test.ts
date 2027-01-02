@@ -296,3 +296,91 @@ test('writing one ends when it is aborted, and leaves nothing behind', async () 
   const staging = dirname(reviewTargetDirectory(carnet.workspace!, 0));
   expect(readdirSync(staging).filter((name) => name.startsWith('.staging-'))).toEqual([]);
 });
+
+describe('a job with a destination', () => {
+  const NEW = { name: 'feature/cart', from: 'main' };
+
+  function aimed() {
+    const f = makeFixture(['api'], undefined, true);
+    fixtures.push(f);
+    const carnet = carnetOf(f);
+    const { agent } = carnet.agents.create(SESSION, {
+      name: 'one',
+      task: 'one',
+      kind: 'implement',
+      cold: true,
+      mission: 'm',
+      destination: NEW,
+    });
+    const job = agent.job!;
+    const folder = git(f.repo, 'worktree', 'list', '--porcelain')
+      .split('\n\n')
+      .find((block) => block.includes('branch refs/heads/feature/cart'))!
+      .split('\n')[0]!
+      .slice('worktree '.length);
+    const commit = (where: string, file: string) => {
+      put(where, file, `${file}\n`);
+      git(where, 'add', '-A');
+      git(where, 'commit', '-q', '-m', file);
+      return git(where, 'rev-parse', 'HEAD').trim();
+    };
+    return { f, carnet, job, folder, commit };
+  }
+
+  test('a job review reads the destination folder, and its reviewer can be promoted to fix', async () => {
+    const { f, carnet, job, folder, commit } = aimed();
+    commit(f.repo, 'main-only.txt');
+    const before = git(folder, 'rev-parse', 'HEAD').trim();
+    const after = commit(folder, 'cart.txt');
+    const entry = {
+      id: 1,
+      agent: 'one',
+      state: 'committed',
+      repos: [{ repo: folder, files: ['cart.txt'] }],
+    };
+    vi.spyOn(carnet.applies, 'ofJob').mockReturnValue([entry as never]);
+    vi.spyOn(carnet.applies, 'providerData').mockReturnValue({ before, after });
+    vi.spyOn(carnet.applies, 'agentId').mockReturnValue(-1);
+
+    const { text, patches } = await review(
+      { ...f, store: { workspace: () => carnet } as never },
+      job,
+    );
+
+    expect(text).toContain(`repo api (${folder})`);
+    expect(changed(patches['api.patch']!)).toEqual(['+cart.txt']);
+    const promoted = carnet.agents.promoteWith(SESSION, 'whole', {
+      kind: 'implement',
+      mission: 'fix it',
+    }).agent;
+    expect(read(promoted.isolatedSpace!, 'cart.txt')).toBe('cart.txt\n');
+    vi.restoreAllMocks();
+  });
+
+  test('a range is read in the destination, its folder there or not', async () => {
+    const { f, carnet, job, folder, commit } = aimed();
+    commit(f.repo, 'main-only.txt');
+    commit(folder, 'cart.txt');
+    const asked = { target: 'main:HEAD~1..HEAD', destination: NEW };
+    const { text, patches } = await review(f, job, asked.target);
+    expect(text).toContain(`in repo api (${folder})`);
+    expect(changed(patches['range.patch']!)).toEqual(['+cart.txt']);
+    expect(rangeProblem(carnet, asked)).toBeUndefined();
+
+    git(f.repo, 'worktree', 'remove', '--force', folder);
+    expect(rangeProblem(carnet, asked)).toBeUndefined();
+    expect(rangeProblem(carnet, { ...asked, target: 'main:main..HEAD' })).toBe(undefined);
+    expect(rangeProblem(carnet, { ...asked, target: 'main:feature/cart..@' })).toContain(
+      'is empty',
+    );
+    expect(rangeProblem(carnet, { ...asked, target: 'main:main..HEAD@{0}' })).toContain(
+      'does not know',
+    );
+
+    const starts = { [f.repo]: git(f.repo, 'rev-parse', 'main').trim() };
+    git(f.repo, 'branch', '-D', 'feature/cart');
+    expect(rangeProblem(carnet, { ...asked, destination: { ...NEW, starts } })).toContain(
+      'does not know',
+    );
+  });
+});

@@ -19,6 +19,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   initialize: { action: null, tool: null, reason: CLIENT },
   'server.status': { action: null, tool: null, reason: CLIENT },
   'server.stop': { action: null, tool: null, reason: CLIENT },
+  'machine.use': { action: null, tool: null, reason: CLIENT },
   'state.snapshot': {
     action: 'status.view',
     tool: null,
@@ -204,6 +205,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'What is attached is the choice of the user',
   },
+  'spec.undetach': {
+    action: 'specs.undetach',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
   'spec.move': {
     action: 'specs.add',
     tool: null,
@@ -214,6 +220,26 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'Notes no read; a main reads with spec_read',
   },
+  'spec.summary': {
+    action: 'specs.summary',
+    tool: null,
+    reason: "The user's view of the spec folders; a main has their map and spec_read",
+  },
+  'spec.reattach': {
+    action: 'specs.reattach',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.forget': {
+    action: 'specs.forget',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.restore': {
+    action: 'specs.restore',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.
@@ -221,6 +247,8 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_set: "The Main line is the main's own; clients read it from the changes feed",
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
   job_start: "The main writes the steps; a client's job comes from a plan it approves",
+  job_destination:
+    'The session follows what the user asks in words; a client shows the destination',
   job_allow: 'The main quotes what the user typed; a client only cancels it',
   launch_propose:
     "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",

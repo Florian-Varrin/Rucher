@@ -145,11 +145,14 @@ test.each([true, false])(
       target: 'built',
       ...(loop ? { job: 1 } : {}),
     });
-    finish('it', VERDICT, { findings: [{ ...FINDING, route: 'send back' }] });
+    const recommendedThen = { then: 'resume source', reason: 'one rework round is needed' };
+    finish('it', VERDICT, { findings: [{ ...FINDING, route: 'send back' }], recommendedThen });
+    expect(carnet.agents.require(session, 'it').recommendedThen).toEqual(recommendedThen);
     carnet.findings.decideAndClose(session, 'it', [{ n: 1, decision: 'sent' }]);
     finish('built', DONE);
     carnet.agents.step(session, { name: 'it', step: 'answered', next: 'running' });
     finish('it', VERDICT);
+    expect(carnet.agents.require(session, 'it').recommendedThen).toBeNull();
     expect(leading()).toBe('close');
   },
 );

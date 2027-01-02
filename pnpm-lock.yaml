@@ -497,6 +497,9 @@ importers:
       '@rucher/server':
         specifier: workspace:*
         version: link:../server
+      '@rucher/system':
+        specifier: workspace:*
+        version: link:../system
       '@tauri-apps/cli':
         specifier: 'catalog:'
         version: 2.13.1

@@ -55,6 +55,31 @@ test.each(['research', 'plan'])(
   30_000,
 );
 
+test.each([
+  ['light', 'heavy', 1],
+  ['very heavy', 'light', 4],
+])(
+  'the agent that goes on takes the load approved for that step, %s',
+  async (load, before, level) => {
+    const s = await boot(AUTO);
+    await s.approve(
+      plan(
+        research('s1', 'alpha', `, load: ${before}`),
+        implement('s2', 'bravo', `, load: ${load}, continue: s1`),
+      ),
+    );
+    await s.started('alpha');
+    await s.handIn('alpha');
+    const item = (await s.pending()).find((entry) => entry.agent === 'alpha')!;
+    await s.reply(item.id, 'step:accept');
+    await expect.poll(() => s.steps()).toEqual({ s1: 'done', s2: 'running' });
+    expect(
+      s.db((open) => open.prepare("SELECT level FROM agents WHERE name = 'alpha'").get()),
+    ).toMatchObject({ level });
+  },
+  30_000,
+);
+
 test('closing the agent accepts its step, and the step that continued it blocks', async () => {
   const s = await boot(AUTO);
   await s.approve(plan(research('s1', 'alpha'), implement('s2', 'bravo', ', continue: s1')));

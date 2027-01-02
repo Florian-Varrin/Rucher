@@ -5,7 +5,7 @@ import type { ModelInfo } from '@rucher/protocol';
 import { rucherPaths } from '@rucher/system';
 import { describe, expect, test } from 'vite-plus/test';
 import { type RunField, runChoices } from '../src/plan-check.ts';
-import { editStepRun } from '../src/plan-step-edit.ts';
+import { editStepLoad, editStepRun, loadsInWords } from '../src/plan-step-edit.ts';
 import type { StepRunHost } from '../src/step-run.ts';
 import { SESSION, withSession } from './helpers.ts';
 
@@ -302,5 +302,79 @@ describe('the choices of a step', () => {
 
   test('a step that is not written has none', () => {
     expect(runChoices(withSession().carnet, SESSION, plan(), 's1', HOST)).toBeUndefined();
+  });
+});
+
+describe('loads in words', () => {
+  const steps = (first: string[], second: string) =>
+    plan(
+      '  # the first',
+      '  - id: s1',
+      "    title: 'First'   # kept",
+      '    kind: implement',
+      ...first,
+      BRIEF,
+      second,
+    );
+  const before = steps(
+    ['    level: 3   # why'],
+    '  - { id: s2, title: t, kind: review, level: 4 }  # c',
+  );
+  const after = steps(
+    ['    load: heavy   # why'],
+    '  - { id: s2, title: t, kind: review, load: very heavy }  # c',
+  );
+
+  test('a block and a one-line step are rewritten, nothing else', () => {
+    expect(loadsInWords(before)).toBe(after);
+    expect(loadsInWords(before.replaceAll('\n', '\r\n'))).toBe(after.replaceAll('\n', '\r\n'));
+    expect(loadsInWords(after)).toBe(after);
+  });
+
+  test('a numbered load takes its word', () => {
+    const one = (load: string) => plan(`  - { id: s1, title: t, kind: review, load: ${load} }`);
+    expect(loadsInWords(one('1'))).toBe(one('light'));
+    expect(loadsInWords(one("'heavy'"))).toBe(one("'heavy'"));
+  });
+
+  test('a step written as JSON keeps its quotes, and holds no other step back', () => {
+    const json = (load: string) =>
+      plan(
+        `  - {"id":"s1","title":"t","kind":"review",${load}}`,
+        `  - { id: s2, title: t, kind: review, ${load === '"level":4' ? 'level: 4' : 'load: very heavy'} }`,
+      );
+    expect(loadsInWords(json('"level":4'))).toBe(json('"load":"very heavy"'));
+  });
+
+  test('what the check refuses stays as written', () => {
+    for (const step of ['level: 5', 'level: heavy', 'load: huge', 'load: 1, level: 2']) {
+      const content = plan(`  - { id: s1, title: t, kind: review, ${step} }`);
+      expect(loadsInWords(content)).toBe(content);
+    }
+  });
+
+  test('a text whose steps cannot be read is left', () => {
+    for (const content of [
+      plan('  - { id: s1, level: 2, title: [ }'),
+      '```yaml\nsteps:\n  - { id: s1, level: 2 }\n',
+      'level: 2\n',
+    ]) {
+      expect(loadsInWords(content)).toBe(content);
+    }
+  });
+
+  test('one step is written, over either key, added or removed', () => {
+    const one = (...lines: string[]) => block('    kind: implement', ...lines);
+    expect(editStepLoad(one('    level: 3'), 's1', 'light')).toBe(one('    load: light'));
+    expect(editStepLoad(one('    load: light'), 's1', 'very heavy')).toBe(
+      one('    load: very heavy'),
+    );
+    expect(editStepLoad(one(), 's1', 'medium')).toBe(one('    load: medium'));
+    expect(editStepLoad(one('    load: medium'), 's1', null)).toBe(one());
+    expect(editStepLoad(one(), 's1', null)).toBe(one());
+    expect(() => editStepLoad(one(), 's1', 'huge')).toThrow('a load is light');
+    expect(() => editStepLoad(one('    load: 1', '    level: 1'), 's1', 'light')).toThrow(
+      /line \d+/,
+    );
   });
 });

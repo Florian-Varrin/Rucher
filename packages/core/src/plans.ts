@@ -7,12 +7,17 @@ import {
 } from '@rucher/carnet';
 import {
   type JobStepView,
+  type Level,
+  LEVEL_WORDS,
   type MethodResult,
   RucherError,
   type Step,
   type StepProblem,
 } from '@rucher/protocol';
 import {
+  LOAD_LABEL,
+  loadChoiceLabel,
+  loadExplanation,
   planLockedText,
   planClosedText,
   planEditedMessage,
@@ -27,8 +32,16 @@ import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
 import { noRepoFor } from './no-repo.ts';
-import { checkPlan, resolvePlan, runChoices, type RunField, stepHarness } from './plan-check.ts';
-import { editStepRun } from './plan-step-edit.ts';
+import {
+  checkPlan,
+  resolvePlan,
+  runChoices,
+  type RunField,
+  stepHarness,
+  stepLoad,
+} from './plan-check.ts';
+import { configuredLevels } from './levels.ts';
+import { editStepLoad, editStepRun, loadsInWords } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
 import { confirmPlan } from './scheduler.ts';
 import { startLeader } from './orchestrator.ts';
@@ -134,7 +147,15 @@ export function approvePlan(carnet: Carnet, agent: Agent, host: StepRunHost): vo
   const content = latest?.content ?? reportPlan(agent);
   if (content === undefined) return;
   if (!latest?.frozenAt) {
-    const { problems } = checkPlan(carnet, agent.session, content, host);
+    const held = agent.job === null ? undefined : carnet.jobs.require(agent.session, agent.job);
+    const { problems } = checkPlan(
+      carnet,
+      agent.session,
+      content,
+      host,
+      undefined,
+      held?.destination,
+    );
     if (problems) {
       throw new RucherError('INVALID_INPUT', planRefusedMessage(agent.name, problems));
     }
@@ -339,19 +360,39 @@ export function stepChoices(
         ...(choice.unavailable ? { unavailable: choice.unavailable } : {}),
       })),
     })),
+    load: loadChoices(carnet, session, content, step, host),
+  };
+}
+
+function loadChoices(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  step: string,
+  host?: StepRunHost,
+) {
+  const level = stepLoad(carnet, session, content, step, host);
+  return {
+    label: LOAD_LABEL,
+    value: level ? LEVEL_WORDS[level] : null,
+    choices: configuredLevels(carnet.env).map((one) => ({
+      value: LEVEL_WORDS[one.level],
+      label: loadChoiceLabel(one.level),
+      explanation: loadExplanation(one),
+    })),
   };
 }
 
 export interface PlanStepEdit {
   base: number;
   step: string;
-  field: RunField;
+  field: RunField | 'load';
   value: string | null;
   atWork: (agent: number) => boolean;
   host?: StepRunHost | undefined;
 }
 
-/** One field of a step's run, written into the plan's text as a version by the supervisor. */
+/** A step's load or one field of its run, written into the plan's text as a version by the supervisor. */
 export function setPlanStep(
   carnet: Carnet,
   session: string,
@@ -360,6 +401,7 @@ export function setPlanStep(
 ): { version: number; content: string } {
   // Another harness has its own models and efforts.
   const edited = (text: string): string => {
+    if (field === 'load') return editStepLoad(text, step, value);
     const next = editStepRun(text, step, field, value);
     if (field !== 'harness') return next;
     const on = (plan: string) => stepHarness(carnet, session, plan, step, host);
@@ -381,7 +423,7 @@ export function setPlanStep(
     const read = versions.find((version) => version.n === base)?.content;
     let yours: string | undefined;
     try {
-      yours = read === undefined ? undefined : edited(read);
+      yours = read === undefined ? undefined : loadsInWords(edited(read));
     } catch (error) {
       if (!(error instanceof RucherError)) throw error;
     }
@@ -392,9 +434,8 @@ export function setPlanStep(
       { version: current, content: written, ...(yours === undefined ? {} : { yours }) },
     );
   }
-  const content = edited(written);
-  const edit = { content, base, author: 'supervisor' as const, atWork };
-  return { ...editPlan(carnet, session, name, edit), content };
+  const edit = { content: edited(written), base, author: 'supervisor' as const, atWork };
+  return editPlan(carnet, session, name, edit);
 }
 
 function approvedSteps(
@@ -405,11 +446,11 @@ function approvedSteps(
   const frozen = new Map(held.map((one) => [one.step.id, one]));
   return carnet.steps.views(session, held[0]!.job).flatMap((view) => {
     const found = frozen.get(view.step.id);
-    return found ? [frozenView(view, found)] : [];
+    return found ? [frozenView(carnet, view, found)] : [];
   });
 }
 
-function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
+function frozenView(carnet: Carnet, view: JobStepView, held: PlanJobStep): JobStepView {
   const { step, kindDef } = held;
   const run = frozenStepRun(held);
   const context = step.continue === undefined ? run.mode : 'promote';
@@ -419,7 +460,13 @@ function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
     abbr: kindDef.abbr,
     runTag: plannedRunTag({ ...run, context }),
     level: step.level!,
+    load: loadShown(carnet, step.level!),
   };
+}
+
+function loadShown(carnet: Carnet, level: Level): JobStepView['load'] {
+  const found = configuredLevels(carnet.env).find((one) => one.level === level)!;
+  return { name: LOAD_LABEL, label: loadChoiceLabel(level), explanation: loadExplanation(found) };
 }
 
 /** Every step of a job, with where each stands. */
@@ -433,7 +480,7 @@ export function showJob(
   const frozen = new Map(carnet.steps.frozen(job.id).map((one) => [one.step.id, one]));
   const views = carnet.steps.views(session, job.id).map((view) => {
     const held = frozen.get(view.step.id);
-    return held ? frozenView(view, held) : view;
+    return held ? frozenView(carnet, view, held) : view;
   });
   return { title: job.title, steps: liveSteps(carnet, session, job.id, views, host) };
 }
@@ -447,13 +494,16 @@ export interface PlanEdit {
   atWork: (agent: number) => boolean;
 }
 
-/** A version written by someone else than the plan's agent, over the one it was edited from. */
+/**
+ * A version written by someone else than the plan's agent, over the one it was edited from, its
+ * loads put in words unless the plan was approved.
+ */
 export function editPlan(
   carnet: Carnet,
   session: string,
   name: string,
   { content, base, author, atWork }: PlanEdit,
-): { version: number } {
+): { version: number; content: string } {
   if (!runsAgents(carnet, session)) {
     const { interface: owner } = carnet.sessions.require(session);
     throw new RucherError(
@@ -486,11 +536,15 @@ export function editPlan(
   }
   if (!content.trim()) throw new RucherError('INVALID_INPUT', 'A plan cannot be saved empty');
   const current = firstVersion(carnet, agent)!;
-  if (same(content, current)) return { version: current.n };
-  const { n } = carnet.plans.save(agent.id, author, content, current.n);
+  const unchanged = { version: current.n, content: current.content };
+  if (same(content, current)) return unchanged;
+  const approved = carnet.plans.versions(agent.id).some((one) => one.frozenAt);
+  const saved = approved ? content : loadsInWords(content);
+  if (same(saved, current)) return unchanged;
+  const { n } = carnet.plans.save(agent.id, author, saved, current.n);
   // Versions are outside the changes feed: rewriting the agent puts its update there.
   carnet.agents.setEffort(agent.id, agent.effort);
-  return { version: n };
+  return { version: n, content: saved };
 }
 
 export interface PlanUpdate {

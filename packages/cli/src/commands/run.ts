@@ -59,9 +59,13 @@ class Request {
   private request: CommandRequest;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(directory: string, command: string, note: string | undefined, beatMs: number) {
+  constructor(
+    directory: string,
+    asked: Pick<CommandRequest, 'command' | 'folder' | 'note'>,
+    beatMs: number,
+  ) {
     this.folders = channelFolders(directory);
-    this.request = { state: 'asking', command, beat: 0, ...(note ? { note } : {}) };
+    this.request = { state: 'asking', beat: 0, ...asked };
     this.write();
     this.timer = setInterval(() => this.write(), beatMs);
     this.timer.unref();
@@ -125,7 +129,8 @@ async function admitted(
     }
     if (answer?.state === 'waiting' && answer.reason !== said) {
       said = answer.reason;
-      say(`waiting for ${answer.points} points: ${said}`);
+      const sentence = answer.text ?? `Waiting for room: ${said}.`;
+      say(sentence.charAt(0).toLowerCase() + sentence.slice(1));
     }
     // Counted in polls: the clock also runs while the machine sleeps.
     if (!heard && silent >= Math.max(answerMs, beatMs)) return 'alone';
@@ -155,7 +160,7 @@ function started(
 }
 
 /**
- * Runs a command once the server has given it its points, as if it had been run alone: same folder,
+ * Runs a command once the server has given it its room, as if it had been run alone: same folder,
  * same input and outputs, same return code. What it says itself goes to the error output.
  */
 export async function run(args: readonly string[], io: Io, times: RunTimes = {}): Promise<RunEnd> {
@@ -181,7 +186,7 @@ export async function run(args: readonly string[], io: Io, times: RunTimes = {})
   for (const signal of SIGNALS) process.on(signal, passOn);
   try {
     const directory = io.env[COMMAND_CHANNEL];
-    // Inside another one, whose points it would wait for.
+    // Inside another one, whose room it would wait for.
     const nested = Boolean(io.env[COMMAND_MARK]);
     const open = directory && existsSync(channelFolders(directory).requests);
     const found =
@@ -191,7 +196,8 @@ export async function run(args: readonly string[], io: Io, times: RunTimes = {})
     if (!nested && (noted ? found : true)) {
       if (open) {
         const command = found?.command ?? rest.slice(1).map(quoted).join(' ');
-        request = new Request(directory, command, found?.note, beatMs);
+        const asked = { command, folder: io.cwd, ...(found ? { note: found.note } : {}) };
+        request = new Request(directory, asked, beatMs);
         const admission = await admitted(request, say, () => stopped !== undefined, {
           pollMs,
           answerMs,

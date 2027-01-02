@@ -18,6 +18,8 @@ export {
   HARNESS_ELSEWHERE,
   isLeaf,
   obsoleteKeys,
+  oldCompactAbove,
+  oldCompactAboveMessage,
   parseConfig,
   type RunPair,
   type Source,

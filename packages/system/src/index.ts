@@ -69,6 +69,7 @@ export {
 } from './alive-file.ts';
 export {
   availableFromVmStat,
+  machineSize,
   type MemoryReading,
   readSensors,
   type SensorReading,

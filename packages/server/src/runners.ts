@@ -51,6 +51,7 @@ import {
   doneBlockers,
   sessionExtras,
   sessionFiles,
+  contextFiles,
   takeMainContext,
   wakeLabel,
   agentFence,
@@ -122,7 +123,6 @@ import {
   type MethodResult,
   type ModelInfo,
   type SendMoment,
-  type SendTiming,
 } from '@rucher/protocol';
 import {
   AgentRunners,
@@ -163,7 +163,7 @@ import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
-import { timingOf } from './send-moment.ts';
+import { noticeOf, type TimingFacts, timingOf } from './send-moment.ts';
 import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
@@ -425,12 +425,12 @@ export class Runners {
       settled: ({ session, agent }, id, unread) => {
         if (agent !== undefined) this.agents.settled(session, agent, id, unread);
       },
-      keeps: (session) => this.agents.keeps(session),
+      keeps: (session, agent, id) => this.agents.keepsUnread(session, agent!, id!),
     });
     this.queue = new SessionQueue(
       options.emit,
       (session, id) => this.numbering.forget(conversationKey(session), id),
-      (carnet, row) => this.timing(carnet, row),
+      (carnet, row, behind) => this.sendingOf(carnet, row, behind),
     );
     this.wakes = new SessionWakes(options.wakeDelayMs ?? WAKE_DELAY_MS, (key) => {
       const lead = Leaders.keyed(key);
@@ -827,14 +827,17 @@ export class Runners {
     },
     heard: (agent) => this.agents.heardUser(agent),
     ask: (session, question, input) => this.ask(session, question, input),
-    launch: (agent) => this.agents.launch(agent),
-    wake: (agent, message) => this.agents.wake(agent, message),
+    launch: (agent, closed) => this.agents.launch(agent, closed),
+    wake: (agent, message, compact, closed) => this.agents.wake(agent, message, compact, closed),
+    closeMark: (agent) => this.agents.closeMark(agent),
     held: (agent, line) => this.agents.tellHeld(agent, line),
-    restart: (agent, message) => this.agents.restart(agent, message),
+    restart: (agent, message, compact, closed) =>
+      this.agents.restart(agent, message, compact, closed),
     close: (agent) => this.agents.close(agent),
     interrupt: (agent, options) => this.agents.interrupt(agent, options),
     interruptEach: (agents, stop) => this.agents.interruptEach(agents, stop),
-    unpause: (agent) => this.agents.unpause(agent),
+    unpause: (agent, mark) => this.agents.unpause(agent, mark),
+    pauseMark: (agent) => this.agents.pauseMark(agent),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
     noted: (session, note) => this.noted(session, note),
@@ -1047,6 +1050,14 @@ export class Runners {
     return this.agents.toolDone(agent);
   }
 
+  conversationRef(agent: Agent): string | null {
+    return this.agents.conversationRef(agent);
+  }
+
+  compactingAtStart(agent: number): boolean {
+    return this.agents.compactingAtStart(agent);
+  }
+
   inThread(agent: number): boolean {
     return this.agents.isAnsweringThread(agent);
   }
@@ -1082,7 +1093,7 @@ export class Runners {
   }
 
   private transcriptTokens(session: Session): number | undefined {
-    const files = sessionFiles(session);
+    const files = contextFiles(session);
     const transcript = files
       ?.transcriptFiles({ ...session, id: session.harnessRef ?? session.id }, this.options.env)
       .find((path) => path.endsWith('.jsonl'));
@@ -1668,6 +1679,8 @@ export class Runners {
             if (event.type === 'compacted') {
               this.options.log(`session ${session} compacted (${event.trigger})`);
               live.measured = false;
+              delete live.context;
+              this.lastTokens.set(session, { tokens: null, at: null });
               if (!live.harness.givesSessionState) {
                 delete live.restating;
                 setRestateDue(carnet, session, true);
@@ -2166,7 +2179,12 @@ export class Runners {
       this.options.log(`agent ${agent.name} directory not read: ${(error as Error).message}`);
     }
     const harness = this.harnessNamed(agent.harness);
-    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd, harness };
+    return {
+      key: conversationKey(agent.session, agent.name),
+      ref: this.agents.conversationRef(agent),
+      cwd,
+      harness,
+    };
   }
 
   private conversations(reference: string, target: ChatTarget): NumberedConversation[] {
@@ -2214,6 +2232,8 @@ export class Runners {
     message: string | RunnerInput,
     target: ChatTarget = { to: 'main' },
     mode: 'queue' | 'steer' = 'queue',
+    // A thread's message is kept and nothing refused it at once.
+    accepted?: () => void,
   ): Promise<SendState> {
     const input = typeof message === 'string' ? { text: message } : message;
     for (const { harness, agent } of this.harnessesOf(reference, target)) {
@@ -2234,8 +2254,9 @@ export class Runners {
         const agent = carnet.agents.require(session.id, target.name);
         this.agents.refuseDuringThread(agent);
         if (agent.role === 'orchestrator') this.agents.awaitAnswer(agent.id);
+        const mark = this.agents.pauseMark(agent.id);
         await this.agents.send(agent.id, input);
-        await this.agents.unpause(agent.id);
+        await this.agents.unpause(agent.id, mark);
         return state();
       }
       case 'all': {
@@ -2253,8 +2274,9 @@ export class Runners {
       case 'thread': {
         const { carnet, session } = this.resolve(reference);
         const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
-        await this.agents.sendThread(carnet, agent, discussion, input);
-        await this.agents.unpause(agent.id);
+        const mark = this.agents.pauseMark(agent.id);
+        await this.agents.sendThread(carnet, agent, discussion, input, accepted);
+        await this.agents.unpause(agent.id, mark);
         return state();
       }
     }
@@ -2634,7 +2656,7 @@ export class Runners {
     await (live ? live.reconciled : this.reconcile(carnet, session));
     const row = this.queue.waiting(carnet, session.id, id);
     if (!row) return gone();
-    const { chosen, options } = this.timing(carnet, row);
+    const { chosen, options } = timingOf(row, this.timingFacts(carnet, row));
     const unavailable = options.find((option) => option.moment === moment)?.unavailable;
     if (unavailable || chosen === moment) return unavailable;
     // Without a runner, `call` is unavailable and a message always waits for its turn.
@@ -2744,18 +2766,25 @@ export class Runners {
     return true;
   }
 
-  private timing(carnet: Carnet, row: QueuedRow): SendTiming {
+  private timingFacts(carnet: Carnet, row: QueuedRow): TimingFacts {
     const live = this.live.get(row.session);
     const harness = live?.harness ?? this.harnessFor(this.resolve(row.session).session);
     const { steer } = harness.capabilities;
-    return timingOf(row, {
+    return {
       open: !!live,
       running: !!live && live.activity !== 'idle',
       steer: live && !live.runner.steer ? 'none' : steer,
       withdraws: !live || !!live.runner.withdraw,
       forced: this.queue.forced(carnet, row.session).map((each) => each.id),
       now: live?.queue.now,
-    });
+    };
+  }
+
+  private sendingOf(carnet: Carnet, row: QueuedRow, behind: boolean) {
+    const facts = this.timingFacts(carnet, row);
+    const held = this.live.get(row.session)?.queue.held ?? sessionHeld(carnet, row.session);
+    const notice = noticeOf(row, facts, { held, behind });
+    return { timing: timingOf(row, facts), ...(notice ? { notice } : {}) };
   }
 
   /** The agents a message to all reaches besides the main. */

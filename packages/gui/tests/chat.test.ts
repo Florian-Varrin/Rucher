@@ -125,7 +125,7 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   expect(view[5]).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
   expect(view).toHaveLength(6);
   expect(contextOf(desk.state, session, null)).toMatchObject({
-    tokens: 240_000,
+    tokens: 160_000,
     compactAt: 367_000,
     compactSuggested: false,
   });

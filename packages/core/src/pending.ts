@@ -6,18 +6,22 @@ import {
   type SessionView,
   type TokenLimit,
 } from '@rucher/carnet';
-import { globalConfigPath } from '@rucher/config';
+import { computedLimit, globalConfigPath, limitPercent } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import {
+  type AnswerEffect,
   LATER,
   type NextOptionData,
+  type NextType,
   type PendingEntry,
   type PendingItem,
   type PendingOption,
   type PendingPermission,
   type ApplyEntry,
+  type LaunchProposalFields,
 } from '@rucher/protocol';
 import {
+  type GestureAct,
   APPLY_LABELS,
   applyFeedbackHint,
   applyMessage,
@@ -95,6 +99,12 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
+import {
+  aimedJobOfProposal,
+  jobDestinationMark,
+  jobDestinationView,
+  proposedView,
+} from './destination-views.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import {
   applyChoices,
@@ -143,6 +153,7 @@ import {
 } from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
 import { isSpecAgent } from './spec-job.ts';
+import { overOffered } from './raise-limit.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -172,12 +183,49 @@ interface Scope {
   judging?: boolean;
 }
 
+const LEAVES: AnswerEffect = { type: 'leaves' };
+const STAYS: AnswerEffect = { type: 'stays' };
+const works = (text: string): AnswerEffect => ({ type: 'works', text });
+const APPLYING = works('Applying…');
+const COMMITTING = works('Committing…');
+const STARTING = works('Starting…');
+
+// The others leave.
+const NEXT_EFFECTS: Partial<Record<NextType, AnswerEffect>> = {
+  apply: APPLYING,
+  commit: COMMITTING,
+  promote: STARTING,
+  // It only prepares a launch proposal.
+  spawn: STAYS,
+  // Its role says later, yet it waits no more.
+  'later-after': LEAVES,
+};
+
+// Of a held gesture agreed to; the others leave.
+const HELD_EFFECTS: Partial<Record<GestureAct, AnswerEffect>> = {
+  apply: APPLYING,
+  commit: COMMITTING,
+  push: works('Pushing…'),
+  launch: STARTING,
+  promote: STARTING,
+};
+
+const STAYING_ROLES: ReadonlySet<PendingOption['role']> = new Set(['later', 'discuss', 'edit']);
+
 function option(
   id: string,
   label: string,
   extra: Partial<Omit<PendingOption, 'id' | 'label'>> = {},
 ): PendingOption {
-  return { id, label, recommended: false, role: 'act', turn: false, ask: [], ...extra };
+  const effect = extra.role && STAYING_ROLES.has(extra.role) ? STAYS : LEAVES;
+  return { id, label, recommended: false, role: 'act', turn: false, ask: [], effect, ...extra };
+}
+
+// A text in a thread or about a launch proposal settles nothing.
+function withTextEffect(item: PendingItem): PendingItem {
+  if (item.freeText === null) return item;
+  const stays = item.thread !== undefined || item.type === 'proposal';
+  return { ...item, freeTextEffect: stays ? STAYS : LEAVES };
 }
 
 const LATER_OPTION = option('later', PENDING_LABELS.later, { role: 'later' });
@@ -257,7 +305,11 @@ function discussedOptions(discussion: Discussion, options: PendingOption[]): Pen
   const { proposal } = discussion;
   if (proposal) {
     const turn = 'decision' in proposal && proposal.decision === 'fixed';
-    return [option('accept', PENDING_LABELS.accept, { recommended: true, turn }), LATER_OPTION];
+    const effect = 'decision' in proposal && proposal.decision === 'deferred' ? STAYS : LEAVES;
+    return [
+      option('accept', PENDING_LABELS.accept, { recommended: true, turn, effect }),
+      LATER_OPTION,
+    ];
   }
   return options.filter((item) => item.role !== 'discuss');
 }
@@ -354,8 +406,8 @@ function findingEntries(scope: Scope, agent: Agent): Entry[] {
     });
 }
 
-export const nextOptionId = ({ type, kind, after, target }: NextOptionData): string =>
-  ['next', type, kind ?? after ?? target].filter(Boolean).join(':');
+export const nextOptionId = ({ type, kind, after, target, destination }: NextOptionData): string =>
+  ['next', type, kind ?? after ?? target, destination].filter(Boolean).join(':');
 
 function promotionAsk(scope: Scope, agent: Agent, next: NextOptionData): PendingOption['ask'] {
   let needs: ReturnType<typeof promotionNeeds>;
@@ -404,7 +456,10 @@ function nextPendingOption(
         ? [{ field: 'text' as const, label: ASK_LABELS.rework(next.target!) }]
         : [];
   const blocked = lacksRepoFor(scope.carnet, next);
+  // Outside a loop round, only the target goes back to work.
+  const effect = next.type === 'send-back' && !next.round ? STAYS : NEXT_EFFECTS[next.type];
   return option(nextOptionId(next), label, {
+    ...(effect ? { effect } : {}),
     ...(blocked ? { unavailable: true } : {}),
     ...(next.confirm ? { confirm: next.confirm } : {}),
     recommended: next.recommended && !blocked,
@@ -481,14 +536,18 @@ function planOption(
   agent: Agent,
   plan: PlanChoice,
   offered: readonly PendingOption[],
+  destination: string | undefined,
 ): PendingOption | undefined {
+  const approve = `${APPROVE_OPTION}${destination ? `${destination}:` : ''}${plan.version}`;
   if (plan.approvable?.noRepo) {
-    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+    return option(approve, approveStepsLabel(plan.approvable.steps), {
       unavailable: true,
+      effect: STARTING,
     });
   }
   if (plan.approvable) {
-    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+    return option(approve, approveStepsLabel(plan.approvable.steps), {
+      effect: STARTING,
       recommended: plan.several || !offered.some((entry) => entry.recommended),
     });
   }
@@ -515,6 +574,10 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   if (scope.judging) {
     return { ...head, title: '', text: '', note: null, options: [], freeText: null, detail: null };
   }
+  const destination =
+    type === 'plan' && agent.job !== null
+      ? jobDestinationView(scope.carnet, scope.session, agent.job)
+      : undefined;
   const promotions = options.filter((item) => item.type === 'promote');
   const plan =
     type === 'plan' ? planChoice(scope.carnet, scope.session, agent, scope.host) : undefined;
@@ -531,10 +594,17 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     .map((entry) => (accepts || plan?.several ? { ...entry, recommended: false } : entry));
   if (accepts) {
     offered.unshift(
-      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: !plan?.several }),
+      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), {
+        recommended: !plan?.several,
+        effect: STARTING,
+      }),
     );
   }
-  const steps = plan && planOption(agent, plan, offered);
+  const mark =
+    plan && agent.job !== null
+      ? jobDestinationMark(scope.carnet, scope.session, agent.job)
+      : undefined;
+  const steps = plan && planOption(agent, plan, offered, mark);
   const spec =
     agent.status === 'review' && isSpecAgent(agent) ? scope.carnet.specs.pending(agent) : undefined;
   if (spec) {
@@ -561,6 +631,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     (stuck && noRepoPromoteText(stuck.kind!, scope.carnet.workspace!.name));
   return {
     ...head,
+    ...(destination ? { destination } : {}),
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
     text: spec
       ? spec.text
@@ -638,6 +709,9 @@ function blockedApplyItem(scope: Scope, agent: Agent, entry: ApplyEntry): Pendin
         recommended: index === 0,
         role: choice === 'cancel' ? 'close' : 'act',
         turn: choice === 'send-back',
+        ...(choice === 'retry' || choice === 'apply-anyway' ? { effect: APPLYING } : {}),
+        // An open agent still has its changes to apply.
+        ...(choice === 'cancel' && agent.status !== 'closed' ? { effect: STAYS } : {}),
       }),
     ),
     freeText: choices.includes('send-back') ? applyFeedbackHint(agent.name) : null,
@@ -778,6 +852,19 @@ function agentEntries(scope: Scope, agent: Agent): Entry[] {
   return later ? entries.map((entry) => ({ ...entry, later })) : entries;
 }
 
+// A job that delivers to a branch takes the launch there, whatever the proposal says.
+function proposalDestination(
+  { carnet, session }: Scope,
+  fields: LaunchProposalFields,
+): Pick<PendingItem, 'destination'> {
+  const job = aimedJobOfProposal(carnet, session, fields);
+  const destination =
+    job === undefined
+      ? fields.destination && proposedView(carnet, fields.destination)
+      : jobDestinationView(carnet, session, job);
+  return destination ? { destination } : {};
+}
+
 function proposalEntries(scope: Scope): Entry[] {
   return scope.carnet.launchProposals
     .open(scope.session)
@@ -793,11 +880,12 @@ function proposalEntries(scope: Scope): Entry[] {
           author: 'session',
           agent: null,
           job: jobOf(scope, fields.job),
+          ...proposalDestination(scope, fields),
           title: proposalTitle(fields.name),
           text: taskLabel(fields.task),
           note: proposal.problem,
           options: [
-            option('launch', PENDING_LABELS.launch, { recommended: true }),
+            option('launch', PENDING_LABELS.launch, { recommended: true, effect: STARTING }),
             option('edit', PENDING_LABELS.edit, { role: 'edit' }),
             option('dismiss', PENDING_LABELS.dismiss, { role: 'close' }),
             LATER_OPTION,
@@ -992,7 +1080,14 @@ function stepEntries(scope: Scope): Entry[] {
           heldStepTitle(step),
           heldStepText(why, holds),
           [
-            ...(stuck ? [] : [option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true })]),
+            ...(stuck
+              ? []
+              : [
+                  option(STEP_OPTION.start, STEP_LABELS.start, {
+                    recommended: true,
+                    effect: STARTING,
+                  }),
+                ]),
             option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
           ],
           since(step),
@@ -1013,7 +1108,7 @@ function stepEntries(scope: Scope): Entry[] {
       ...(confirm
         ? [
             item(`wave:${job}:${confirm.wave}`, waveTitle(confirm.wave), waveText(confirm.steps), [
-              option(CONFIRM_OPTION, STEP_LABELS.confirm, { recommended: true }),
+              option(CONFIRM_OPTION, STEP_LABELS.confirm, { recommended: true, effect: STARTING }),
             ]),
           ]
         : []),
@@ -1026,7 +1121,7 @@ function stepEntries(scope: Scope): Entry[] {
               `job:${job}`,
               STOPPED_JOB_TITLE,
               stoppedJobText(left),
-              [option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true })],
+              [option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true, effect: STARTING })],
               carnet.steps.holding(session, job)?.at,
             ),
           ]
@@ -1059,6 +1154,7 @@ function heldEntries(scope: Scope): Entry[] {
             .filter((view) => view.agent !== null && agents.includes(view.agent))
             .map((view) => view.step.id);
     const what = heldWhat(held.act, held.subjects);
+    const effect = held.args['unapply'] ? works('Taking back…') : HELD_EFFECTS[held.act];
     return {
       later: false,
       item: {
@@ -1075,6 +1171,7 @@ function heldEntries(scope: Scope): Entry[] {
         options: [
           option(HELD_OPTION.run, HELD_LABELS.run(what), {
             recommended: held.args['wary'] !== true,
+            ...(effect ? { effect } : {}),
           }),
           option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
         ],
@@ -1110,7 +1207,10 @@ function leadEntries(scope: Scope): Entry[] {
         text: leadItemText(lead.name, lead.stopped!.cause),
         note: null,
         options: [
-          option(LEAD_OPTION.replace, LEAD_LABELS.replace, { recommended: true }),
+          option(LEAD_OPTION.replace, LEAD_LABELS.replace, {
+            recommended: true,
+            effect: STARTING,
+          }),
           option(LEAD_OPTION.session, LEAD_LABELS.session, { role: 'close' }),
         ],
         freeText: null,
@@ -1247,7 +1347,11 @@ function raiseEntries({ carnet, session }: Scope): Entry[] {
   if (!runsAgents(carnet, session)) return [];
   const proposal = carnet.raiseProposals.last();
   if (proposal?.answer !== null || !proposal.sessions.includes(session)) return [];
-  const { id, at, from, to } = proposal;
+  const computed = computedLimit(carnet.machineSize());
+  if (overOffered(proposal, computed)) return [];
+  const { id, at } = proposal;
+  const from = limitPercent(proposal.from, computed);
+  const to = limitPercent(proposal.to, computed);
   return [
     {
       later: false,
@@ -1258,8 +1362,11 @@ function raiseEntries({ carnet, session }: Scope): Entry[] {
         author: 'server',
         agent: null,
         job: null,
-        title: raiseTitle(to),
-        text: raiseText(proposal, globalConfigPath(rucherPaths(carnet.env).config)),
+        title: raiseTitle(from, to),
+        text: raiseText(
+          { ...proposal, from, to },
+          globalConfigPath(rucherPaths(carnet.env).config),
+        ),
         note: null,
         options: [
           option(RAISE_OPTION.accept, RAISE_LABELS.accept(to), { recommended: true }),
@@ -1413,10 +1520,12 @@ export function pendingList(
   judge(carnet, session, items);
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   const aside = runsAgents(carnet, session)
-    ? shown.agents.filter((agent) => agent.planApproved).map(({ name }) => asideItem(scope, name))
+    ? shown.agents
+        .filter((agent) => agent.planApproved)
+        .map(({ name }) => withTextEffect(asideItem(scope, name)))
     : [];
   const mine = listed.filter((item) => item.expected?.who !== 'owner');
-  return { items: listed, entries: entriesOf(mine, entries), aside };
+  return { items: listed.map(withTextEffect), entries: entriesOf(mine, entries), aside };
 }
 
 /** Drops the marks of items the server makes itself once they are gone: their id comes back. */

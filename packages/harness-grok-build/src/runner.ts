@@ -25,7 +25,13 @@ import {
   tmpdir,
 } from '@rucher/system';
 import { startWorker, type Worker, type WorkerHost } from './child.ts';
-import { type Conversations, type HeldInput, Recorder, userEntry } from './conversation.ts';
+import {
+  type Conversations,
+  type HeldInput,
+  lastContext,
+  Recorder,
+  userEntry,
+} from './conversation.ts';
 import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
 import { passes } from './failure.ts';
 import { landing, owns, refusal, subagentRefusal } from './gate.ts';
@@ -304,6 +310,9 @@ export class GrokBuildRunner implements Runner {
         });
     this.cut = resume !== undefined && conversations.cut(resume);
     this.held = resume === undefined ? [] : conversations.held(resume);
+    if (resume !== undefined) {
+      this.translator.contextTokens = lastContext(conversations.path(resume));
+    }
     this.recorder = new Recorder((entry) => this.write({ entry }));
     mkdir(host.directory, { recursive: true });
     this.folders = startFolders(host.directory, opts.runDirectory);
@@ -969,6 +978,10 @@ export class GrokBuildRunner implements Runner {
         } else {
           this.prove(update.type);
           this.emit(this.translator.update(update));
+          const { contextTokens } = this.translator;
+          if (update.type === 'model-call-completed' && contextTokens) {
+            this.write({ context: contextTokens });
+          }
           if (this.unseen(update)) this.unguarded();
         }
         return;
@@ -1083,6 +1096,7 @@ export class GrokBuildRunner implements Runner {
       },
     });
     this.translator.forgetContext();
+    this.write({ context: null });
     this.output.push({ type: 'compacted', id, ...compaction });
   }
 

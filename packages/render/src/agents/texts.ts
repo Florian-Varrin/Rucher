@@ -9,6 +9,8 @@ import {
   type RunSources,
   type ReportSummaryData,
   RucherError,
+  type DestinationInput,
+  type DestinationView,
 } from '@rucher/protocol';
 import type { RunChoice } from '@rucher/config';
 import {
@@ -27,7 +29,7 @@ import {
 import { EMOJI } from '../status/symbols.ts';
 import { formatFinding, underDiscussionText } from './items.ts';
 import { formatTokens } from '../usage.ts';
-import { renderReportHeader } from '../status/render.ts';
+import { formatClock, renderReportHeader } from '../status/render.ts';
 import { type RunStep, runLabel } from './run-step.ts';
 import { promotingText } from './next-steps.ts';
 import { compactionsText } from './compaction.ts';
@@ -38,6 +40,52 @@ export const ENVIRONMENT_RULE =
 
 export const RESOURCES_RULE =
   'When a Resources line shows you near a limit of time, tokens or rounds, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off. The context limit is not one of these: near it, bring your notes up to date if you keep some, then go on.';
+
+export const ALREADY_RUN_TITLE = 'Already run on this code';
+
+export const EARLIER_CHECKS_TITLE = 'Earlier checks of this job';
+
+export interface RanCommand {
+  command: string;
+  folder: string | null;
+  passed: boolean;
+  agent: string | null;
+  endedAt: string;
+}
+
+function localMinute(at: Date): string {
+  const month = String(at.getMonth() + 1).padStart(2, '0');
+  const day = String(at.getDate()).padStart(2, '0');
+  return `${at.getFullYear()}-${month}-${day} ${formatClock(at)}`;
+}
+
+export function alreadyRunText(commands: readonly RanCommand[]): string {
+  const lines = commands.map(({ command, folder, passed, agent, endedAt }) => {
+    const where = folder === null ? '' : ` in \`${folder}\``;
+    const result = passed ? 'passed' : 'failed';
+    return `- \`${command}\`${where}: ${result} · ${agent ?? 'the session'} · ${localMinute(new Date(endedAt))}`;
+  });
+  return [
+    'Heavy commands that ended on exactly the code your worktree started from:',
+    ...lines,
+  ].join('\n');
+}
+
+export function earlierChecksText(
+  reports: readonly { agent: string; path: string }[],
+  // What an earlier check of the same step found, since fixed.
+  fixed?: { agent: string; findings: readonly string[] },
+): string {
+  const lines = reports.map(({ agent, path }) => `- report of ${agent}: ${path}`);
+  if (fixed) {
+    lines.push(
+      '',
+      `${fixed.agent} checked this step and these of its findings have been fixed since. Check only these points:`,
+      ...fixed.findings,
+    );
+  }
+  return lines.join('\n').trim();
+}
 
 export function loopRule(target: string | null): string {
   const before = target ? `\`${target}\`` : 'the agent before you';
@@ -85,6 +133,7 @@ export function contextWarningText(path: string): string {
 }
 
 export function compactionText(agent: {
+  name: string;
   path: string | undefined;
   written: boolean;
   keepsNotes: boolean;
@@ -92,12 +141,12 @@ export function compactionText(agent: {
   // Their map is in the brief.
   specs?: boolean;
 }): string {
-  const { path, written, keepsNotes, promoted, specs } = agent;
+  const { name, path, written, keepsNotes, promoted, specs } = agent;
   const both = promoted || specs;
   const lost = 'Your context was just compacted, so details may be missing.';
   const recheck = 'recheck in the code any reference you can no longer vouch for.';
   const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
-  const brief = 'your brief with `agent_brief`';
+  const brief = `your brief with \`agent_brief\` (name \`${name}\`)`;
   const notes = path && `your notes in \`${path}\``;
   if (!keepsNotes) {
     return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);
@@ -106,6 +155,18 @@ export function compactionText(agent: {
   if (written) return reread(both ? `${brief} and ${notes}` : notes);
   const first = both ? ` Before going on, reread ${brief}.` : '';
   return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
+}
+
+/** A destination a launch proposal names, not taken yet. */
+export function proposedDestinationView({ name, from, repos }: DestinationInput): DestinationView {
+  const place = [from && `from ${from}`, repos && `in ${repos.join(', ')}`]
+    .filter(Boolean)
+    .join(' · ');
+  return { label: name, ...(place ? { place } : {}) };
+}
+
+export function taskWithoutDestination(deliver: string, name: string): string {
+  return `deliver ${deliver} for ${name}: target task delivers to the job's destination and this job has none; give the job a destination, or pass deliver with target main or own`;
 }
 
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);

@@ -6,6 +6,8 @@ export type PassedLimit =
   | { limit: 'cpu'; used: number; most: number; seconds: number };
 
 export const WAITING_NOTE = 'waiting for room';
+// The decider's reason when nothing has room for one more.
+export const ROOM_FULL = 'the room is full';
 export const PAUSED_NOTE = 'paused';
 // A pause asked by the user, the session or the job's orchestrator: only they lift it.
 export const PAUSED_ON_REQUEST = 'on request';
@@ -115,11 +117,7 @@ export function forceResumeQuestion(name: string, cause: string): string {
   if (cause.startsWith(OUT_OF_TOKENS)) {
     return `Resume ${name} now? It was paused: ${cause}. It is paused again if the tokens are still out.`;
   }
-  return `Start ${name} now? It was paused to protect this computer: ${cause}. Starting it by hand can overload this computer.`;
-}
-
-export function forceStartQuestion(name: string, level: number, reason: string): string {
-  return `Start ${name} now? It waits for room (level ${level}): ${reason}. Starting it without room can overload this computer.`;
+  return `Start it without waiting? It was paused to protect this computer: ${cause}. The machine may slow down or get hot.`;
 }
 
 export type MachineAsk = 'start' | 'pause' | 'resume';

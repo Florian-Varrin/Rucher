@@ -72,6 +72,33 @@ export function addSpareWaits(ctx: Ctx, waits: readonly SpareWaitInput[]): void 
   });
 }
 
+export interface NotedLimit {
+  // ISO date it was first noticed.
+  at: string;
+  changed: boolean;
+}
+
+/**
+ * Keeps the limit in force when it is not the last one kept. A change drops the open proposal.
+ * It takes the write lock only then.
+ */
+export function noteMachineLimit(ctx: Ctx, points: number): NotedLimit {
+  const kept = () =>
+    ctx.db.prepare('SELECT at, points FROM machine_limits ORDER BY id DESC LIMIT 1').get() as
+      | { at: string; points: number }
+      | undefined;
+  const seen = kept();
+  if (seen?.points === points) return { at: seen.at, changed: false };
+  return transaction(ctx, () => {
+    const last = kept();
+    if (last?.points === points) return { at: last.at, changed: false };
+    const at = nowIso(ctx);
+    ctx.db.prepare('INSERT INTO machine_limits (at, points) VALUES (?, ?)').run(at, points);
+    if (last) ctx.db.prepare('DELETE FROM raise_proposals WHERE answer IS NULL').run();
+    return { at, changed: last !== undefined };
+  });
+}
+
 /** All that was waited since then under this limit; undefined when nothing was. */
 export function spareWaits(ctx: Ctx, since: string, points: number): SpareWaits | undefined {
   const row = ctx.db

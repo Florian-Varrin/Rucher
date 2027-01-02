@@ -7,8 +7,17 @@ import type {
   SessionCan,
   SessionHolder,
 } from '@rucher/protocol';
+import { later } from '../chat/seen.ts';
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
+import {
+  type EarlyState,
+  earlyValue,
+  earlyWords,
+  hasLeft,
+  sessionSubject,
+  type SessionChange,
+} from '../desk/early.ts';
 import { entriesOf } from '../desk/jobs.ts';
 import { computed, type ComputedRef, isReactive } from 'vue';
 
@@ -29,6 +38,12 @@ export interface TreeSession {
   lastActiveAt: string | null;
   // How many items wait on the supervisor, as the server counts them.
   waiting: number;
+  // Its last item is on its way: what it does now is not known before the next read.
+  settling?: true;
+  // What a change on its way says of the row.
+  saying?: string;
+  // Hidden, as far as the gesture goes: it has no row unless selected.
+  left?: true;
   // What waits, in the server's order.
   pending: PendingItem[];
   // What agents that ask nothing still take.
@@ -48,7 +63,7 @@ function waitingList({ pending, entries }: Pick<SessionView, 'pending' | 'entrie
 }
 
 type Listed = Pick<DeskState, 'snapshot' | 'sessions'> &
-  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>;
+  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries' | 'early'>>;
 
 const trees = new WeakMap<Listed, ComputedRef<TreeWorkspace[]>>();
 
@@ -58,6 +73,56 @@ export function treeOf(state: Listed): TreeWorkspace[] {
   let tree = trees.get(state);
   if (!tree) trees.set(state, (tree = computed(() => buildTree(state))));
   return tree.value;
+}
+
+// A gesture on the session, shown before the server says what it made of it.
+function withChange(early: EarlyState | undefined, session: TreeSession): TreeSession {
+  if (!early) return session;
+  const at = (what: SessionChange): string => sessionSubject(session.id, what);
+  const pinned = earlyValue(early, at('pin')) as boolean | undefined;
+  const name = earlyValue(early, at('name')) as string | undefined;
+  const saying = (['pin', 'name', 'done', 'hide'] as const)
+    .map((what) => earlyWords(early[at(what)]))
+    .find((words) => words !== null);
+  const left = hasLeft(early, at('hide'));
+  if (pinned === undefined && name === undefined && !saying && !left) return session;
+  // The menu follows the pin shown.
+  const { can } = session;
+  const pinnable = can.pin === true || can.unpin === true;
+  return {
+    ...session,
+    ...(pinned === undefined ? {} : { pinned }),
+    ...(pinned === undefined || !pinnable ? {} : { can: { ...can, pin: !pinned, unpin: pinned } }),
+    ...(name === undefined ? {} : { name }),
+    ...(saying ? { saying } : {}),
+    ...(left ? { left } : {}),
+  };
+}
+
+function withEarly(early: EarlyState | undefined, session: TreeSession): TreeSession {
+  const shown = (item: string): boolean => !hasLeft(early, `${session.id}/${item}`);
+  const listed = (items: PendingItem[]): PendingItem[] => items.filter((item) => shown(item.id));
+  const pending = listed(session.pending);
+  const aside = listed(session.aside ?? []);
+  if (pending.length === session.pending.length && aside.length === (session.aside ?? []).length) {
+    return session;
+  }
+  const entries = session.entries.flatMap((entry) => {
+    const items = entry.items.filter(shown);
+    if (items.length === entry.items.length) return [entry];
+    return items.length > 0 ? [{ ...entry, items, count: items.length }] : [];
+  });
+  const gone = session.entries.length - entries.length;
+  const waiting = Math.max(session.waiting - gone, 0);
+  const settling = session.activity === 'waiting' && session.waiting > 0 && waiting === 0;
+  return {
+    ...session,
+    pending,
+    aside,
+    entries,
+    waiting,
+    ...(settling ? { settling } : {}),
+  };
 }
 
 // The session list gives every open session, the status view their agents: the view leaves out a
@@ -74,7 +139,7 @@ function buildTree(state: Listed): TreeWorkspace[] {
   const add = (workspace: string, session: TreeSession) => {
     if (!order.includes(workspace)) order.push(workspace);
     const list = byWorkspace.get(workspace) ?? [];
-    list.push(session);
+    list.push(withChange(state.early, withEarly(state.early, session)));
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();
@@ -130,6 +195,19 @@ function buildTree(state: Listed): TreeWorkspace[] {
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
 }
 
+// What waits in a session. undefined: not known yet; a session that left the list waits on nothing.
+export function waitingIn(
+  state: Listed & Pick<DeskState, 'sessionsRead'>,
+  id: string,
+): PendingItem[] | undefined {
+  const session = treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === id);
+  if (!session) return state.sessionsRead && state.snapshot ? [] : undefined;
+  if (!session.view && !state.unviewed?.[id] && session.waiting > 0) return undefined;
+  return session.pending;
+}
+
 const HOLDER_MARKS: Record<SessionHolder, { text: string; title: string }> = {
   server: { text: 'gui', title: 'Attached to the server: write to it here' },
   terminal: { text: 'terminal', title: 'Open in a terminal: read-only here' },
@@ -145,12 +223,37 @@ export function holderMark(
   return HOLDER_MARKS[session.holder];
 }
 
-// The session's row stands for its main and for its agents.
-export function sessionUnread(
+function listedAgents(session: Pick<TreeSession, 'view'>): string[] {
+  const view = session.view;
+  if (!view) return [];
+  const names = view.agents.map((agent) => agent.name);
+  for (const job of view.jobs) {
+    for (const done of job.finished) {
+      if (!names.includes(done.name)) names.push(done.name);
+    }
+  }
+  return names;
+}
+
+export function unreadHint(own: boolean, agents: readonly string[]): string {
+  const named = agents.length > 0 ? `New in ${agents.join(', ')}` : '';
+  if (own && named) return `New reply · ${named}`;
+  return named || 'New reply';
+}
+
+// The session row: a thread still unread, and newer than the last time this session was opened.
+export function sessionNews(
   session: Pick<TreeSession, 'view'>,
+  arrived: (agent: string | null) => string | undefined,
+  opened: string | undefined,
   unread: (agent: string | null) => boolean,
-): boolean {
-  return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
+): { own: boolean; agents: string[] } {
+  const newer = (agent: string | null) =>
+    unread(agent) && (!opened || later(arrived(agent), opened));
+  return {
+    own: newer(null),
+    agents: listedAgents(session).filter((name) => newer(name)),
+  };
 }
 
 export type SessionAction = 'done' | 'hide' | 'pin' | 'unpin' | 'rename' | 'detach' | 'archive';
@@ -173,7 +276,7 @@ export interface RowState {
 
 // The second line of a session row.
 export function rowState(
-  session: Pick<TreeSession, 'waiting' | 'activity'> & {
+  session: Pick<TreeSession, 'waiting' | 'activity' | 'settling'> & {
     view: Pick<SessionView, 'turn'> | null;
   },
 ): RowState {
@@ -181,6 +284,7 @@ export function rowState(
   const waits = session.waiting > 0 ? `${session.waiting} waiting` : null;
   const told = [waits, failed].filter(Boolean).join(' · ');
   if (told) return { text: told, tone: 'waiting' };
+  if (session.settling) return { text: '…', tone: 'idle' };
   if (session.activity === 'waiting') return { text: 'waiting', tone: 'waiting' };
   return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
 }
@@ -214,6 +318,7 @@ export function groupSessions(
 ): SessionGroups {
   const needle = filter.trim().toLowerCase();
   const matches = (session: TreeSession) =>
+    (!session.left || session.id === selected) &&
     (!needle || session.name.toLowerCase().includes(needle)) &&
     (show === 'all' ||
       rowState(session).tone === show ||

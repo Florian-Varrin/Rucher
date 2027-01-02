@@ -20,5 +20,6 @@ export function currentPlatform(): Platform {
     url: import.meta.env.VITE_RUCHER_WS,
     mock: query.has('mock'),
     second: query.get('second') ?? undefined,
+    room: query.get('room') ?? undefined,
   });
 }

@@ -1,0 +1,14 @@
+{
+  "method": "spec.restore",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 145,
+    "method": "spec.restore",
+    "params": { "workspace": "shop", "folder": "/home/dev/specs" }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 145,
+    "result": { "folder": "/home/dev/specs" }
+  }
+}

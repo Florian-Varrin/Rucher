@@ -1,4 +1,4 @@
-import { agentAccess, type Agent, deliverablesOf } from '@rucher/carnet';
+import { agentAccess, type Agent, deliverablesOf, type ProviderData } from '@rucher/carnet';
 import { mainTargetRange, skipsApply } from '@rucher/carnet';
 import { type ApplyEntry, RucherError } from '@rucher/protocol';
 import {
@@ -18,6 +18,7 @@ import type { Carnet } from '../carnet.ts';
 import { type PreparedTarget, TARGET_DATA, TARGET_TEXT } from '../review-target.ts';
 import { ApplyRefusal } from '../apply-provider.ts';
 import { type Change, type Entry, Git, indexInfo, syncGit } from './apply-git.ts';
+import { destinationOf, destinationRead, repoOfFolder } from './destination.ts';
 
 interface Repo {
   name: string;
@@ -33,6 +34,8 @@ interface Step {
 export interface ReviewRead {
   target: string;
   repos?: readonly string[] | undefined;
+  // Where the job delivers, when not the main folders: a range is read there.
+  destination?: ProviderData | null | undefined;
 }
 
 export interface ReviewRequest extends ReviewRead {
@@ -268,8 +271,8 @@ function workspaceRepos(carnet: Carnet): Repo[] {
   return (carnet.workspace?.repos ?? []).map(({ name, path }) => ({ name, path }));
 }
 
-const nameOf = (carnet: Carnet, repo: string) =>
-  workspaceRepos(carnet).find(({ path }) => realPath(path) === realPath(repo))?.name ?? repo;
+const nameOf = (carnet: Carnet, folder: string) =>
+  repoOfFolder(carnet.workspace, folder)?.name ?? folder;
 
 function left(carnet: Carnet, request: ReviewRequest, applies: readonly ApplyEntry[]) {
   const { session, job, reader } = request;
@@ -333,7 +336,9 @@ async function jobTarget(carnet: Carnet, out: Written, request: ReviewRequest) {
     if (!steps.length) continue;
     const name = nameOf(carnet, repo);
     out.text.push(`repo ${name} (${repo})`);
-    const file = name.replaceAll(/[^\w.-]/g, '-');
+    const slug = name.replaceAll(/[^\w.-]/g, '-');
+    // Two folders of one repo are read apart.
+    const file = out.repos.includes(name) ? `${slug}-${out.repos.length}` : slug;
     const { read, last } = await writeApplies(out, git, steps, file, 'diff');
     if (read) out.repos.push(name);
     await applyNotes(out, git, name, own, last);
@@ -350,6 +355,8 @@ interface Range {
   dots: string;
   // Whether its end is what the checkout is on.
   current: boolean;
+  // The checkout it is read in; none while nothing has the destination checked out.
+  folder: string | undefined;
 }
 
 const refuse = (message: string): never => {
@@ -357,7 +364,8 @@ const refuse = (message: string): never => {
 };
 
 // The repo the range is about, with both ends resolved. Only asks git about refs: it is quick.
-function rangeOf(carnet: Carnet, { target, repos }: ReviewRead): Range {
+function rangeOf(carnet: Carnet, { target, repos, destination: aim }: ReviewRead): Range {
+  const destination = aim ? destinationOf({ destination: aim }) : undefined;
   const range = mainTargetRange(target)!;
   const found = RANGE.exec(range!);
   if (!found) return refuse(`${target} is no range: write main:<from>..<to>`);
@@ -371,13 +379,19 @@ function rangeOf(carnet: Carnet, { target, repos }: ReviewRead): Range {
   const candidates = named ? all.filter(({ name }) => name === named) : all;
   if (!candidates.length) refuse(`${target} cannot be read: the workspace has no repo`);
   const resolved = candidates.map((repo) => {
-    const git = syncGit(repo.path, carnet.env);
-    const commits = ends.map((ref) => {
+    const read = destination && destinationRead(repo.path, destination);
+    const folder = read ? read.folder : repo.path;
+    const git = syncGit(folder ?? repo.path, carnet.env);
+    // Outside its folder, HEAD is the destination's and not what the repo has checked out.
+    const refs = folder ? ends : ends.map((ref) => ref.replace(/^(HEAD|@)(?=$|[~^])/, read!.head));
+    const commits = refs.map((ref) => {
+      // The reflog of HEAD is that of the folder: none stands for it.
+      if (!folder && /^(HEAD|@)?@\{/.test(ref)) return undefined;
       const args = ['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`];
       const found = git(args, { accept: [1, 128] });
       return found.status === 0 ? found.stdout.trim() : undefined;
     });
-    return { repo, git, commits };
+    return { repo, git, commits, folder };
   });
   const known = resolved.filter(({ commits }) => commits.every(Boolean));
   if (!known.length) {
@@ -389,12 +403,15 @@ function rangeOf(carnet: Carnet, { target, repos }: ReviewRead): Range {
     const names = known.map(({ repo }) => repo.name).join(', ');
     refuse(`${range} is in several repos (${names}): name one with repos: [<name>]`);
   }
-  const [{ repo, git, commits }] = known as [(typeof known)[number]];
-  // Not a flag: checked above.
-  const symbolic = git(['rev-parse', '--symbolic-full-name', ends[1]!]).stdout.trim();
-  const head = git(['symbolic-ref', '-q', 'HEAD'], { accept: [1] }).stdout.trim();
-  const current = ends[1] === 'HEAD' || (!!head && symbolic === head);
-  return { repo, range: range!, from: commits[0]!, to: commits[1]!, dots, current };
+  const [{ repo, git, commits, folder }] = known as [(typeof known)[number]];
+  let current = false;
+  if (folder) {
+    // Not a flag: checked above.
+    const symbolic = git(['rev-parse', '--symbolic-full-name', ends[1]!]).stdout.trim();
+    const head = git(['symbolic-ref', '-q', 'HEAD'], { accept: [1] }).stdout.trim();
+    current = ends[1] === 'HEAD' || (!!head && symbolic === head);
+  }
+  return { repo, range: range!, from: commits[0]!, to: commits[1]!, dots, current, folder };
 }
 
 function stackOf(carnet: Carnet, repo: string) {
@@ -408,10 +425,10 @@ function stackOf(carnet: Carnet, repo: string) {
 /** Why this range cannot be reviewed; undefined when it can. */
 export function rangeProblem(carnet: Carnet, read: ReviewRead): string | undefined {
   try {
-    const { repo, range, from, to, dots, current } = rangeOf(carnet, read);
+    const { repo, range, from, to, dots, current, folder = repo.path } = rangeOf(carnet, read);
     const args = ['diff', '--quiet', '--no-ext-diff', `${from}${dots}${to}`, '--'];
-    if (syncGit(repo.path, carnet.env)(args, { accept: [1] }).status === 1) return undefined;
-    if (current && stackOf(carnet, repo.path).length) return undefined;
+    if (syncGit(folder, carnet.env)(args, { accept: [1] }).status === 1) return undefined;
+    if (current && stackOf(carnet, folder).length) return undefined;
     return `${range} is empty in ${repo.name}: there is nothing to review`;
   } catch (error) {
     if (error instanceof RucherError || error instanceof ApplyRefusal) return error.message;
@@ -422,19 +439,19 @@ export function rangeProblem(carnet: Carnet, read: ReviewRead): string | undefin
 async function mainTarget(carnet: Carnet, out: Written, read: ReviewRead) {
   const problem = rangeProblem(carnet, read);
   if (problem) refuse(problem);
-  const { repo, range, from, to, dots, current } = rangeOf(carnet, read);
-  const git = new Git(repo.path, carnet.env, out.signal);
-  out.text.push(`target main, commits ${range}, in repo ${repo.name} (${repo.path})`);
+  const { repo, range, from, to, dots, current, folder = repo.path } = rangeOf(carnet, read);
+  const git = new Git(folder, carnet.env, out.signal);
+  out.text.push(`target main, commits ${range}, in repo ${repo.name} (${folder})`);
   const content = await writePatch(git, out, 'range.patch', ['-M', `${from}${dots}${to}`]);
   if (content) {
     out.text.push(
       `  what git says for the range: ${named('range.patch')}`,
-      `  (git -C ${repo.path} diff ${from}${dots}${to})`,
+      `  (git -C ${folder} diff ${from}${dots}${to})`,
     );
   } else out.text.push('  The range itself holds no change.');
   let uncommitted = false;
   if (current) {
-    const own = stackOf(carnet, repo.path);
+    const own = stackOf(carnet, folder);
     const steps: Step[] = [];
     for (const { entry, repo: written } of own) {
       steps.push(...(await stepsOf(carnet, git, written, [entry], out.notes)));
@@ -496,7 +513,10 @@ export async function prepareReviewTarget(
   const out: Written = { folder, text: [], notes: [], repos: [], signal };
   try {
     if (request.target === 'job') await jobTarget(carnet, out, request);
-    else await mainTarget(carnet, out, request);
+    else {
+      const held = carnet.jobs.require(request.session, request.job).destination;
+      await mainTarget(carnet, out, { ...request, destination: held });
+    }
   } catch (error) {
     discard();
     if (error instanceof ApplyRefusal) throw new RucherError('COMMAND_FAILED', error.message);

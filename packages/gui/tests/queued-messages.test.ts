@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { createApp, h, nextTick } from 'vue';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { createApp, h, nextTick, reactive } from 'vue';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import QueuedMessages from '../src/chat/QueuedMessages.vue';
 import type { QueuedMessage } from '../src/chat/thread.ts';
 
@@ -140,4 +140,108 @@ test('the hint promises no taking back of images this client does not hold', asy
   expect(await hint(false)).toContain('Enter takes it back');
   expect(await hint(true, 1)).toContain('Enter edits');
   expect(await hint(false, 1)).not.toContain('Enter');
+});
+
+const notice = {
+  title: 'From job-branch',
+  text: 'You told it something that concerns this session.',
+  details: { label: 'What was passed on', text: 'the words' },
+  removal: 'Removed, this session is never told.',
+};
+
+function wake(next?: 'now'): QueuedMessage {
+  return {
+    id: 'w',
+    text: 'raw',
+    label: 'Session woken up · job-branch passed your message on',
+    notice,
+    state: 'queued',
+    timing: {
+      chosen: 'turn',
+      ...(next ? { next } : {}),
+      options: [
+        { moment: 'turn', label: 'After turn' },
+        { moment: 'call', label: 'After this call', unavailable: 'no' },
+        { moment: 'now', label: 'Now', ...(next ? {} : { unavailable: 'no' }) },
+      ],
+    },
+  };
+}
+
+async function mount(messages: QueuedMessage[], props: Record<string, unknown> = {}) {
+  const host = document.body.appendChild(document.createElement('div'));
+  const app = createApp({
+    render: () => h(QueuedMessages, { messages, name: 'shop', ...turn, ...props }),
+  });
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  await nextTick();
+  return host;
+}
+
+const buttons = (row: Element) =>
+  [...row.querySelectorAll('.moment')].map((button) => button.textContent?.trim());
+
+test("a server's message says what it is, with no button when there is no choice", async () => {
+  const host = await mount([wake()]);
+  expect(host.querySelector('[data-testid="queued-from"]')!.textContent).toBe('From job-branch');
+  expect(host.querySelector('[data-testid="queued-said"]')!.textContent).toBe(notice.text);
+  expect(host.querySelector('[data-testid="queued-state"]')).toBeNull();
+  expect(host.querySelector('.when')).toBeNull();
+  const details = host.querySelector('details')!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector('summary')!.textContent).toBe('What was passed on');
+  expect(details.querySelector('pre')!.textContent).toBe('the words');
+  const remove = host.querySelector('[data-testid="queued-cancel"]')!;
+  expect(remove.getAttribute('aria-label')).toBe('Remove: From job-branch');
+  expect(
+    document.getElementById(remove.getAttribute('aria-describedby')!)!.textContent?.trim(),
+  ).toBe(notice.removal);
+});
+
+test('on hold, it offers to send it now, and nothing else', async () => {
+  const chosen: string[] = [];
+  const host = await mount([wake('now')], {
+    running: false,
+    onChoose: (_: string, moment: string) => chosen.push(moment),
+  });
+  expect(buttons(host)).toEqual(['Now']);
+  host.querySelector<HTMLButtonElement>('[data-testid="queued-now"]')!.click();
+  expect(chosen).toEqual(['now']);
+});
+
+test('beside a typed message, which keeps all its buttons', async () => {
+  const { label: _label, notice: _notice, ...rest } = wake('now');
+  const typed: QueuedMessage = { ...rest, id: 't', text: 'mine' };
+  const host = await mount([typed, wake()], { picked: 'w' });
+  const [first, second] = host.querySelectorAll('[data-testid="queued-message"]');
+  expect(buttons(first!)).toEqual(['After turn', 'After this call', 'Now']);
+  expect(first!.querySelector('[data-testid="queued-state"]')!.textContent).toBe(
+    'Goes when this turn ends',
+  );
+  expect(buttons(second!)).toEqual([]);
+  expect(host.querySelector('[data-testid="queued-announced"]')!.textContent).toBe(
+    `2 of 2, From job-branch. ${notice.text}`,
+  );
+  const hint = host.querySelector('[data-testid="queued-hint"]')!.textContent;
+  expect(hint).toContain(notice.removal);
+  expect(hint).not.toContain('Ctrl+Enter');
+});
+
+test('the row picked from the field is scrolled into view', async () => {
+  const scrolled: (string | undefined)[] = [];
+  const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this.textContent?.match(/text \d/)?.[0]);
+  });
+  cleanups.push(() => spy.mockRestore());
+  const props = reactive<{ session: boolean; running: boolean; picked?: string }>({ ...turn });
+  await show(['queued', 'queued'], props);
+  props.picked = 'm1';
+  await nextTick();
+  expect(scrolled).toEqual(['text 1']);
 });

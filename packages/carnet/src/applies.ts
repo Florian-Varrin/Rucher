@@ -45,6 +45,11 @@ const FROM: Record<ApplyState, readonly ApplyState[]> = {
   cancelled: ['queued', 'blocked', 'sent-back'],
 };
 
+export interface ApplyLockHolder {
+  processId: number;
+  start: string;
+}
+
 export interface ApplyLock {
   repo: string;
   operation: ApplyOperation;
@@ -306,7 +311,13 @@ function setState(ctx: Ctx, id: number, to: ApplyState): void {
  */
 export function takeApplyLock(
   ctx: Ctx,
-  input: { repos: readonly string[]; operation: ApplyOperation; applyId?: number | undefined },
+  input: {
+    repos: readonly string[];
+    operation: ApplyOperation;
+    applyId?: number | undefined;
+    // A process that writes nothing to restore: its lock goes once it is dead.
+    holder?: ApplyLockHolder | undefined;
+  },
 ): boolean {
   return transaction(ctx, () => {
     const taken = ctx.db.prepare('SELECT 1 FROM apply_locks WHERE repo = ?');
@@ -317,13 +328,28 @@ export function takeApplyLock(
       setState(ctx, input.applyId, 'applying');
     }
     const insert = ctx.db.prepare(
-      'INSERT INTO apply_locks (repo, operation, apply_id, taken_at) VALUES (?, ?, ?, ?)',
+      'INSERT INTO apply_locks (repo, operation, apply_id, taken_at, provider_data) VALUES (?, ?, ?, ?, ?)',
     );
+    const kept = input.holder
+      ? toJsonColumn(providerData, { holder: input.holder }, 'provider_data')
+      : null;
     for (const repo of new Set(input.repos)) {
-      insert.run(repo, input.operation, input.applyId ?? null, nowIso(ctx));
+      insert.run(repo, input.operation, input.applyId ?? null, nowIso(ctx), kept);
     }
     return true;
   });
+}
+
+export function releaseDeadApplyLocks(ctx: Ctx, alive: (holder: ApplyLockHolder) => boolean): void {
+  const dead = applyLocks(ctx).filter((lock) => {
+    const holder = lock.providerData?.holder as ApplyLockHolder | undefined;
+    return holder && !alive(holder);
+  });
+  if (!dead.length) return;
+  releaseApplyLocks(
+    ctx,
+    dead.map((lock) => lock.repo),
+  );
 }
 
 /** To record before the repo is written to. */
@@ -416,7 +442,7 @@ export function applyProviderData(ctx: Ctx, id: number, repo: string): ProviderD
 /**
  * Moves an apply on and frees the locks it holds. `blocked` comes with that state; `flags` add to
  * those kept, and are dropped by a move that leaves nothing written. Going back to `queued` keeps
- * its place; from `sent-back` it is a new attempt, on `repos` when they changed.
+ * its place; from `sent-back`, or from `blocked` with `repos`, it is a new attempt.
  */
 export function moveApply(
   ctx: Ctx,
@@ -431,13 +457,18 @@ export function moveApply(
   return transaction(ctx, () => {
     const before = getApply(ctx, id);
     setState(ctx, id, to);
-    const again = before?.state === 'sent-back' && to === 'queued';
+    const again =
+      to === 'queued' &&
+      (before?.state === 'sent-back' || (before?.state === 'blocked' && !!details.repos));
     if (again) {
       const repos = details.repos ?? before.repos.map(({ repo }) => repo);
       ctx.db.prepare('DELETE FROM apply_repos WHERE apply_id = ?').run(id);
       insertRepos(ctx, id, repos);
     } else if (details.repos) {
-      throw new RucherError('APPLY_STATE', `Apply ${id} only takes new repos from sent-back`);
+      throw new RucherError(
+        'APPLY_STATE',
+        `Apply ${id} only takes new repos from sent-back or blocked`,
+      );
     }
     const nothingWritten = to === 'queued' || to === 'sent-back' || to === 'cancelled';
     const kept = nothingWritten

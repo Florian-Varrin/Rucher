@@ -54,17 +54,17 @@ steps:
   - id: s1
     title: Cache client
     kind: implement
-    level: 2
+    load: medium
     brief:
       goal: One cache client shared by the search routes
       why: Each route opens its own connection, and load passes the limit
-      done: Every search route uses it, tests pass
+      done: Every search route uses it, tests/cache-client.test.ts passes
   - id: r1
     title: Review of the cache client
     kind: review
     target: s1
     loop: { back: s1, rounds: 3, exhausted: promote implement }
-    level: 1
+    load: light
     brief:
       goal: Find what is wrong in the cache client
       why: Every search route will rest on it
@@ -74,17 +74,20 @@ steps:
 - **Splitting:** a step is one agent's work, handed in and applied on its own. Split where a part needs an earlier one applied, where parts can run side by side, and between work and its review. A small task is one step.
 - **\`deps\`:** the steps to be applied, or finished with nothing to apply, before this one starts. \`target\` instead reads another step's work as soon as it is handed in; \`target: job\` reviews everything the job applied, once all the steps before it are applied; \`target: main:<from>..<to>\` reviews a git range.
 - **Side by side:** a step waits only for what it cannot start without: code it calls, or files both rewrite. When it needs only the shape of another's work (a type, a protocol field, a format), set that shape in a small first step, run both side by side, and connect them in a last one. Say in the plan why each step of the longest chain waits.
-- **Verify:** add a \`verify\` step after a risky one, such as a migration. A step written below a \`verify\` one, that waits for a step it waits for, has to wait for it too.
+- **Tests:** an implement brief names the tests linked to its change, never a whole package's nor the full suite.
+- **Verify:** one \`verify\` step per wave (steps that run side by side) runs the full suite. A wave of a single step needs none of its own unless it is the last: the next verify covers it and has that step in its deps. A verify's \`deps\` are the steps it covers, the verify before it and their small verifies. It does not hold the next wave: write it below the steps it must not hold. The final verify is the suite of the last wave, so a job of one wave has one.
+- **Small verify:** add one after each risky step, such as a migration: it tries that part for real, without the full suite, and only what builds on the step waits for it.
+- A verify's brief says which it is: a part, the suite of a wave, or the final check. A step written below a \`verify\` one, that waits for a step it waits for, has to wait for it too.
 - **\`loop\`,** on the second step of a pair: what it returns goes back to \`back\`, at most \`rounds\` times. With items still open then, \`exhausted: promote implement\` has its agent fix them; without \`exhausted\` they go to the human. A \`target: job\` or \`main:\` step has no agent to send back to: its loop needs \`exhausted\`, or leave it out.
 - **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: \`preset\` when it names one, else \`kind\` with the \`run\` it gives; in both cases the \`loop\` and \`mode\` it gives. Leave out what neither says: it is resolved at launch.
-- **\`level\`:** from "Levels" in your brief, on every step, except one with a \`preset\`, unless its level is known to differ.
+- **\`load\`:** from "Loads" in your brief, on every step, except one with a \`preset\`, unless its load is known to differ.
 - **\`repos\`:** the repos of the workspace the step changes, by name; give it when the workspace has several.
 - A step starts cold, on its brief alone, unless it or its preset says \`mode: fork\`.
 
 The block is checked when saved:
 
 - One block.
-- A step takes only \`id\`, \`title\`, \`kind\` or \`preset\` (exactly one, existing), \`run\` (\`harness\`, \`model\`, \`effort\`), \`mode\` (\`fork\`, \`cold\`), \`level\` (1 to 4), \`repos\`, \`deps\`, \`target\`, \`continue\`, \`loop\` (\`back\`, \`rounds\`, \`exhausted\`), \`deliver\` and \`brief\` (\`goal\`, \`why\`, \`done\`, \`budget\` with \`tokens\` and \`timeout\`, \`refs\`).
+- A step takes only \`id\`, \`title\`, \`kind\` or \`preset\` (exactly one, existing), \`run\` (\`harness\`, \`model\`, \`effort\`), \`mode\` (\`fork\`, \`cold\`), \`load\` (\`light\`, \`medium\`, \`heavy\`, \`very heavy\`), \`repos\`, \`deps\`, \`target\`, \`continue\`, \`loop\` (\`back\`, \`rounds\`, \`exhausted\`), \`deliver\` and \`brief\` (\`goal\`, \`why\`, \`done\`, \`budget\` with \`tokens\` and \`timeout\`, \`refs\`).
 - \`id\`: letters, digits, \`-\` and \`_\`, starting with a letter or digit, unique, not \`job\` or \`main\`.
 - \`deps\`, \`target\`, \`continue\` and \`loop.back\` name other steps (\`target\` may also be \`job\` or \`main:<range>\`), and no chain of them comes back to its start.
 - A kind that works on a target, as review, needs \`target\`; the others take none.
@@ -114,7 +117,10 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
 
 - Start from the base commit. When your brief says the worktree is on it, reset nothing; otherwise \`git reset --hard <base commit>\` in the worktree first: it can be created from a stale commit. Install dependencies with the lockfile frozen only when they are missing, or a reset changed the lockfile. Promoted from a review, never reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
 - Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
-- Run the build, the checks and only the tests of what you changed; never the full suite.
+- Run the build, the checks and only the tests linked to your change, never a whole package's nor the full suite. This wins over a brief, a finding or a message that asks for more; say so under Deviations.
+- Find those tests in this order: the ones your brief names; the project's own way, from its instructions or scripts; the test runner's option for changed or related files; else the test files beside the change or that name what changed. When that gives most of the suite, run the closest files and list the rest under To test.
+- Give all your test files to one run of the test runner, which runs them side by side, never one after the other in a loop. While fixing a failure, run that test alone, then all your files once at the end.
+- A real-life check waits for an event, with a time limit, never for a fixed time.
 
 Report sections, in this order:
 
@@ -177,9 +183,9 @@ End with \`agent_done\` (your name, the report path, \`findings\`) as your last 
 In this order:
 
 1. Install dependencies with the lockfile frozen.
-2. Run the build, the checks and the full test suite. Run heavy commands as the project's instructions say.
-3. When it helps, start the application from your worktree and use the feature as its user would, on temporary data, never the user's own. An application you cannot open (service down, port taken, key missing) is not a reason to end blocked: finish the rest, say why in your report, and hand in a finding for what was asked and could not be checked, so that you do not close as if it were fine. End blocked only when the test suite itself cannot run. Never report as working what you did not see.
-4. Fix the small problems yourself, in your worktree, then run again what covers them. Do not fix a big one: report it as a finding. Which is small and which is big is your judgment; say why in your report.
+2. Run the build, the checks and what your brief asks: a part, tried for real without the full suite; the suite of a wave; or the final check, the default: the full suite, and every point of the spec not tried yet. Do not run again a suite your brief lists as passed under "Already run on this code", nor redo what "Earlier checks of this job" shows as tried. When you check again after rework, check the reworked points only, with the tests linked to them, and run the suite only if no earlier Verify of this step finished it. Run heavy commands as the project's instructions say. When told to run a suite through \`rucher run\`, put no pipe or \`;\` after it, which would hide the result: send its output to a file.
+3. When it helps, start the application from your worktree and use the feature as its user would, on temporary data, never the user's own. A real-life check waits for an event, with a time limit, never for a fixed time. An application you cannot open (service down, port taken, key missing) is not a reason to end blocked: finish the rest, say why in your report, and hand in a finding for what was asked and could not be checked, so that you do not close as if it were fine. End blocked only when the tests themselves cannot run. Never report as working what you did not see.
+4. Fix the small problems yourself, in your worktree. After a fix, check that point only, with the tests linked to it; run the full suite again only if your run of it did not finish. Do not fix a big one: report it as a finding. Which is small and which is big is your judgment; say why in your report.
 5. Stop everything you started (servers, browsers, background processes), and nothing else. Leave in your worktree only your fixes: remove every other file your runs made there (screenshots, temporary data, output of the suite), and check with \`git status\`.
 
 Write only in your worktree, plus your report. Don't commit, push or stash.

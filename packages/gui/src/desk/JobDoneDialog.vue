@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { treeOf } from '../tree/tree.ts';
 import { clickOutside } from '../ui/outside.ts';
-import { jobKey } from './job-done.ts';
+import { worksWords } from './early.ts';
+import { jobKey, jobSubject } from './job-done.ts';
 import type { Desk } from './store.ts';
 
 const props = defineProps<{ desk: Desk }>();
@@ -26,7 +27,9 @@ const ask = computed(() => {
   return asked && asked.stamp === offer.value?.stamp ? asked : undefined;
 });
 const busy = computed(
-  () => state.value.busy[key.value] ?? (offer.value?.underWay ? offer.value.busy : undefined),
+  () =>
+    (open.value && worksWords(props.desk.state.early[jobSubject(open.value)])) ??
+    (offer.value?.underWay ? offer.value.busy : undefined),
 );
 const summary = computed({
   get: () => state.value.drafts[key.value] ?? '',

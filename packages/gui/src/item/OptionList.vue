@@ -21,6 +21,7 @@ defineExpose({ focus: () => void nextTick(() => current()?.focus()), reveal });
         :class="{ active: index === active }"
         :tabindex="index === active ? 0 : -1"
         :aria-current="index === active ? 'true' : undefined"
+        :aria-pressed="row.picked ? 'true' : undefined"
         :aria-keyshortcuts="index < 9 ? String(index + 1) : undefined"
         :data-testid="`option-${row.id}`"
         :aria-disabled="disabled || row.option.unavailable ? 'true' : undefined"
@@ -32,6 +33,7 @@ defineExpose({ focus: () => void nextTick(() => current()?.focus()), reveal });
           >{{ row.label
           }}<span v-if="row.description" class="muted"> · {{ row.description }}</span></span
         >
+        <span v-if="row.picked" class="muted">picked</span>
         <span v-if="row.recommended" class="muted">recommended</span>
       </button>
     </li>

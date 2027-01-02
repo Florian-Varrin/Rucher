@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
@@ -23,6 +23,7 @@ import {
   runKilled,
   serverStart,
   stacked,
+  toDestination,
 } from './apply-recovery-fixture.ts';
 
 // Real repos and processes: slow beside the other suites.
@@ -216,3 +217,89 @@ test.each([
     expect(applyRefs(f.repo)).toHaveLength(3);
   }
 });
+
+test.each([
+  ['during the write', PART, 'run'],
+  ['during the commit', at(' commit -q -F ', AFTER), 'commit'],
+])(
+  'a server stopped %s on a destination leaves the main folder alone',
+  async (_, script, during) => {
+    const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+    const written = during === 'commit';
+    if (written) await f.engine.run(entry);
+    const before = {
+      files: files(folder),
+      status: status(folder),
+      head: git(folder, 'rev-parse', 'HEAD'),
+    };
+    runKilled(f, script, ...(written ? ['commit', SESSION] : [String(entry)]));
+    expect(carnet.applies.locks()).toMatchObject([{ repo: folder }]);
+
+    await serverStart(f);
+
+    expect(files(folder)).toEqual(before.files);
+    expect(status(folder)).toBe(before.status);
+    expect(git(folder, 'rev-parse', 'HEAD')).toBe(before.head);
+    expect(carnet.applies.locks()).toEqual([]);
+    expect(carnet.applies.get(entry)!.state).toBe(written ? 'applied' : 'blocked');
+    expect(main()).toEqual(mainBefore);
+  },
+);
+
+test('a folder removed after a cut commit loses no work', async () => {
+  const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+  await f.engine.run(entry);
+  const tip = () => git(f.repo, 'rev-parse', 'feature/cart');
+  const start = tip();
+  runKilled(f, at(' commit -q -F ', AFTER), 'commit', SESSION);
+  expect(tip()).not.toBe(start);
+  rmSync(folder, { recursive: true, force: true });
+
+  await serverStart(f);
+
+  expect(tip()).toBe(start);
+  expect(carnet.applies.locks()).toEqual([]);
+  const engine = f.newEngine();
+  expect(await engine.unapply(SESSION, 'one')).toMatchObject({ done: true });
+  expect(await f.apply('one')).toMatchObject({ state: 'applied' });
+  expect(await engine.commit(SESSION)).toMatchObject({ done: true });
+  expect(git(f.repo, 'show', 'feature/cart:mod.txt')).toContain('line 3 A');
+  expect(main()).toEqual(mainBefore);
+});
+
+const LOST = {
+  deleted: (_: string, folder: string) => rmSync(folder, { recursive: true, force: true }),
+  'made again': (repo: string, folder: string) => {
+    rmSync(folder, { recursive: true, force: true });
+    git(repo, 'worktree', 'add', '-q', '--force', folder, 'feature/cart');
+  },
+};
+
+test.each(
+  Object.entries(LOST).flatMap(([how, lose]) =>
+    ['write', 'unapply'].map((during) => [how, during, lose] as const),
+  ),
+)(
+  'a folder %s after a cut %s is not written to, and the work applies again',
+  async (how, during, lose) => {
+    const { f, carnet, folder, entry, main, mainBefore } = await toDestination();
+    if (during === 'unapply') await f.engine.run(entry);
+    runKilled(f, PART, ...(during === 'unapply' ? ['unapply', SESSION, 'one'] : [String(entry)]));
+    lose(f.repo, folder);
+
+    await serverStart(f);
+
+    expect(carnet.applies.locks()).toEqual([]);
+    if (how === 'made again') expect(status(folder)).toBe('');
+    if (during === 'unapply') {
+      expect(await f.engine.unapply(SESSION, 'one')).toMatchObject({ done: true });
+      await f.apply('one');
+    } else {
+      await f.engine.resolve(SESSION, { agent: 'one', choice: 'retry' });
+      await f.engine.advance();
+    }
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: true, kept: [] });
+    expect(git(f.repo, 'show', 'feature/cart:mod.txt')).toContain('line 3 A');
+    expect(main()).toEqual(mainBefore);
+  },
+);

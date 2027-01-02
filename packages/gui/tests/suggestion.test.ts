@@ -43,6 +43,7 @@ async function show({ agent = null as string | null, vim = false } = {}) {
     .find((item) => item.id === SESSION)!;
   const props = reactive({
     itemOpen: false,
+    guarded: () => false as boolean,
     target: { session: SESSION, agent },
   });
   const host = document.body.appendChild(document.createElement('div'));
@@ -231,4 +232,24 @@ test('one that came while typing does not show once the message leaves', async (
   expect(view.sent).toHaveBeenCalled();
   expect(view.chat.field.text).toBe('');
   expect(view.grey()).not.toBe(TEXT);
+});
+
+test('a second press right after the last answer neither sends nor types', async () => {
+  for (const vim of [false, true]) {
+    const view = await show({ vim });
+    await view.propose(TEXT);
+    await view.press('Tab');
+    let guarded = true;
+    view.props.guarded = () => guarded;
+    await view.settle();
+    const sent = () => view.sent.mock.calls.map(([, input]) => input).filter(Boolean);
+    const presses = [await view.press('Enter'), await view.press('Enter'), await view.press('2')];
+    view.field().closest('form')!.dispatchEvent(new CustomEvent('steer'));
+    await view.settle();
+    expect(presses.map((event) => event.defaultPrevented)).toEqual([true, true, true]);
+    expect([sent(), view.chat.field.text]).toEqual([[], TEXT]);
+    guarded = false;
+    await view.press('Enter');
+    expect(sent()).toEqual([TEXT]);
+  }
 });

@@ -1,0 +1,14 @@
+{
+  "method": "spec.summary",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 142,
+    "method": "spec.summary",
+    "params": { "workspace": "shop", "session": "s1" }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 142,
+    "result": { "attachedHere": 1, "fromWorkspace": 1, "detachedFromHere": 0 }
+  }
+}

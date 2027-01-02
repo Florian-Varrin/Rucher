@@ -22,6 +22,7 @@ import {
   scratchRoots,
   STOPPED_NOTE,
 } from '../src/index.ts';
+import { leadBriefText } from '../src/orchestrator.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
 import { writePlacesText } from '@rucher/render';
 import { tempDirectory } from './helpers.ts';
@@ -443,6 +444,7 @@ test('findings sent back wake their target with the list, and the review closes'
       type: 'wake',
       agent: target.agent.id,
       message: expect.stringContaining('1. [blocking] cart.ts:3: never expires'),
+      compact: 'implement',
     },
     { type: 'close', agent: review.agent.id },
   ]);
@@ -675,4 +677,42 @@ test('a Claude agent and a Grok agent of a two-repo workspace get the same repo 
   }
   expect(claude).not.toContain('api rules stay in the repo');
   expect(grok).not.toContain('web rules stay in the repo');
+});
+
+test('agents of a job with a destination read its folder and never write in it', () => {
+  const { carnet, session, repos } = serverSession(2);
+  writeFileSync(join(repos[0]!, 'AGENTS.md'), 'rules\n');
+  git(repos[0]!, 'add', '.');
+  git(repos[0]!, 'commit', '-q', '-m', 'rules');
+  const { agent } = carnet.agents.create(session, {
+    name: 'look',
+    task: 'look',
+    kind: 'research',
+    cold: true,
+    mission: MISSION,
+    destination: { name: 'feature/cart', from: 'develop', repos: ['shop-0'] },
+  });
+  const main = carnet.sessions.require(session);
+  const start = prepareAgentStart(carnet, agent, main);
+  const folder = git(repos[0]!, 'worktree', 'list', '--porcelain')
+    .split('\n\n')
+    .find((block) => block.includes('branch refs/heads/feature/cart'))!
+    .split('\n')[0]!
+    .slice('worktree '.length);
+  expect(start.dirs).toContain(folder);
+  expect(start.roots).not.toContain(folder);
+  const message = start.firstMessage();
+  expect(message).toContain('The job works on branch feature/cart');
+  expect(message).toContain(`${folder}, not the main folder ${repos[0]}`);
+  expect(message).toContain(`not part of the destination, read its main folder ${repos[1]}`);
+  const { access, context } = agentCallContext(carnet, agent.id);
+  const write = checkToolCall(
+    access,
+    { action: 'write-file', filePath: join(folder, 'README.md'), cwd: folder },
+    context,
+  );
+  expect(write.allow).toBe(false);
+  expect(leadBriefText(carnet, agent)).toContain(folder);
+  expect(start.systemAppend).toContain(join(folder, 'AGENTS.md'));
+  expect(start.systemAppend).not.toContain(join(repos[0]!, 'AGENTS.md'));
 });

@@ -192,7 +192,7 @@ test('a waiting agent is started by hand with a warning, but not during the brak
     const agents = workspaces[0]!.sessions.flatMap((view) => view.agents);
     return agents.find((agent) => agent.name === 'two')!.forceStart?.question;
   };
-  expect(await offered()).toContain('waits for room (level');
+  expect(await offered()).toContain('Start it without waiting?');
   expect(await client.request('agent.resume', { session: cart, agents: ['two'] })).toEqual({
     agents: [
       {

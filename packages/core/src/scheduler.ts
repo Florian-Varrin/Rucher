@@ -197,8 +197,8 @@ export interface WantedTarget {
 
 /** The ready steps that read the job or a range: what each reads is written before it starts. */
 export function wantedTargets(carnet: Carnet, session: string): WantedTarget[] {
-  if (repoBusy(carnet)) return [];
   return sessionSchedules(carnet, session).flatMap(({ job, start }) => {
+    if (repoBusy(carnet, carnet.jobs.require(session, job).destination)) return [];
     const frozen = carnet.steps.frozen(job);
     return start.flatMap((id) => {
       const { step } = frozen.find((one) => one.step.id === id)!;

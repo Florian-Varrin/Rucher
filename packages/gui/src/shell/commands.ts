@@ -107,7 +107,7 @@ export function isTyping(target: EventTarget | null): boolean {
     element.isContentEditable ||
     element.tagName === 'INPUT' ||
     element.tagName === 'TEXTAREA' ||
-    element.tagName === 'SELECT'
+    element.getAttribute?.('role') === 'combobox'
   );
 }
 
@@ -239,6 +239,9 @@ export interface CommandHost {
   readonly canTakeOver: boolean;
   takeOver(): void;
   togglePalette(): void;
+  readonly canShowRoom: boolean;
+  readonly roomOpen: boolean;
+  toggleRoom(): void;
   toggleSettings(): void;
   cycleWorkspace(delta: 1 | -1): void;
   // `[type] [instruction]`.
@@ -465,6 +468,17 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     keys: [alt('KeyH')],
     modal: true,
     run: (host) => host.toggleTimes(),
+  },
+  {
+    id: 'gui-room',
+    namespace: 'gui',
+    name: 'room',
+    explain: 'Room on this machine',
+    keys: [alt('KeyM')],
+    // The key closes what it opened.
+    modal: true,
+    when: (host) => host.canShowRoom && (host.roomOpen || !host.modalOpen),
+    run: (host) => host.toggleRoom(),
   },
   {
     id: 'session-new',

@@ -18,14 +18,16 @@ import {
   type PointsWaiting,
   ROOM_FULL,
   roomSettings,
+  roomShare,
   sensorProblem,
   startPoints,
   startTotal,
   type SurvivedBy,
   type Usage,
+  waitSentence,
   withLimit,
 } from '@rucher/core';
-import type { Level, RoomCommand, RoomLowered } from '@rucher/protocol';
+import { type Level, pointsWord, type RoomCommand, type RoomLowered } from '@rucher/protocol';
 import type { MachineMonitor, ProcessOwner } from '@rucher/system';
 import type { Chooser, Lead } from './chooser.ts';
 import type { CommandRoom, HeavyTicket } from './heavy-commands.ts';
@@ -52,7 +54,7 @@ export interface Ticket {
   // Lists what it starts before it first waits; resolves once started.
   start: () => Promise<void>;
   // It has no room: told again only when why changes.
-  held: (reason: string) => void;
+  held: (reason: string, sentence: string) => void;
   paused?: boolean;
 }
 
@@ -84,17 +86,35 @@ interface Queued extends Omit<Ticket, 'level' | 'points'> {
 
 /** Who holds the points and who waits for them, at one time. */
 export interface RoomContents {
+  // The real capacity of the machine in points; absent until it is read.
+  computed?: number;
   // By the agents and commands that run; may be over the total.
   used: number;
   // Offered now, never over the limit.
   total: number;
-  // `machine.points`.
+  // The most the room may hold.
   limit: number;
   // Why the total is under the limit.
   lowered?: RoomLowered;
-  agents: { id: number; now: number; start: number; why?: PointsCause }[];
+  agents: {
+    id: number;
+    name: string;
+    session: string;
+    now: number;
+    start: number;
+    why?: PointsCause;
+    forHuman?: boolean;
+  }[];
   // The agents without room, in the order they will start.
-  waits: { id: number; points: number; reason?: string }[];
+  waits: {
+    id: number;
+    name: string;
+    session: string;
+    points: number;
+    reason?: string;
+    // It would start, were the total at the limit.
+    reduced?: boolean;
+  }[];
   // The heavy commands and the checks, in the order they asked.
   commands: {
     key: string;
@@ -107,6 +127,7 @@ export interface RoomContents {
     askedAt: number;
     startedAt?: number;
     reason?: string;
+    reduced?: boolean;
   }[];
 }
 
@@ -181,7 +202,7 @@ export class Room implements CommandRoom {
   /** The agents that run, without those that take no room. */
   running: () => RunningAgent[] = () => [];
   /** The agents that run only to wait for the human. */
-  idle: () => string[] = () => [];
+  idle: () => { id: number; name: string }[] = () => [];
   /** Told what the room holds each time it changes. */
   changed: (contents: RoomContents) => void = () => {};
   private told = '';
@@ -261,24 +282,39 @@ export class Room implements CommandRoom {
   /** What the room holds now. */
   contents(): RoomContents {
     const { total, limit, reasons } = this.offered();
+    const used = this.held();
+    const reduced = (reason: string | undefined, points: number) =>
+      reason !== undefined && total < limit && used + points <= limit ? { reduced: true } : {};
     const running = this.counted().map((one) => ({ ...one, state: 'running' as const }));
     const asking = this.queue.flatMap(({ command, now }) =>
       command ? [{ ...command, state: 'waiting' as const, reason: now }] : [],
     );
+    const computed = this.computed();
+    const forHuman = new Set(this.idle().map(({ id }) => id));
     return {
-      used: this.held(),
+      ...(computed === undefined ? {} : { computed }),
+      used,
       total,
       limit,
       ...(total < limit ? { lowered: reasons } : {}),
       agents: this.running().map((agent) => {
         const { points, start, why } = this.pointsOf(agent);
-        return { id: agent.id, now: points, start, ...(why ? { why } : {}) };
+        const { id, name, session } = agent;
+        const idle = forHuman.has(id) ? { forHuman: true } : {};
+        return { id, name, session, now: points, start, ...(why ? { why } : {}), ...idle };
       }),
-      waits: this.inOrder().map(({ key, cost, now }) => ({
-        id: Number(key),
-        points: Math.min(cost(), total),
-        ...(now === undefined ? {} : { reason: now }),
-      })),
+      waits: this.inOrder().map(({ key, owner, cost, now }) => {
+        const id = Number(key);
+        const points = Math.min(cost(), total);
+        return {
+          id,
+          name: this.nameOf(id) ?? `agent ${id}`,
+          session: owner.session,
+          points,
+          ...(now === undefined ? {} : { reason: now }),
+          ...reduced(now, cost()),
+        };
+      }),
       commands: [...running, ...asking]
         .toSorted((a, b) => a.since - b.since)
         .map((one) => ({
@@ -290,7 +326,9 @@ export class Room implements CommandRoom {
           state: one.state,
           askedAt: one.since,
           ...(one.startedAt === undefined ? {} : { startedAt: one.startedAt }),
-          ...('reason' in one && one.reason !== undefined ? { reason: one.reason } : {}),
+          ...('reason' in one && one.reason !== undefined
+            ? { reason: one.reason, ...reduced(one.reason, one.points) }
+            : {}),
         })),
     };
   }
@@ -352,7 +390,7 @@ export class Room implements CommandRoom {
     );
   }
 
-  ask(ticket: HeavyTicket, on: { start(): void; held(reason: string): void }): void {
+  ask(ticket: HeavyTicket, on: Parameters<CommandRoom['ask']>[1]): void {
     this.enqueue({
       key: ticket.key,
       owner: ticket.owner,
@@ -365,7 +403,7 @@ export class Room implements CommandRoom {
         on.start();
         return Promise.resolve();
       },
-      held: (reason) => on.held(reason),
+      held: (reason, sentence) => on.held(reason, sentence),
     });
     const agent = this.running().find(({ id }) => id === ticket.owner.agent);
     if (agent) this.setPoints(agent, pointsOnCommand(this.pointsOf(agent), this.now()));
@@ -441,6 +479,11 @@ export class Room implements CommandRoom {
       this.note((journal) => (this.heated = { total: journal.heatedTotal() }));
     }
     return startTotal(limit, this.now(), this.heated.total);
+  }
+
+  private computed(): number | undefined {
+    const { env, machine } = this.options;
+    return machine.reading() ? roomSettings(env, machine).computed : undefined;
   }
 
   private limit(): number {
@@ -622,8 +665,9 @@ export class Room implements CommandRoom {
       choice = this.choose(state);
     }
     const { start, held } = choice;
-    const idle = held.size > 0 ? this.idle() : [];
+    const idle = held.size > 0 ? this.idle().map(({ name }) => name) : [];
     const waits = idle.length > 1 ? 'wait' : 'waits';
+    const told: Queued[] = [];
     for (const ticket of this.queue.slice()) {
       let reason = held.get(ticket.key);
       if (reason === ROOM_FULL && idle.length > 0) {
@@ -633,7 +677,7 @@ export class Room implements CommandRoom {
       if (reason === undefined || reason === ticket.reason) continue;
       ticket.reason = reason;
       if (ticket.wait === undefined) this.startWait(ticket, reason);
-      ticket.held(reason);
+      told.push(ticket);
     }
     for (const key of start) {
       const ticket = this.take(key);
@@ -643,6 +687,23 @@ export class Room implements CommandRoom {
         standing.started ||= standing.order.includes(key);
       }
       this.run(ticket);
+    }
+    this.tell(told);
+  }
+
+  private tell(tickets: readonly Queued[]): void {
+    if (tickets.length === 0) return;
+    const contents = this.contents();
+    for (const { key, reason, command } of tickets) {
+      const waiting = command
+        ? contents.commands.find((one) => one.key === key)
+        : contents.waits.find((one) => String(one.id) === key);
+      const sentence = waitSentence(contents, {
+        reason,
+        command: !!command,
+        reduced: waiting?.reduced,
+      });
+      this.queue.find((one) => one.key === key)?.held(reason!, sentence);
     }
   }
 
@@ -724,16 +785,27 @@ export class Room implements CommandRoom {
         started: false,
         free,
       };
+      // An offer follows a reading: a size is known.
+      const computed = this.computed() ?? total;
+      const share = (points: number) => roomShare(points, computed);
       const asked = chooser.ask(lead, {
         kind,
-        state: resume ? 'The computer is calm' : `${budget} points are free for your job`,
+        state: resume
+          ? 'The computer is calm'
+          : `${share(budget)}% of the machine is free for your job`,
         choices: mine.map(({ key, cost, since }) => ({
           key,
           cost,
           name: chooser.nameOf(Number(key)),
-          detail: `${cost} points, waiting ${Math.round((now - since) / 60_000)} min`,
+          detail: [
+            `${share(cost)}% of the machine`,
+            pointsWord(cost),
+            `waiting ${Math.round((now - since) / 60_000)} min`,
+          ]
+            .filter(Boolean)
+            .join(', '),
         })),
-        ...(resume ? {} : { budget: () => this.freeFor(offered) }),
+        ...(resume ? {} : { budget: { free: () => this.freeFor(offered), share } }),
         waits: (key) => this.queue.some((ticket) => ticket.key === key),
         settle: (picked) => {
           standing.open = false;

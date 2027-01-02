@@ -24,3 +24,17 @@ test('a typed command reaches the agent of an approved plan', async () => {
   expect(await host.next('csv')).toBeNull();
   expect(open).toHaveBeenCalledWith('cart', 'agent:1');
 });
+
+test('a request on its way out is no longer offered to dismiss', () => {
+  const session = {
+    id: 'cart',
+    view: { proposals: [1, 2].map((id) => ({ id, status: 'requested', label: `${id}` })) },
+  };
+  const { host } = createHost({
+    desk: { state: { early: { 'cart/proposal:1': { effect: { type: 'leaves' } } } } },
+    chat: { threads: {} },
+    session: () => session,
+  } as unknown as HostContext);
+
+  expect(host.requestedLaunches().map(({ value }) => value)).toEqual(['2']);
+});

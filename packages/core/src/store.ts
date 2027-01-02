@@ -20,6 +20,7 @@ import { loadWorkspace, type Workspace } from './workspace/workspace.ts';
 export class CarnetStore {
   readonly env: NodeJS.ProcessEnv;
   private readonly now: () => Date;
+  private readonly machineSize: CarnetOptions['machineSize'];
   private readonly carnets = new Map<string | null, Carnet>();
   // Reads across every workspace.
   private readonly ctx: Ctx;
@@ -30,6 +31,7 @@ export class CarnetStore {
   ) {
     this.env = options.env ?? process.env;
     this.now = options.now ?? (() => new Date());
+    this.machineSize = options.machineSize;
     this.ctx = { db, now: this.now, workspace: null, documents: DISK_DOCUMENTS };
   }
 
@@ -39,7 +41,11 @@ export class CarnetStore {
     const name = loaded?.name ?? null;
     const known = this.carnets.get(name);
     if (known && known.workspace === loaded) return known;
-    const carnet = new Carnet(this.db, loaded, { env: this.env, now: this.now });
+    const carnet = new Carnet(this.db, loaded, {
+      env: this.env,
+      now: this.now,
+      machineSize: this.machineSize,
+    });
     this.carnets.set(name, carnet);
     return carnet;
   }

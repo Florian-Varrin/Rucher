@@ -26,6 +26,7 @@ import { step as stepAgent } from './actions/agents.ts';
 import { decideAndClose } from './actions/findings.ts';
 import { launchFixes } from './actions/fixes.ts';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
+import { compactWhen } from './notes.ts';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { decideGesture, gestureSetting, heldGestures, jobOwner } from './gestures.ts';
@@ -259,7 +260,15 @@ function sendRound(carnet: Carnet, agent: Agent, row: JobStep): AgentEffect[] {
     });
     const ids = new Set(targets.filter((one) => one.agent?.id === target.id).map((one) => one.id));
     const own = due.filter((one) => ids.has(one.spawnName!));
-    return [{ type: 'wake', agent: target.id, message: findingsSentMessage(name, own) }];
+    const compact = compactWhen(target, 'implement');
+    return [
+      {
+        type: 'wake',
+        agent: target.id,
+        message: findingsSentMessage(name, own),
+        ...(compact ? { compact } : {}),
+      },
+    ];
   });
 }
 

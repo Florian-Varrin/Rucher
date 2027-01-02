@@ -163,6 +163,85 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
   await runner.close();
 });
 
+test('the limit and the window stay out of the gauge until the model answers', async () => {
+  stream = new AsyncQueue<unknown>();
+  contextUsage = {
+    totalTokens: 12_000,
+    rawMaxTokens: 1_000_000,
+    isAutoCompactEnabled: true,
+    autoCompactThreshold: 967_000,
+  };
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks,
+  });
+  const runner = harness.start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  expect(await runner.readUsage!()).toEqual({
+    context: { tokens: 12_000, autoCompact: true },
+    turnTokens: 0,
+  });
+  const events = runner.events()[Symbol.asyncIterator]();
+  stream.push({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    uuid: 'u-m0',
+    message: {
+      id: 'm0',
+      model: '<synthetic>',
+      content: [{ type: 'text', text: 'Usage limit reached' }],
+      usage: { input_tokens: 0, output_tokens: 0 },
+    },
+  });
+  for (;;) {
+    const { value } = await events.next();
+    if ((value as RunnerEvent).type === 'message') break;
+  }
+  expect((await runner.readUsage!())?.context).toEqual({ tokens: 12_000, autoCompact: true });
+  stream.push({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    uuid: 'u-m1',
+    message: {
+      id: 'm1',
+      content: [{ type: 'text', text: 'pong' }],
+      usage: { input_tokens: 100, output_tokens: 5 },
+    },
+  });
+  stream.push({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    total_cost_usd: 0,
+    usage: { input_tokens: 100, output_tokens: 5 },
+  });
+  for (;;) {
+    const { value } = await events.next();
+    if ((value as RunnerEvent).type === 'turn-end') break;
+  }
+  contextUsage = {
+    totalTokens: 12_200,
+    rawMaxTokens: 400_000,
+    isAutoCompactEnabled: true,
+    autoCompactThreshold: 367_000,
+  };
+  expect(await runner.readUsage!()).toEqual({
+    context: { tokens: 12_200, compactAt: 367_000, window: 400_000, autoCompact: true },
+    turnTokens: 0,
+  });
+  await runner.close();
+});
+
 test('an ask is relayed with its cause and session grants, and a session allow keeps only the safe updates', async () => {
   stream = new AsyncQueue<unknown>();
   const harness = claudeCodeHarness({

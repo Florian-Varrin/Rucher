@@ -31,6 +31,7 @@ import {
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { leadBriefText } from './orchestrator.ts';
 import { takeover } from './takeover.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -86,8 +87,8 @@ export interface PassOn {
  */
 export type AgentEffect =
   | { type: 'launch'; agent: number }
-  | { type: 'wake'; agent: number; message: string }
-  | { type: 'restart'; agent: number; message: string }
+  | { type: 'wake'; agent: number; message: string; compact?: string | undefined }
+  | { type: 'restart'; agent: number; message: string; compact?: string | undefined }
   | { type: 'close'; agent: number }
   // Untold: whoever asked knows, so nothing says the agent stopped short.
   | { type: 'interrupt'; agent: number; untold?: boolean | undefined }
@@ -113,10 +114,12 @@ export interface AgentRuntime {
         waits: NonNullable<CommitInput['waits']>,
       ) => Promise<PendingAnswer>)
     | undefined;
-  launch(agent: number): Promise<void>;
-  wake(agent: number, message: string): Promise<void>;
+  // `closed` is the `closeMark` of when it was asked: nothing starts if it moved since.
+  launch(agent: number, closed?: number): Promise<void>;
+  wake(agent: number, message: string, compact?: string, closed?: number): Promise<void>;
   held(agent: number, line: number): Promise<void>;
-  restart(agent: number, message: string): Promise<void>;
+  restart(agent: number, message: string, compact?: string, closed?: number): Promise<void>;
+  closeMark?(agent: number): number | undefined;
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
@@ -163,7 +166,9 @@ export interface AgentRuntime {
   // Why a message waits for the agent to be let start; absent when nothing holds it.
   waits?(agent: number): string | undefined;
   // Starts one paused on request, for a message of whoever may pause it.
-  unpause?(agent: number): Promise<void>;
+  unpause?(agent: number, mark?: number): Promise<void>;
+  // Moves with each stop asked of it: a message lifts no pause asked after it.
+  pauseMark?(agent: number): number;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.
@@ -194,32 +199,57 @@ export async function applyEffects(
   { unpauses = false }: { unpauses?: boolean } = {},
 ): Promise<void> {
   const failures: unknown[] = [];
+  // Taken before any wait.
+  const closed = new Map(
+    effects.flatMap((effect) =>
+      'agent' in effect ? [[effect.agent, runtime.closeMark?.(effect.agent)] as const] : [],
+    ),
+  );
+  const marks = new Map(
+    unpauses
+      ? effects.flatMap((effect) =>
+          'agent' in effect ? [[effect.agent, runtime.pauseMark?.(effect.agent)] as const] : [],
+        )
+      : [],
+  );
   const stops = new Map(
     effects.flatMap((effect) => (effect.type === 'interrupt' ? [[effect.agent, effect]] : [])),
   );
   // One agent that fails to stop must not leave the next ones running.
-  const stop = (agent: number) =>
-    runtime.interrupt(agent, { untold: stops.get(agent)!.untold }).then(
+  const stop = (agent: number) => {
+    const stopped = runtime.interrupt(agent, { untold: stops.get(agent)!.untold });
+    // Its own stop is not one to hold.
+    if (marks.has(agent)) marks.set(agent, runtime.pauseMark?.(agent));
+    return stopped.then(
       (cut) => interrupted?.(agent, cut !== false),
       (error: unknown) => {
         failures.push(error);
         interrupted?.(agent, error as Error);
       },
     );
-  if (runtime.interruptEach) await runtime.interruptEach([...stops.keys()], stop);
-  else for (const agent of stops.keys()) await stop(agent);
+  };
+  // With nothing to stop, what is sent is kept before the first wait.
+  if (stops.size > 0) {
+    if (runtime.interruptEach) await runtime.interruptEach([...stops.keys()], stop);
+    else for (const agent of stops.keys()) await stop(agent);
+  }
   for (const effect of effects) {
     switch (effect.type) {
       case 'launch':
-        await runtime.launch(effect.agent);
+        await runtime.launch(effect.agent, closed.get(effect.agent));
         break;
       case 'wake':
-        await runtime.wake(effect.agent, effect.message);
-        if (unpauses) await runtime.unpause?.(effect.agent);
+        await runtime.wake(effect.agent, effect.message, effect.compact, closed.get(effect.agent));
+        if (unpauses) await runtime.unpause?.(effect.agent, marks.get(effect.agent));
         break;
       case 'restart':
-        await runtime.restart(effect.agent, effect.message);
-        if (unpauses) await runtime.unpause?.(effect.agent);
+        await runtime.restart(
+          effect.agent,
+          effect.message,
+          effect.compact,
+          closed.get(effect.agent),
+        );
+        if (unpauses) await runtime.unpause?.(effect.agent, marks.get(effect.agent));
         break;
       case 'close':
         await runtime.close(effect.agent);
@@ -357,14 +387,21 @@ function withRepoContext(
   workspace: Workspace,
   agent: Agent,
   env: NodeJS.ProcessEnv,
+  // Where the job reads some repos, by their path: their instruction files are read there.
+  delivered: readonly { repo: string; path: string }[],
 ): string {
   const dialect = findHarnessDialect(agent.harness);
-  const context = workspaceContext(workspace, {
-    nativeFiles: dialect?.nativeInstructionFiles ?? [],
-    harness: dialect?.id,
-    // The run directory's own file brings the workspace's instructions.
-    workspaceText: false,
-  });
+  const at = new Map(delivered.map(({ repo, path }) => [repo, path]));
+  const repos = workspace.repos.map((repo) => ({ ...repo, path: at.get(repo.path) ?? repo.path }));
+  const context = workspaceContext(
+    { ...workspace, repos },
+    {
+      nativeFiles: dialect?.nativeInstructionFiles ?? [],
+      harness: dialect?.id,
+      // The run directory's own file brings the workspace's instructions.
+      workspaceText: false,
+    },
+  );
   const own = contextAppend(context, {
     workspace: dialect?.appendsRepoContext === true,
     repoFiles: true,
@@ -419,8 +456,14 @@ export function prepareAgentStart(
   const temporary = temporaryFolder(carnet, agent);
   // Both spellings where a parent is a link, as /tmp is on macOS.
   const own = temporary ? [...new Set([temporary, realPathStrict(temporary)])] : [];
+  // Before the brief, which names these folders.
+  const job = agent.job === null ? undefined : carnet.jobs.require(agent.session, agent.job);
+  const delivered = job?.destination
+    ? WORKSPACE_PROVIDER.aimFolders(carnet, agent.session, job.id, job.destination)
+    : [];
+  const repos = workspace.repos.map((repo) => repo.path);
   const dirs = [
-    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path), ...own]),
+    ...new Set([workspace.runDirectory, ...repos, ...delivered.map(({ path }) => path), ...own]),
   ].filter((dir) => dir !== fence.cwd);
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
@@ -454,6 +497,7 @@ export function prepareAgentStart(
             workspace,
             agent,
             carnet.env,
+            delivered,
           ),
           firstMessage,
         }
@@ -479,6 +523,7 @@ export function prepareAgentStart(
         workspace,
         agent,
         carnet.env,
+        delivered,
       ),
       firstMessage: (live) =>
         coldLaunchMessage(

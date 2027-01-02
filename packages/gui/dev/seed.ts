@@ -139,7 +139,7 @@ export async function seedServerSession(
     await client.request('chat.send', {
       session: other.id,
       target: { to: 'main' },
-      text: 'question Which cache store for the sessions?',
+      text: 'question *Which caches can be flushed? | Which cache store for the sessions?',
     });
   } finally {
     await new Promise<void>((resolve) => {

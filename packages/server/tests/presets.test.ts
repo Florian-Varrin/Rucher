@@ -602,3 +602,21 @@ test('a refused preset launch names the preset before the agent has a name', asy
     reason: expect.stringContaining('off in Harnesses'),
   });
 });
+
+test('a preset with its own text under a built-in name is said at launch, shown and checked', async () => {
+  const { client, session, preset } = await boot();
+  const launch = { session: session.id, preset: 'feature', mission: MISSION };
+  preset('feature', '---\nextends: feature\nrun: { effort: low }\n---\n');
+  const keys = await client.request('agent.create', launch);
+  expect(keys.warnings).toBeUndefined();
+
+  preset('feature', '---\nextends: feature\n---\nMine.\n');
+  const created = await client.request('agent.create', launch);
+  expect(created.warnings).toEqual([
+    expect.stringMatching(/^Preset feature, text: replaces the built-in text/),
+  ]);
+  const told = [expect.stringContaining('replaces the built-in text')];
+  const at = { workspace: 'shop', name: 'feature' };
+  expect((await client.request('presets.show', at)).warnings).toEqual(told);
+  expect((await client.request('presets.check', { workspace: 'shop' })).warnings).toEqual(told);
+});

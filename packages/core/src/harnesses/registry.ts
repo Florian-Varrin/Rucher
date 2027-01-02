@@ -244,6 +244,15 @@ export function conversationFiles(harness: string): ConversationFiles | undefine
   return CONVERSATIONS[harness] ?? interfacesOfHarness(harness).find((one) => one.launch)?.launch;
 }
 
+/** Where the context size of a session's conversation is read: its harness may have no interface. */
+export function contextFiles(
+  session: Pick<Session, 'interface' | 'harness'>,
+): ConversationFiles | undefined {
+  return (
+    sessionFiles(session) ?? (session.harness ? conversationFiles(session.harness) : undefined)
+  );
+}
+
 export function harnessHooks(id: string): HarnessHooks {
   const found = interfaceById(id);
   if (!found.hooks) {

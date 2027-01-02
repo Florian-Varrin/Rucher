@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { step, plan, TWO, KEPT, soon, quiet, boot, busy, release } from './orchestrator-fixture.ts';
+import type { FakeRunner } from './fake-harness.ts';
 
 test('approving several steps gives the job one orchestrator, a fork of the session', async () => {
   const s = await boot();
@@ -37,6 +38,62 @@ test('a harness that cannot fork starts it cold with a written brief', async () 
   expect(runner!.forkedFrom).toBeUndefined();
   expect(runner!.sent[0]!.text).toContain('read the plan before you decide anything');
   expect(runner!.sent[0]!.text).toMatch(/Plan: \S+\.md/);
+});
+
+test('an orchestrator above the soft threshold is compacted before its next judgement, not when asked', async () => {
+  const s = await boot();
+  await s.led();
+  s.host.harness.live = {
+    turnTokens: 0,
+    context: { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true },
+  };
+  await s.started('alpha');
+  await s.handIn('alpha');
+  const compacted = () =>
+    s.runnersOf(s.lead().name).reduce((count, runner) => count + runner.compactions, 0);
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(compacted()).toBe(1);
+  expect(s.sent(s.lead().name).some((text) => text.startsWith('/compact '))).toBe(true);
+  const asked = compacted();
+  await s.say('What is left?', s.lead().name);
+  await expect
+    .poll(() => s.sent(s.lead().name).some((text) => text.includes('What is left?')), soon)
+    .toBe(true);
+  expect(compacted()).toBe(asked);
+});
+
+test('an orchestrator start slot is not held by its compaction', async () => {
+  const s = await boot({ resumeCut: false });
+  const names = [
+    ['ttl', 'alpha', 'bravo'],
+    ['csv', 'charlie', 'delta'],
+    ['pdf', 'echo', 'golf'],
+  ] as const;
+  for (const [name, first, second] of names) {
+    await s.approve(plan(step('s1', first), step('s2', second)), { name });
+    await s.started(first);
+    await s.started(second);
+    await expect.poll(() => s.runnersOf(s.lead().name)[0]?.closed, soon).toBe(true);
+  }
+  s.host.harness.live = {
+    turnTokens: 0,
+    context: { tokens: 250_000, compactAt: 367_000, window: 400_000, autoCompact: true },
+  };
+  const resume = s.host.harness.resume.bind(s.host.harness);
+  s.host.harness.resume = (id, opts) => {
+    const runner = resume(id, opts) as FakeRunner;
+    runner.compactHeld = true;
+    return runner;
+  };
+  const leads = () =>
+    s.host.harness.runners.filter((runner) =>
+      s.leads().some((lead) => lead.id === runner.opts.agent?.id && !runner.closed),
+    );
+  const before = leads().length;
+  for (const [, first] of names) await s.handIn(first);
+  await expect.poll(() => leads().length - before, soon).toBe(3);
+  await expect.poll(() => leads().filter((runner) => runner.compactions > 0).length, soon).toBe(3);
+  expect(leads().every((runner) => runner.compactHeld)).toBe(true);
 });
 
 test('a plan of one step stays with the session', async () => {

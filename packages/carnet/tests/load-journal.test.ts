@@ -6,6 +6,7 @@ import {
   endHeavyCommand,
   endLoadWait,
   heatedTotal,
+  listCommandsOnCode,
   listHeavyCommands,
   listLoadWaits,
   listPointsChanges,
@@ -18,6 +19,7 @@ import {
   openHeavyCommands,
   openLoadWaits,
   purgeLoadJournal,
+  setHeavyCommandCode,
   startHeavyCommand,
   startLoadWait,
   transaction,
@@ -316,11 +318,22 @@ test('a heavy command keeps its wait, its points, its real use and its exit code
   startHeavyCommand(ctx, dropped);
 
   expect(openHeavyCommands(ctx)).toEqual([]);
+  const untold = { folder: null, code: null };
   expect(listHeavyCommands(ctx)).toEqual([
-    { id, ...input, askedAt: at(0), startedAt: at(40), endedAt: at(100), exitCode: 1, usage },
+    {
+      id,
+      ...input,
+      ...untold,
+      askedAt: at(0),
+      startedAt: at(40),
+      endedAt: at(100),
+      exitCode: 1,
+      usage,
+    },
     {
       id: dropped,
       ...input,
+      ...untold,
       command: 'pnpm build',
       askedAt: at(40),
       startedAt: null,
@@ -378,4 +391,23 @@ test('the purge drops what ended more than 30 days ago, and nothing still open',
   expect(count(db, 'load_moments')).toBe(3);
   const steps = db.prepare('SELECT DISTINCT wait FROM load_wait_steps ORDER BY wait').all();
   expect(steps.map((row) => row.wait)).toEqual([open, young]);
+});
+
+test('the commands that ended on a code are listed with what ran them', () => {
+  const { ctx, goTo } = journal();
+  const input = { session: 's1', agent: 3, agentName: 'cart', points: 4, folder: '/shop-api' };
+  const [tests, build, running] = ['pnpm test', 'pnpm build', 'pnpm e2e'].map((command) =>
+    askHeavyCommand(ctx, { ...input, command }),
+  );
+  goTo(30);
+  endHeavyCommand(ctx, build!, { exitCode: 1, usage: null });
+  goTo(60);
+  endHeavyCommand(ctx, tests!, { exitCode: 0, usage: null });
+  for (const id of [tests!, build!, running!]) setHeavyCommandCode(ctx, id, 'abc');
+
+  expect(listCommandsOnCode(ctx, 'abc')).toMatchObject([
+    { command: 'pnpm build', folder: '/shop-api', exitCode: 1, agentName: 'cart', endedAt: at(30) },
+    { command: 'pnpm test', exitCode: 0, endedAt: at(60) },
+  ]);
+  expect(listCommandsOnCode(ctx, 'def')).toEqual([]);
 });

@@ -29,6 +29,7 @@ import { requireNotHeld, runStepOf } from '../chain-steps.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { compactWhen } from '../notes.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
 import { verifyRoutes } from '../verify-rounds.ts';
@@ -354,9 +355,12 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   noteTurnRecovered(carnet, agent.id);
   const words = isSpecAgent(agent) ? rebaseSpecJob(carnet, agent, text) : text;
   const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${words}` : words;
+  const compact = looping ? compactWhen(agent, 'review') : undefined;
   return {
     agent: updated,
-    effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],
+    effects: runsAgents(carnet, session)
+      ? [{ type: 'wake', agent: agent.id, message, ...(compact ? { compact } : {}) }]
+      : [],
   };
 }
 
@@ -469,7 +473,8 @@ function stepEffects(
     agent.status === 'blocked'
       ? [ENVIRONMENT_FIXED_MESSAGE, input.note].filter(Boolean).join('\n\n')
       : (looping ?? input.note ?? GO_ON_MESSAGE);
-  return [{ type: 'wake', agent: agent.id, message }];
+  const compact = looping ? compactWhen(agent, 'review') : undefined;
+  return [{ type: 'wake', agent: agent.id, message, ...(compact ? { compact } : {}) }];
 }
 
 export function stillApplied(carnet: Carnet, agentId: number): boolean {

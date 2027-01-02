@@ -14,6 +14,9 @@ import {
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
+import JobGraph from '../src/modal/JobGraph.vue';
+import PlanView from '../src/modal/PlanView.vue';
+import { createModal } from '../src/modal/store.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
 import { entriesOf, jobGroups, waitingLines, waitingRows } from '../src/desk/jobs.ts';
@@ -391,8 +394,6 @@ test('a list row is one control that opens, with no action inside it', async () 
   const rows = html.match(/<li[\s>][\s\S]*?<\/li>/g)!;
   for (const row of rows) {
     expect(row.match(/<button/g)?.length ?? 0).toBeLessThanOrEqual(1);
-    // A heavy command opens nothing: its button only starts it.
-    if (row.includes('data-testid="command-')) continue;
     if (row.includes('<button')) expect(row).toMatch(/<button[^>]*class="[^"]*row/);
   }
 });
@@ -628,6 +629,23 @@ test('asking the main and launching both show the main, a refusal moves nothing'
   expect(selected).toHaveLength(2);
 });
 
+test('a proposal launched with a preset says its warnings', async () => {
+  const shown: string[] = [];
+  const launched = (warnings?: string[]) =>
+    submitLaunch(
+      { state: { selected: { session: 's1', agent: null } }, select: () => {} } as never,
+      {
+        state: { session: 's1', step: 'proposal' },
+        ask: () => Promise.resolve(null),
+        launch: () => Promise.resolve({ agent: { name: 'audit' }, warnings }),
+      } as never,
+      { show: (line) => shown.push(line) },
+    );
+  await launched(['Preset feature, text: replaced']);
+  await launched();
+  expect(shown).toEqual(['audit launched. Preset feature, text: replaced']);
+});
+
 test('the launcher opens on the session, with its workspace', async () => {
   const calls: unknown[][] = [];
   const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
@@ -678,4 +696,42 @@ test('the session shown last is selected again, unless one was asked for', async
   await vi.waitFor(() => expect(gone.state.selected).not.toBeNull());
   expect(gone.state.selected!.session).not.toBe('gone');
   gone.stop();
+});
+
+test('a job says where it lands, only when the server does', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  expect(await renderPanel(desk)).not.toContain('job-destination');
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.jobs[0]!.destination = { label: 'feature/carts', note: 'Checked out elsewhere' };
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('job-destination');
+  expect(html).toContain('feature/carts');
+  expect(html).toContain('Checked out elsewhere');
+});
+
+test('the job and plan windows say where the job lands, over what starts work', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const job = session.jobs[0]!;
+  job.progress = { text: '0 of 2 steps', plan: 'cart' };
+  const windows = () =>
+    Promise.all([
+      renderToString(createSSRApp(JobGraph, { desk, session: session.id, job: job.id })),
+      renderToString(
+        createSSRApp(PlanView, {
+          desk,
+          modal: createModal(undefined, {}),
+          session: session.id,
+          agent: 'cart',
+          served: true,
+        }),
+      ),
+    ]);
+  for (const html of await windows()) expect(html).not.toContain('feature/carts');
+  job.destination = { label: 'feature/carts' };
+  for (const html of await windows()) expect(html).toContain('feature/carts');
+  desk.stop();
 });

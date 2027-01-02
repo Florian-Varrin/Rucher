@@ -10,7 +10,16 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { type ApplyRow, gestureKey, hasApplies, repoName, stackRows } from './applies.ts';
+import {
+  type ApplyRow,
+  applySubject,
+  gestureKey,
+  hasApplies,
+  repoLabel,
+  repoName,
+  stackRows,
+} from './applies.ts';
+import { CHECKING, worksWords } from './early.ts';
 import type { Hold } from './hold.ts';
 import type { Desk } from './store.ts';
 
@@ -59,8 +68,19 @@ function has(list: 'queue' | 'stack', id: number): boolean {
 
 const lockOf = ({ repo }: ApplyRepo) => live.value.find((one) => one.repo === repo)?.lock;
 
-function running(key: string): boolean {
-  return props.desk.state.applies.running.includes(`${props.session}/${key}`);
+type Kind = Parameters<typeof gestureKey>[0];
+
+// What the gesture says while on its way, or while the server is still at it.
+function words(kind: Kind, entry?: ApplyEntry): string | null {
+  const subject = applySubject(props.session, gestureKey(kind, entry));
+  const held = props.desk.state.applies.held[subject] ? CHECKING : null;
+  return worksWords(props.desk.state.early[subject]) ?? held;
+}
+const running = (kind: Kind, entry?: ApplyEntry) => words(kind, entry) !== null;
+
+function doing(entry: ApplyEntry): string {
+  const kinds: Kind[] = ['commit', 'unapply', 'resolve'];
+  return kinds.map((kind) => words(kind, entry)).find(Boolean) ?? '';
 }
 
 // Not once the block it answers has given way to another.
@@ -136,6 +156,8 @@ async function ask(key: string | null, event: MouseEvent): Promise<void> {
   holder.querySelector<HTMLElement>(key ? '[data-cancel]' : '[data-unapply]')?.focus();
 }
 
+const nameOf = (repo: string) => repoLabel(repos.value, repo);
+
 // An entry with several repos is listed in each; its choices stand in one.
 function offersIn(entry: ApplyEntry, { repo }: ApplyRepo): boolean {
   return (entry.blocked?.[0]?.repo ?? entry.repos[0]?.repo) === repo;
@@ -184,12 +206,15 @@ onUpdated(() => {
     >
       <div class="head">
         <h2 id="applies-title">Applies</h2>
+        <span class="muted doing" role="status" data-testid="commit-all-doing">{{
+          committable ? words('commit') : ''
+        }}</span>
         <button
           type="button"
           data-testid="commit-all"
           :class="{ hidden: !committable }"
           :disabled="!committable"
-          :aria-disabled="running(gestureKey('commit'))"
+          :aria-disabled="running('commit')"
           @click="commit($event)"
         >
           Commit all
@@ -200,11 +225,11 @@ onUpdated(() => {
         :key="repo.repo"
         class="repo"
         role="group"
-        :aria-label="`Applies in ${repoName(repo.repo)}`"
+        :aria-label="`Applies in ${nameOf(repo.repo)}`"
         :data-testid="`applies-${repoName(repo.repo)}`"
       >
         <div class="head">
-          <h3 :title="repo.repo">{{ repoName(repo.repo) }}</h3>
+          <h3 :title="repo.repo">{{ nameOf(repo.repo) }}</h3>
           <span class="muted" role="status" data-testid="apply-lock">{{
             lockOf(repo) ? GESTURES[lockOf(repo)!.operation] : ''
           }}</span>
@@ -227,7 +252,7 @@ onUpdated(() => {
                 }}</span>
               </p>
               <template v-for="block in entry.blocked" :key="`${block.repo} ${block.cause}`">
-                <p class="blocked">{{ CAUSES[block.cause] }} in {{ repoName(block.repo) }}</p>
+                <p class="blocked">{{ CAUSES[block.cause] }} in {{ nameOf(block.repo) }}</p>
                 <ul v-if="block.files.length > 0" class="files" aria-label="Files">
                   <li v-for="file in block.files" :key="file">{{ file }}</li>
                 </ul>
@@ -242,18 +267,19 @@ onUpdated(() => {
               <p v-if="offersIn(entry, repo) && onIt(entry)" class="state" role="status">
                 {{ onIt(entry) }}
               </p>
-              <p v-if="entry.choices && offersIn(entry, repo)" class="actions">
+              <p v-if="offersIn(entry, repo) && (entry.choices || doing(entry))" class="actions">
                 <button
                   v-for="choice in entry.choices"
                   :key="choice"
                   type="button"
                   :data-testid="`${choice}-${entry.id}`"
                   :aria-label="`${CHOICES[choice]}: ${entry.agent}`"
-                  :aria-disabled="!offered(entry, choice) || running(gestureKey('resolve', entry))"
+                  :aria-disabled="!offered(entry, choice) || running('resolve', entry)"
                   @click="resolve($event, entry, choice)"
                 >
                   {{ CHOICES[choice] }}
                 </button>
+                <span class="state" role="status">{{ doing(entry) }}</span>
               </p>
             </li>
           </ul>
@@ -262,7 +288,7 @@ onUpdated(() => {
           <h4>Applied, not committed</h4>
           <ol>
             <li
-              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack)"
+              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack, nameOf)"
               :key="entry.id"
               :class="{ gone: !has('stack', entry.id) }"
               :data-testid="`stacked-${entry.id}`"
@@ -295,14 +321,13 @@ onUpdated(() => {
                     type="button"
                     :data-testid="`unapply-confirm-${entry.id}`"
                     :aria-label="`Unapply ${entry.agent}: ${files.join(', ')}`"
-                    :aria-disabled="
-                      !has('stack', entry.id) || running(gestureKey('unapply', entry))
-                    "
+                    :aria-disabled="!has('stack', entry.id) || running('unapply', entry)"
                     @click="unapply($event, { entry, entries, files, unwritten })"
                   >
                     Unapply
                   </button>
                   <button type="button" data-cancel @click="ask(null, $event)">Cancel</button>
+                  <span class="state" role="status">{{ doing(entry) }}</span>
                 </p>
               </template>
               <p v-else class="actions">
@@ -310,7 +335,7 @@ onUpdated(() => {
                   type="button"
                   :data-testid="`commit-${entry.id}`"
                   :aria-label="`${entry.byHand ? 'Committed by hand' : 'Commit'}: ${entry.agent}`"
-                  :aria-disabled="!has('stack', entry.id) || running(gestureKey('commit', entry))"
+                  :aria-disabled="!has('stack', entry.id) || running('commit', entry)"
                   @click="commit($event, entry)"
                 >
                   {{ entry.byHand ? 'Committed by hand' : 'Commit' }}
@@ -320,11 +345,12 @@ onUpdated(() => {
                   data-unapply
                   :data-testid="`unapply-${entry.id}`"
                   :aria-label="`Unapply ${entry.agent}`"
-                  :aria-disabled="!has('stack', entry.id) || running(gestureKey('unapply', entry))"
+                  :aria-disabled="!has('stack', entry.id) || running('unapply', entry)"
                   @click="ask(`${repo.repo} ${entry.id}`, $event)"
                 >
                   Unapply…
                 </button>
+                <span class="state" role="status">{{ doing(entry) }}</span>
               </p>
             </li>
           </ol>
@@ -355,12 +381,16 @@ h2 {
 }
 h3,
 h4 {
-  overflow: hidden;
   margin: 0;
+}
+h4 {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-xl);
   font-weight: 500;
 }
@@ -404,6 +434,10 @@ p.state {
 }
 .muted {
   color: var(--muted);
+}
+.doing {
+  margin-left: auto;
+  font-size: var(--fs);
 }
 .files {
   font-family: var(--mono);

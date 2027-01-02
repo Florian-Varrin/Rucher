@@ -82,6 +82,7 @@ function contextLabel(lines: string[]): string {
             alt="attached image"
           />
         </div>
+        <div v-if="item.words" class="during" data-testid="message-sending">{{ item.words }}</div>
         <div v-if="item.during" class="during" data-testid="read-during">Read during this turn</div>
       </div>
     </template>

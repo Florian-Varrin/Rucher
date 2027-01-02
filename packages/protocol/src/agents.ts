@@ -6,6 +6,7 @@ import {
   ChainStepSchema,
   DeliverableSchema,
   DeliverInputSchema,
+  DestinationInputSchema,
   ThenSchema,
   STEP_VIAS,
 } from './kinds.ts';
@@ -211,6 +212,8 @@ export const NextOptionSchema = z.object({
   round: z.object({ used: count, rounds: count }).optional(),
   // What the supervisor confirms before it starts.
   confirm: z.string().optional(),
+  // promote from a plan: where its job delivers as offered, handed back with the option.
+  destination: z.string().optional(),
 });
 export type NextOptionData = z.infer<typeof NextOptionSchema>;
 
@@ -288,6 +291,7 @@ export const CLEARABLE_LAUNCH_FIELDS = [
   'effort',
   'mission',
   'attachments',
+  'destination',
 ] as const;
 
 export const AgentCreateParamsSchema = z.object({
@@ -308,6 +312,7 @@ export const AgentCreateParamsSchema = z.object({
   then: z.array(ChainStepSchema).optional(),
   // A job's number, an open one's name, or the name of a new one.
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
+  destination: DestinationInputSchema.optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
   // The proposal's `version` as read; the launch is refused when it has changed since.
@@ -333,6 +338,7 @@ export const AgentCreateResultSchema = z.object({
   step: RunStepSchema.optional(),
   // For a preset launch: where each value came from.
   preset: z.object({ name: z.string(), sources: LaunchSourcesSchema }).optional(),
+  warnings: z.array(z.string()).optional(),
 });
 
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });

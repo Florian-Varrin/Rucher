@@ -22,9 +22,21 @@ export function sameChoice(shown: PendingItem, listed: PendingItem): boolean {
   return choice(shown) === choice(listed);
 }
 
+// Whether a reply whose outcome is unknown was taken: an item that stays tells it by what it offers.
+export function wasTaken(
+  before: PendingItem,
+  after: PendingItem | undefined,
+  effect: { type: string },
+): boolean {
+  return !after || (effect.type !== 'leaves' && !sameChoice(before, after));
+}
+
+export const isAnswerKey = (event: Pick<KeyboardEvent, 'key'>): boolean =>
+  /^(Enter|[a1-9])$/.test(event.key);
+
 // A key held on the last answer would also answer what opens after it.
 export function isHeldPick(event: KeyboardEvent): boolean {
-  return event.repeat && /^(Enter|[a1-9])$/.test(event.key);
+  return event.repeat && isAnswerKey(event);
 }
 
 // The next item still waiting after `current`, going round; null when it is the only one.
@@ -48,10 +60,14 @@ export function recommendedRow(options: readonly Pick<PendingOption, 'recommende
   );
 }
 
-// Several questions, or one with several picks, need the whole form.
-export function asksForm(item: Pick<PendingItem, 'question'>): boolean {
+// Several questions, or one that takes several picks: shown one question at a time.
+export function walksQuestions(item: Pick<PendingItem, 'question'>): boolean {
   const questions = item.question?.questions;
-  return Boolean(questions && (questions.length > 1 || questions[0]!.multiSelect));
+  return Boolean(questions && (questions.length > 1 || questions.some((one) => one.multiSelect)));
+}
+
+export function questionStamp(item: Pick<PendingItem, 'question'>): string {
+  return JSON.stringify(item.question?.questions ?? null);
 }
 
 // The keyboard's row for a digit key, whatever character the layout puts on it.

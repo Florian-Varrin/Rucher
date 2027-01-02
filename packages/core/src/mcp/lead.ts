@@ -67,6 +67,12 @@ const target: Rule = (value, bound) => {
   if (typeof value === 'string' && !/^main(:|$)/.test(value.trim())) agent(value.trim(), bound);
 };
 
+// A launch reads a step of the job before an agent of that name.
+const launchTarget: Rule = (value, bound) => {
+  const steps = bound.carnet.steps.list(bound.job);
+  if (!steps.some(({ step }) => step.id === value)) target(value, bound);
+};
+
 const job: Rule = (value, bound) => {
   let id: number | undefined;
   try {
@@ -133,6 +139,11 @@ const inJob = (args: Args, bound: Bound) => {
   args.job ??= bound.job;
 };
 
+// Where a job delivers is the session's to set.
+const sessionOnly: Rule = (_value, bound) => {
+  bound.refuse(sessionGesture(bound.lead.name, bound.job, 'setting a destination'));
+};
+
 const launched: Record<string, Rule> = {
   name: newName,
   task: free,
@@ -151,8 +162,10 @@ const launched: Record<string, Rule> = {
   harness: free,
   person: free,
   effort: free,
+  load: free,
   level: free,
   repo: free,
+  destination: sessionOnly,
 };
 
 const onAgent = (params: Record<string, Rule> = {}): ToolRules => ({
@@ -165,6 +178,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   agent_create: {
     params: {
       ...launched,
+      target: launchTarget,
       from: free,
       base_commit: free,
       cold: free,
@@ -289,7 +303,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
     },
   },
   spec_read: {
-    params: { ref: free, agent: selfOrAgent, folder: free, index: free, part: free },
+    params: { ref: free, search: free, agent: selfOrAgent, folder: free, index: free, part: free },
     // What it reads is noted as its own.
     call: (args, { lead }) => {
       args.agent ??= lead.name;

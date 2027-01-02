@@ -121,6 +121,12 @@ const RULES: Rule[] = [
     ],
     debt: {},
   },
+  {
+    name: 'R8: every select is ui/Select.vue',
+    files: /\.(vue|ts)$/,
+    patterns: [/<select\b/g],
+    debt: {},
+  },
 ];
 
 for (const rule of RULES) {

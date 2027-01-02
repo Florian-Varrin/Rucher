@@ -111,10 +111,10 @@ export function applyChoices(entry: ApplyEntry, closed: boolean, workedOn = fals
   return closed ? ['apply-anyway', 'cancel'] : ['send-back', 'apply-anyway', 'cancel'];
 }
 
-/** Whether its work goes into the main checkout, which is what the server applies. */
+/** Whether its work goes into a folder the server applies: the main checkout or a destination's. */
 export function appliesToMain(agent: Agent): boolean {
   const target = deliverOf(agent)?.target ?? 'main';
-  return !!agent.isolatedSpace && !skipsApply(agent) && target === 'main';
+  return !!agent.isolatedSpace && !skipsApply(agent) && (target === 'main' || target === 'task');
 }
 
 /** Whether the server carries the gesture out itself, with no turn of the session. */

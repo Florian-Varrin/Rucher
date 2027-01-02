@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -143,7 +143,7 @@ test('the map takes what the other parts leave of a hook context', () => {
   for (const reserved of [0, 2000]) {
     const parts = sessionContext(carnet, session, 'compact', reserved);
     expect(parts.join('\n\n').length + reserved).toBeLessThan(10_000);
-    expect(parts.at(-1)).toContain('left out to keep this map short');
+    expect(parts.at(-1)).toContain('left out;');
   }
   const others = sessionContext(carnet, session, 'compact').slice(0, -1).join('\n\n').length;
   const nearlyFull = 9_800 - others;
@@ -152,6 +152,108 @@ test('the map takes what the other parts leave of a hook context', () => {
   );
   const full = sessionContext(carnet, session, 'compact', nearlyFull + 150).join('\n\n');
   expect(full).not.toContain('Attached specs');
+});
+
+test('spec_read search finds a word, ignores case and accents, and notes no read', async () => {
+  const { carnet, root, shop, agent } = setup();
+  writeFileSync(join(shop, 'cart.md'), '# Cart\n\n## 1 Rules\nLe Café tient le panier.\n');
+  const bound = await connect(carnet, root, agent.id);
+
+  const found = await bound({ search: 'cafe' });
+  expect(found.isError).toBe(false);
+  expect(found.text).toContain('1 match for cafe');
+  expect(found.text).toContain('cart#1 · cart.md line 4: Le Café tient le panier.');
+
+  writeFileSync(join(shop, 'cart.md'), '# Cart\n\n## 1 Rules\nChanged.\n');
+  expect(carnet.specs.stale(SESSION, { agent: 'pay' })).toEqual([]);
+
+  expect((await bound({ ref: 'cart#1' })).text).toContain('Changed.');
+  writeFileSync(join(shop, 'cart.md'), '# Cart\n\n## 1 Rules\nAgain.\n');
+  expect(carnet.specs.stale(SESSION, { agent: 'pay' }).map((read) => read.ref)).toEqual(['cart#1']);
+});
+
+test('spec_read search says what it could not read, and a last valid index', async () => {
+  const { carnet, root, shop, agent } = setup();
+  const bound = await connect(carnet, root, agent.id);
+  expect((await bound({ ref: 'cart' })).isError).toBe(false);
+
+  unlinkSync(join(shop, 'cart.md'));
+  const missing = await bound({ search: 'panier' });
+  expect(missing.text).toContain('No match for panier');
+  expect(missing.text).toContain('Not searched:');
+  expect(missing.text).toContain('cart.md');
+
+  writeFileSync(join(shop, 'cart.md'), '# Cart\n\n## 1 Rules\nCart rules.\n');
+  writeFileSync(join(shop, 'rucher-index.yaml'), 'version: 1\nentries: [\n');
+  const stale = await bound({ search: 'Cart' });
+  expect(stale.text).toContain('last valid one');
+  expect(stale.text).toContain('cart.md');
+});
+
+test('spec_read search excerpts around the match, wraps a phrase, and folds apostrophes', async () => {
+  const { carnet, root, shop, agent } = setup();
+  const bound = await connect(carnet, root, agent.id);
+  writeFileSync(
+    join(shop, 'cart.md'),
+    `# Cart\n\n## 1 Rules\n${'a'.repeat(300)} needle here.\nfree\nshipping today.\nl’adresse du panier.\n`,
+  );
+
+  const far = await bound({ search: 'needle' });
+  expect(far.text).toContain('needle here.');
+  expect(far.text).toMatch(/…/);
+
+  expect((await bound({ search: 'free shipping' })).text).toContain('cart#1 · cart.md line 5:');
+  expect((await bound({ search: "l'adresse" })).text).toContain('l’adresse du panier.');
+});
+
+test('spec_read search names the folder when two hold the id, and a ref that opens the match', async () => {
+  const { carnet, root, shop, agent } = setup();
+  const other = spec('cart', 'Basket');
+  carnet.specs.add(SESSION, { path: other });
+  writeFileSync(
+    join(shop, 'cart.md'),
+    '# Cart\n\n## Card\n\n### Errors\nCard errors.\n\n## Cash\n\n### Errors\nCash till down.\n',
+  );
+  writeFileSync(
+    join(shop, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: Cart\n    type: feature\n    sections:\n      - { title: "Card", description: "Card" }\n      - { title: "Cash", description: "Cash" }\n      - { title: "Errors", description: "Errors" }\n',
+  );
+  const bound = await connect(carnet, root, agent.id);
+
+  const both = await bound({ search: 'Basket' });
+  expect(both.text).toContain(other);
+
+  const cash = await bound({ search: 'till' });
+  expect(cash.text).toContain('cart#Cash');
+  expect(cash.text).not.toContain('cart#Errors');
+  expect((await bound({ ref: 'cart#Cash', folder: shop })).text).toContain('Cash till down.');
+});
+
+test('spec_read search refuses a section that does not exist, and keeps a long answer short', async () => {
+  const { carnet, root, shop, agent } = setup();
+  const names = Array.from({ length: 40 }, (_, at) => `f${at}`);
+  for (const name of names) writeFileSync(join(shop, `${name}.md`), `# ${name}\n\nneedle\n`);
+  writeFileSync(
+    join(shop, 'f0.md'),
+    `# f0\n\n${'🐝'.repeat(60)}\nsecond\nneedle ${'🐝'.repeat(200)}\n`,
+  );
+  writeFileSync(
+    join(shop, 'rucher-index.yaml'),
+    `version: 1\nentries:\n${names.map((name) => `  - path: ${name}.md\n    description: "${name}"\n    type: feature\n`).join('')}`,
+  );
+  const bound = await connect(carnet, root, agent.id);
+
+  const wrong = await bound({ search: 'needle', ref: 'f0#nope' });
+  expect(wrong.text).toContain('No section starting with "nope" in f0');
+
+  const all = await bound({ search: 'needle' });
+  expect(all.text).toContain('40 matches for needle, showing 20');
+  expect(all.text).toContain('+10 more');
+  expect(all.text).toContain('f0.md line 5');
+  expect(all.text).not.toMatch(/\p{Surrogate}/u);
+
+  for (const name of names.slice(1)) rmSync(join(shop, `${name}.md`));
+  expect((await bound({ search: 'needle' })).text).toMatch(/Not searched: .*\+29 more/);
 });
 
 test('a read-only agent with notes is told to read its brief again for the map', () => {
@@ -170,5 +272,7 @@ test('a read-only agent with notes is told to read its brief again for the map',
 
   expect(hasSpecs(carnet, SESSION, 'audit')).toBe(true);
   expect(reminder(false)).not.toContain('agent_brief');
-  expect(reminder(true)).toContain('reread your brief with `agent_brief` and your notes in');
+  expect(reminder(true)).toContain(
+    'reread your brief with `agent_brief` (name `audit`) and your notes in',
+  );
 });

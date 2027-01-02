@@ -14,6 +14,7 @@ import { expect, test } from 'vite-plus/test';
 import { claudeCodeDialect } from '../../harness-claude-code/src/claude-code-dialect.ts';
 import {
   checkToolCall,
+  contextSettings,
   createWorkspace,
   keysReveal,
   keysSet,
@@ -96,6 +97,16 @@ test('the key is absent from config, last valid copies, and a settings write', (
   chmodSync(keys, 0o644);
   settingsList(env, {});
   expect(statSync(keys).mode & 0o777).toBe(0o600);
+});
+
+test('a broken config keeps the memory of the harness as last set', () => {
+  const { env, global } = setup();
+  const kept = lastValidGlobalPath(rucherPaths(env).state);
+  mkdirSync(dirname(kept), { recursive: true });
+  writeFileSync(kept, '{"context":{"harnessMemory":true}}');
+  mkdirSync(dirname(global), { recursive: true });
+  writeFileSync(global, '{');
+  expect(contextSettings({ env, workspace: null }).harnessMemory).toBe(true);
 });
 
 test('the System One page lists the models with their versions, providers on the global page', () => {
