@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem, PendingOption } from '@rucher/protocol';
+import { earlyWords } from '../desk/early.ts';
 import { permissionAnswers } from '../desk/permission.ts';
 import {
   computed,
@@ -95,10 +96,13 @@ watchEffect(() => {
   graphDrawn.value = planApproval.value?.drawn === true;
 });
 const position = computed(() => props.series.position());
-const checking = computed(
-  () => props.desk.state.early?.[`${props.session}/${props.item.id}`]?.checking === true,
+const early = computed(() => props.desk.state.early?.[`${props.session}/${props.item.id}`]);
+const doing = computed(() =>
+  early.value?.checking || early.value?.effect?.type === 'works' ? earlyWords(early.value) : null,
 );
-const locked = computed(() => state.busy || state.frozen !== null || checking.value);
+const locked = computed(
+  () => state.busy || state.frozen !== null || early.value?.effect !== undefined,
+);
 const describedBy = computed(() =>
   ['item-text', props.item.note && 'item-note', props.item.destination && 'item-destination']
     .filter(Boolean)
@@ -139,6 +143,17 @@ const thread = computed(() => (target.value ? props.chat.thread(target.value) : 
 const messages = computed<ViewItem[]>((before) =>
   keepRows(thread.value ? workItems(withOutgoing(thread.value, thread.value.items)) : [], before),
 );
+// The message on its way, until the thread holds it.
+const saying = computed(() => {
+  const effect = early.value?.effect;
+  if (effect?.type !== 'value' || typeof effect.value !== 'string') return null;
+  const text = effect.value;
+  const said = messages.value.findLast((one) => one.kind === 'message' && one.role === 'user');
+  const held =
+    thread.value?.queued.some((one) => one.text === text) ||
+    (said?.kind === 'message' && said.text === text);
+  return held ? null : text;
+});
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => root.value);
 watch(
@@ -514,6 +529,7 @@ defineExpose({ focus });
             :item="message"
             :waiting="() => false"
           />
+          <li v-if="saying" class="saying" data-testid="item-saying">{{ saying }}</li>
         </ol>
         <QueuedMessages
           :messages="queueOf(thread)"
@@ -642,7 +658,7 @@ defineExpose({ focus });
       Unsaved edit of this plan<template v-if="unsaved === 'elsewhere'"> in another window</template
       >: approving waits until it is saved or discarded · Ctrl+O
     </p>
-    <p v-if="checking" class="stale" role="status" data-testid="item-checking">Checking…</p>
+    <p v-if="doing" class="stale" role="status" data-testid="item-doing">{{ doing }}</p>
     <p v-if="state.error" class="error" role="alert" data-testid="item-error">{{ state.error }}</p>
     <p v-if="state.frozen" class="stale" role="alert" data-testid="item-stale">
       {{ state.frozen === 'gone' ? GONE_NOTICE : CHANGED_NOTICE }}
@@ -830,6 +846,12 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.saying {
+  align-self: flex-end;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .ask,
 .ask label {

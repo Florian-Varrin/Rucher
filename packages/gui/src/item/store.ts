@@ -7,7 +7,7 @@ import type {
   PendingItem,
 } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
-import type { EarlyEffects } from '../desk/early.ts';
+import type { Effect, EarlyEffects } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -455,12 +455,20 @@ export function createSeries({
     state.armedAt = now() + ARM_MS;
   }
 
-  // Answers an item that leaves: the next one shows without waiting for the server.
+  const send = (session: string, item: string, input: ReplyInput) =>
+    post(session, item, input).catch((error: unknown) => {
+      // Gone is no refusal: the next read takes the item off.
+      if (goneError(error)) return null;
+      throw error;
+    });
+
+  // Goes on without waiting for the server.
   async function answer(
     early: EarlyEffects,
     session: string,
     item: PendingItem,
     input: ReplyInput,
+    effect: Effect,
   ): Promise<void> {
     if (!early.online()) {
       state.error = OFFLINE_ERROR;
@@ -475,13 +483,7 @@ export function createSeries({
       persist();
     }
     answered.add(item.id);
-    const sending = early.send(at, { type: 'leaves' }, () =>
-      post(session, item.id, input).catch((error: unknown) => {
-        // Gone is no refusal: the next read takes the item off.
-        if (goneError(error)) return null;
-        throw error;
-      }),
-    );
+    const sending = early.send(at, effect, () => send(session, item.id, input));
     collect();
     const ids = [...state.ids];
     advance(null);
@@ -498,7 +500,7 @@ export function createSeries({
       if (outcome.lost) {
         // Unknown: neither taken nor refused, so what was typed stays.
         if (items(session) === undefined) answered.delete(item.id);
-        else if (!listed(session).has(item.id)) spend(at, input, written);
+        else if (taken(session, item, effect)) spend(at, input, written);
         else {
           early.refuse(at, LOST_ERROR);
           back(LOST_ERROR);
@@ -522,9 +524,82 @@ export function createSeries({
     }
   }
 
+  // An item that stays while it is taken tells it by what it offers.
+  function taken(session: string, item: PendingItem, effect: Effect): boolean {
+    const after = listed(session).get(item.id);
+    return !after || (effect.type !== 'leaves' && !sameChoice(item, after));
+  }
+
+  // A message in the item's thread: the item stays open, the text shown as said.
+  async function say(
+    early: EarlyEffects,
+    session: string,
+    item: PendingItem,
+    text: string,
+  ): Promise<void> {
+    if (!early.online()) {
+      state.error = OFFLINE_ERROR;
+      return;
+    }
+    const at = key(item.id);
+    const typed = typedFor(item.id);
+    const written = typed.text;
+    typed.sent = true;
+    touched.add(at);
+    persist();
+    const input = { text };
+    const sending = early.send(at, { type: 'value', value: text }, () =>
+      send(session, item.id, input),
+    );
+    const here = (): boolean => state.session === session && state.item?.id === item.id;
+    const back = (reason: string): void => {
+      // What was typed meanwhile follows what did not go.
+      if (typed.text !== written) {
+        typed.text = [written, typed.text].filter((part) => part.trim()).join('\n\n');
+        persist();
+      }
+      refusedOn.set(at, item);
+      if (here()) state.error = reason;
+      else notice?.show(`Not answered, ${item.title}: ${reason}`);
+    };
+    try {
+      const outcome = await sending;
+      if (outcome.lost) {
+        // Delivered or not, nothing says: the text stays.
+        if (listed(session).has(item.id)) {
+          early.refuse(at, LOST_ERROR);
+          back(LOST_ERROR);
+        }
+        await keep(session);
+      } else if (!outcome.result) {
+        notice?.show(`${item.title}: that item no longer waits`);
+        await outcome.confirmed;
+        await keep(session);
+      } else {
+        spend(at, input, written);
+        // The options the reply itself changed are not news to the person.
+        void outcome.confirmed.then(() => {
+          const after = listed(session).get(item.id);
+          if (after && here() && !sameChoice(state.item!, after)) {
+            put(after);
+            state.armedAt = now() + ARM_MS;
+          }
+        });
+      }
+    } catch (error) {
+      back((error as Error).message);
+    }
+    sync();
+  }
+
   return {
     state,
-    textOf: (item: string): string => state.typed[key(item)]?.text ?? '',
+    // Nothing while what was typed is on its way.
+    textOf(item: string): string {
+      const text = state.typed[key(item)]?.text ?? '';
+      const effect = early?.state[key(item)]?.effect;
+      return effect?.type === 'value' && effect.value === text.trim() ? '' : text;
+    },
     write(item: string, text: string): void {
       const typed = typedFor(item);
       typed.text = text;
@@ -586,7 +661,8 @@ export function createSeries({
       const waiting = listed();
       collect();
       const current = state.item.id;
-      const next = skipped(state.ids, current, new Set(waiting.keys()));
+      const open = [...waiting.keys()].filter((id) => !early?.state[key(id)]?.effect);
+      const next = skipped(state.ids, current, new Set(open));
       if (next) moveTo(next);
       else if (state.frozen) leave();
     },
@@ -610,13 +686,19 @@ export function createSeries({
       sync();
       const { session, item: asked } = state;
       if (state.busy || !session || !asked || state.frozen || now() < state.armedAt) return;
-      if (early?.state[key(asked.id)]?.checking) return;
+      if (early?.state[key(asked.id)]?.effect) return;
       forgetRefusal(key(asked.id));
       state.error = null;
-      const asks = asked.type === 'question' || asked.type === 'session-question';
-      // The next item takes keys meanwhile, so this path is never busy.
-      if (early && asks && effectOf(asked, input)?.type === 'leaves') {
-        return answer(early, session, asked, input);
+      const effect = effectOf(asked, input);
+      // Nothing waits on the server on these paths, so they are never busy.
+      if (early && effect) {
+        if (effect.type !== 'stays') return answer(early, session, asked, input, effect);
+        if (input.text !== undefined && asked.thread) return say(early, session, asked, input.text);
+        // A discussion to open has nothing to show until the server names its thread.
+        const role = asked.options.find((option) => option.id === input.option)?.role;
+        if (role !== 'discuss') {
+          return answer(early, session, asked, input, { type: 'value', value: null });
+        }
       }
       const item = asked.id;
       state.busy = true;

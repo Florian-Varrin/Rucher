@@ -11,6 +11,7 @@ import { notesOf } from './graph.ts';
 import PlanGraph from './PlanGraph.vue';
 import Destination from '../ui/Destination.vue';
 import { movingOf } from './moving.ts';
+import { choiceEarly } from './choose.ts';
 import { createPlanView } from './plan.ts';
 import { changed, type Modal } from './store.ts';
 
@@ -288,6 +289,7 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       @current="current = $event"
       @set="view.setStep"
       @agent="emit('agent', $event, current)"
+      :early="(item) => choiceEarly(desk, session, item)"
       @choose="view.answer"
     />
     <div v-else ref="reading" class="reading" tabindex="-1" data-testid="plan-text">

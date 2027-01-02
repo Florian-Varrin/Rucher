@@ -69,7 +69,7 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
-  // What gestures show before the server confirms them, by `session/item`.
+  // What gestures show before the server confirms them, by `session/item` or `session/grant:id`.
   early: EarlyState;
   stops: StopsState;
   jobDone: JobDoneState;
@@ -825,14 +825,17 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await refresh();
     },
     async cancelPermission(session, id) {
-      await connected().request('permission.cancel', { session, id });
-      await refresh();
+      await early.send(`${session}/grant:${id}`, { type: 'leaves' }, async () =>
+        connected().request('permission.cancel', { session, id }),
+      );
     },
     async agentContext(session, agent) {
       return connected().request('agent.context', { session, agent });
     },
     async dismissProposal(session, proposal) {
-      await connected().request('launch.dismiss', { session, proposal });
+      await early.send(`${session}/proposal:${proposal}`, { type: 'leaves' }, async () =>
+        connected().request('launch.dismiss', { session, proposal }),
+      );
     },
     onChanges(listener) {
       changeListeners.add(listener);

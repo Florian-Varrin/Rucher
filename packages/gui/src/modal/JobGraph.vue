@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import JobDone from '../desk/JobDone.vue';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
+import { choiceEarly } from './choose.ts';
 import { createJobView } from './job.ts';
 import { movingOf } from './moving.ts';
 import PlanGraph from './PlanGraph.vue';
@@ -89,6 +90,7 @@ defineExpose({ focus, head: { wide: true } });
       @select="selected = $event"
       @current="current = $event"
       @agent="emit('agent', $event, current)"
+      :early="(item) => choiceEarly(desk, session, item)"
       @choose="answer"
     />
     <div v-else ref="reading" class="reading" tabindex="-1">

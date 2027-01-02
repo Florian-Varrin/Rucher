@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
 import { earlyValue } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
+import { choiceEarly, type ChoiceDesk, sendChoice } from './choose.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
 import { coalesced } from './read.ts';
 import { changed, type Modal, type PlanEdit, planKey } from './store.ts';
@@ -45,7 +46,7 @@ interface ErrorData {
 }
 
 export function createPlanView(
-  desk: Pick<Desk, 'request' | 'early'>,
+  desk: ChoiceDesk & Pick<Desk, 'early'>,
   modal: Pick<Modal, 'state'>,
   session: string,
   agent: string,
@@ -256,26 +257,25 @@ export function createPlanView(
     state.saveError = (error as Error).message;
   }
 
-  // A step's choice answers the item that waits, as the item itself would.
   async function answer(item: string, option: string): Promise<void> {
-    if (state.saving) return;
-    state.saving = true;
+    if (state.saving || choiceEarly(desk, session, item)?.effect) return;
     // It must not start on what a change still on its way replaces.
     if (changing) {
+      state.saving = true;
       await changing;
-      if (state.saveError) {
-        state.saving = false;
-        return;
-      }
+      state.saving = false;
+      if (state.saveError) return;
     }
     state.saveError = null;
+    const { shown, sent } = sendChoice(desk, session, item, option);
+    if (!shown) state.saving = true;
     try {
-      await desk.request('pending.reply', { session, item, option }, { timeoutMs: 10 * 60_000 });
+      await sent;
     } catch (error) {
       state.saveError = (error as Error).message;
     }
     await load();
-    state.saving = false;
+    if (!shown) state.saving = false;
   }
 
   function open(beside?: string): void {

@@ -34,7 +34,7 @@ import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
 import { agentRoom } from './room.ts';
-import { earlyWords } from './early.ts';
+import { earlyWords, hasLeft } from './early.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -102,7 +102,14 @@ async function resume(one?: StoppedAgent): Promise<void> {
 }
 const jobs = computed(() => jobGroups(view.value));
 const unclaimed = computed(() => view.value?.permissions ?? []);
-const requested = computed(() => requestedProposals(view.value));
+const requested = computed(() =>
+  requestedProposals(view.value).flatMap((proposal) => {
+    const subject = `${props.session!.id}/proposal:${proposal.id}`;
+    return hasLeft(state.early, subject)
+      ? []
+      : [{ ...proposal, said: earlyWords(state.early[subject]) }];
+  }),
+);
 const root = ref<HTMLElement | null>(null);
 
 // The other sections keep their height, so that what a gesture changes there moves nothing.
@@ -543,6 +550,7 @@ function move(event: KeyboardEvent): void {
           :data-testid="`launch-proposal-requested-${proposal.id}`"
         >
           {{ requestedLine(proposal) }}
+          <span v-if="proposal.said" data-testid="requested-said">{{ proposal.said }}</span>
         </p>
       </section>
       <ApplyPanel
