@@ -244,6 +244,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const HISTORY_CHUNK = 50;
 // What the main's agent_resume waits for the starts, before it answers without them.
 const RESUME_ANSWER_MS = 45_000;
+const SENDING: readonly AgentEffect['type'][] = ['launch', 'wake', 'restart'];
 const OVERDUE_CHECK_MS = 60_000;
 
 export interface ServerOptions {
@@ -882,6 +883,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     session: string,
     name: string,
     waits: NonNullable<CommitInput['waits']>,
+    carried: Carried = awaited,
   ): Promise<PendingAnswer> {
     const { carnet, session: id, engine } = applying(session, 'agent_commit');
     const ids = requireApplied(carnet, id, name);
@@ -895,7 +897,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       throw notDone(result);
     }
     tellCommitted(carnet, result.entries);
-    await carryOut(result.effects);
+    await carried(carryOut(result.effects));
     return { text: [`${name}: committed.`, ...result.kept].join('\n') };
   }
 
@@ -1087,19 +1089,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   // What `unblock` answers for an apply.
-  async function settleApply(session: string, input: ResolveInput): Promise<PendingAnswer> {
-    const entry = await resolveApply(session, input);
+  async function settleApply(
+    session: string,
+    input: ResolveInput,
+    carried?: Carried,
+  ): Promise<PendingAnswer> {
+    const entry = await resolveApply(session, input, carried);
     const causes = entry.blocked ? `: ${blockedText(entry.blocked)}` : '';
     return { text: `${entry.agent}: ${entry.state}${causes}` };
   }
 
   // What a tool runs with here.
-  const toolRuntime = (): AgentRuntime => ({
+  const toolRuntime = (carried?: Carried): AgentRuntime => ({
     ...runners.runtime,
     apply: applyList,
     unapply: takeBack,
-    resolveApply: settleApply,
-    commit: commitAgent,
+    resolveApply: (session, input) => settleApply(session, input, carried),
+    commit: (session, agent, waits) => commitAgent(session, agent, waits, carried),
     endsWithHandIn: (session, agent) => commands.warnOfEnd(ownerOf(session, agent)),
     room: () => roomNow(),
     endJob,
@@ -1136,7 +1142,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return result.entry;
   }
 
-  async function commitApplies(connection: Connection, reference: string, input: CommitInput) {
+  async function commitApplies(
+    connection: Connection,
+    reference: string,
+    input: CommitInput,
+    carried: Carried = awaited,
+  ) {
     const { carnet, session, engine } = applying(reference, 'apply.commit');
     const result = await engine.commit(session, input);
     advanceApplies();
@@ -1150,7 +1161,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       session,
       [...agents].map(([id, name]) => applyContext(id, { name, state: 'committed' })),
     );
-    await carryOut(result.effects);
+    await carried(carryOut(result.effects));
     return result;
   }
 
@@ -1159,6 +1170,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     connection: Connection,
     session: string,
     { agent, gesture, message }: ServerGesture & { agent: string },
+    carried?: Carried,
   ): Promise<string> {
     if (gesture === 'apply') {
       const [entry] = await queueApplies(session, [agent]);
@@ -1172,19 +1184,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       .ofAgent(carnet.agents.require(session, agent).id)
       .filter((entry) => entry.state === 'applied')
       .at(-1)?.id;
-    const { kept } = await commitApplies(connection, session, { id, message });
+    const { kept } = await commitApplies(connection, session, { id, message }, carried);
     return [`${agent}: committed.`, ...kept].join('\n');
   }
 
-  async function resolveApply(session: string, input: ResolveInput) {
+  async function resolveApply(session: string, input: ResolveInput, carried: Carried = awaited) {
     if (!applies) throw new RucherError('APPLY_STATE', 'The server applies nothing yet');
     const { entry, effects } = await applies.resolve(session, input);
     // Applied and blocked are told as they happen.
     if (entry.state !== 'applied' && entry.state !== 'blocked') tellSettled(entry);
-    await carryOutApplies(effects);
+    await carried(carryOutApplies(effects));
     advanceApplies();
     return entry;
   }
+
+  // How a gesture holds its answer for what it then sends the agents.
+  type Carried = (effects: Promise<void>) => void | Promise<void>;
+  const awaited: Carried = (effects) => effects;
+  // The agent's process may be long to close or start.
+  const unawaited: Carried = (effects) => {
+    effects.catch((error: Error) => log.write(`agent effects failed: ${error.message}`));
+  };
 
   async function sendReply(params: ParsedMethodParams<'pending.reply'>, connection: Connection) {
     const { carnet, session } = runners.resolve(params.session);
@@ -1206,7 +1226,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.apply) {
       try {
-        const entry = await resolveApply(session.id, outcome.apply);
+        const entry = await resolveApply(session.id, outcome.apply, unawaited);
         if (outcome.line) {
           outcome.line = settleApplyReply(carnet, outcome.line, outcome.apply.choice, entry);
         }
@@ -1217,7 +1237,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.server) {
       try {
-        const said = await serverGesture(connection, session.id, outcome.server);
+        const said = await serverGesture(connection, session.id, outcome.server, unawaited);
         if (outcome.line) outcome.line = settleServerReply(carnet, outcome.line, said);
       } catch (error) {
         failReply(carnet, outcome.line);
@@ -1226,7 +1246,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.held) {
       try {
-        await runHeld(carnet, session.id, outcome.held, toolRuntime());
+        await runHeld(carnet, session.id, outcome.held, toolRuntime(unawaited), unawaited);
         runners.lead(session.id);
       } catch (error) {
         failReply(carnet, outcome.line);
@@ -1243,8 +1263,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
     const carried = carryOut(outcome.effects, { unpauses: true });
-    // The agent's process may be long to close or start: only what must not pass ahead waits for it.
-    if (outcome.toSession.length > 0 || outcome.toThread) await carried;
+    // Only what the session is told must not pass ahead of what an agent is sent.
+    const sends = outcome.effects.some(({ type }) => SENDING.includes(type));
+    if (outcome.toSession.length > 0 && sends) await carried;
     try {
       const type = outcome.items.find((entry) => entry.id === params.item)?.type;
       for (const { text, label } of outcome.toSession) {
@@ -1254,7 +1275,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (outcome.toThread) {
         const { id, text } = outcome.toThread;
-        await runners.send(session.id, { id: randomUUID(), text }, { to: 'thread', id });
+        await new Promise<void>((resolve, reject) => {
+          let taken = false;
+          const accepted = () => {
+            taken = true;
+            resolve();
+          };
+          const input = { id: randomUUID(), text };
+          runners.send(session.id, input, { to: 'thread', id }, 'queue', accepted).then(
+            () => resolve(),
+            (error: Error) => {
+              if (!taken) return reject(error);
+              log.write(`thread ${id} message not sent: ${error.message}`);
+              failReply(carnet, outcome.line);
+            },
+          );
+        });
       }
     } catch (error) {
       failReply(carnet, outcome.line);

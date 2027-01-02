@@ -114,10 +114,12 @@ export interface AgentRuntime {
         waits: NonNullable<CommitInput['waits']>,
       ) => Promise<PendingAnswer>)
     | undefined;
-  launch(agent: number): Promise<void>;
-  wake(agent: number, message: string, compact?: string): Promise<void>;
+  // `closed` is the `closeMark` of when it was asked: nothing starts if it moved since.
+  launch(agent: number, closed?: number): Promise<void>;
+  wake(agent: number, message: string, compact?: string, closed?: number): Promise<void>;
   held(agent: number, line: number): Promise<void>;
-  restart(agent: number, message: string, compact?: string): Promise<void>;
+  restart(agent: number, message: string, compact?: string, closed?: number): Promise<void>;
+  closeMark?(agent: number): number | undefined;
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
@@ -164,7 +166,9 @@ export interface AgentRuntime {
   // Why a message waits for the agent to be let start; absent when nothing holds it.
   waits?(agent: number): string | undefined;
   // Starts one paused on request, for a message of whoever may pause it.
-  unpause?(agent: number): Promise<void>;
+  unpause?(agent: number, mark?: number): Promise<void>;
+  // Moves with each stop asked of it: a message lifts no pause asked after it.
+  pauseMark?(agent: number): number;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.
@@ -195,32 +199,57 @@ export async function applyEffects(
   { unpauses = false }: { unpauses?: boolean } = {},
 ): Promise<void> {
   const failures: unknown[] = [];
+  // Taken before any wait.
+  const closed = new Map(
+    effects.flatMap((effect) =>
+      'agent' in effect ? [[effect.agent, runtime.closeMark?.(effect.agent)] as const] : [],
+    ),
+  );
+  const marks = new Map(
+    unpauses
+      ? effects.flatMap((effect) =>
+          'agent' in effect ? [[effect.agent, runtime.pauseMark?.(effect.agent)] as const] : [],
+        )
+      : [],
+  );
   const stops = new Map(
     effects.flatMap((effect) => (effect.type === 'interrupt' ? [[effect.agent, effect]] : [])),
   );
   // One agent that fails to stop must not leave the next ones running.
-  const stop = (agent: number) =>
-    runtime.interrupt(agent, { untold: stops.get(agent)!.untold }).then(
+  const stop = (agent: number) => {
+    const stopped = runtime.interrupt(agent, { untold: stops.get(agent)!.untold });
+    // Its own stop is not one to hold.
+    if (marks.has(agent)) marks.set(agent, runtime.pauseMark?.(agent));
+    return stopped.then(
       (cut) => interrupted?.(agent, cut !== false),
       (error: unknown) => {
         failures.push(error);
         interrupted?.(agent, error as Error);
       },
     );
-  if (runtime.interruptEach) await runtime.interruptEach([...stops.keys()], stop);
-  else for (const agent of stops.keys()) await stop(agent);
+  };
+  // With nothing to stop, what is sent is kept before the first wait.
+  if (stops.size > 0) {
+    if (runtime.interruptEach) await runtime.interruptEach([...stops.keys()], stop);
+    else for (const agent of stops.keys()) await stop(agent);
+  }
   for (const effect of effects) {
     switch (effect.type) {
       case 'launch':
-        await runtime.launch(effect.agent);
+        await runtime.launch(effect.agent, closed.get(effect.agent));
         break;
       case 'wake':
-        await runtime.wake(effect.agent, effect.message, effect.compact);
-        if (unpauses) await runtime.unpause?.(effect.agent);
+        await runtime.wake(effect.agent, effect.message, effect.compact, closed.get(effect.agent));
+        if (unpauses) await runtime.unpause?.(effect.agent, marks.get(effect.agent));
         break;
       case 'restart':
-        await runtime.restart(effect.agent, effect.message, effect.compact);
-        if (unpauses) await runtime.unpause?.(effect.agent);
+        await runtime.restart(
+          effect.agent,
+          effect.message,
+          effect.compact,
+          closed.get(effect.agent),
+        );
+        if (unpauses) await runtime.unpause?.(effect.agent, marks.get(effect.agent));
         break;
       case 'close':
         await runtime.close(effect.agent);

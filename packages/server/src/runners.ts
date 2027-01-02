@@ -425,7 +425,7 @@ export class Runners {
       settled: ({ session, agent }, id, unread) => {
         if (agent !== undefined) this.agents.settled(session, agent, id, unread);
       },
-      keeps: (session) => this.agents.keeps(session),
+      keeps: (session, agent, id) => this.agents.keepsUnread(session, agent!, id!),
     });
     this.queue = new SessionQueue(
       options.emit,
@@ -827,14 +827,17 @@ export class Runners {
     },
     heard: (agent) => this.agents.heardUser(agent),
     ask: (session, question, input) => this.ask(session, question, input),
-    launch: (agent) => this.agents.launch(agent),
-    wake: (agent, message, compact) => this.agents.wake(agent, message, compact),
+    launch: (agent, closed) => this.agents.launch(agent, closed),
+    wake: (agent, message, compact, closed) => this.agents.wake(agent, message, compact, closed),
+    closeMark: (agent) => this.agents.closeMark(agent),
     held: (agent, line) => this.agents.tellHeld(agent, line),
-    restart: (agent, message, compact) => this.agents.restart(agent, message, compact),
+    restart: (agent, message, compact, closed) =>
+      this.agents.restart(agent, message, compact, closed),
     close: (agent) => this.agents.close(agent),
     interrupt: (agent, options) => this.agents.interrupt(agent, options),
     interruptEach: (agents, stop) => this.agents.interruptEach(agents, stop),
-    unpause: (agent) => this.agents.unpause(agent),
+    unpause: (agent, mark) => this.agents.unpause(agent, mark),
+    pauseMark: (agent) => this.agents.pauseMark(agent),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
     noted: (session, note) => this.noted(session, note),
@@ -2229,6 +2232,8 @@ export class Runners {
     message: string | RunnerInput,
     target: ChatTarget = { to: 'main' },
     mode: 'queue' | 'steer' = 'queue',
+    // A thread's message is kept and nothing refused it at once.
+    accepted?: () => void,
   ): Promise<SendState> {
     const input = typeof message === 'string' ? { text: message } : message;
     for (const { harness, agent } of this.harnessesOf(reference, target)) {
@@ -2249,8 +2254,9 @@ export class Runners {
         const agent = carnet.agents.require(session.id, target.name);
         this.agents.refuseDuringThread(agent);
         if (agent.role === 'orchestrator') this.agents.awaitAnswer(agent.id);
+        const mark = this.agents.pauseMark(agent.id);
         await this.agents.send(agent.id, input);
-        await this.agents.unpause(agent.id);
+        await this.agents.unpause(agent.id, mark);
         return state();
       }
       case 'all': {
@@ -2268,8 +2274,9 @@ export class Runners {
       case 'thread': {
         const { carnet, session } = this.resolve(reference);
         const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
-        await this.agents.sendThread(carnet, agent, discussion, input);
-        await this.agents.unpause(agent.id);
+        const mark = this.agents.pauseMark(agent.id);
+        await this.agents.sendThread(carnet, agent, discussion, input, accepted);
+        await this.agents.unpause(agent.id, mark);
         return state();
       }
     }
