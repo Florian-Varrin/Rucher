@@ -1,6 +1,6 @@
-import { reactive } from 'vue';
+import { getCurrentScope, onScopeDispose, reactive } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
-import { earlyValue } from '../desk/early.ts';
+import { type EarlyEffects, earlyValue } from '../desk/early.ts';
 import type { Desk } from '../desk/store.ts';
 import { choiceEarly, type ChoiceDesk, sendChoice } from './choose.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
@@ -45,6 +45,47 @@ interface ErrorData {
   yours?: string;
 }
 
+// What every view of a plan holds of its step changes.
+interface Changes {
+  // Values by step and field, one entry per change that was not refused.
+  values: Record<string, string | null>[];
+  // Requests on their way.
+  sending: number;
+  // The version the last one made.
+  made: number | null;
+  // How often the plan moved under one.
+  moved: number;
+  refusals: number;
+  refusal: string | null;
+  // Over once the last change is confirmed or refused.
+  settled: Promise<void> | null;
+  // The version a view wrote: its arrival is no news.
+  written: number | null;
+  readers: Set<() => Promise<void>>;
+}
+
+const held = new WeakMap<EarlyEffects, Map<string, Changes>>();
+
+function changesOf(early: EarlyEffects, subject: string): Changes {
+  const plans = held.get(early) ?? new Map<string, Changes>();
+  held.set(early, plans);
+  const changes =
+    plans.get(subject) ??
+    (reactive({
+      values: [],
+      sending: 0,
+      made: null,
+      moved: 0,
+      refusals: 0,
+      refusal: null,
+      settled: null,
+      written: null,
+      readers: new Set(),
+    }) as Changes);
+  plans.set(subject, changes);
+  return changes;
+}
+
 export function createPlanView(
   desk: ChoiceDesk & Pick<Desk, 'early'>,
   modal: Pick<Modal, 'state'>,
@@ -53,9 +94,12 @@ export function createPlanView(
 ) {
   const key = planKey(session, agent);
   const subject = `plan/${session}/${agent}`;
+  const shared = changesOf(desk.early, subject);
   // The choices not yet read back, by step and field.
-  const pending = (): Record<string, string | null> | undefined =>
-    earlyValue(desk.early.state, subject) as Record<string, string | null> | undefined;
+  const pending = (): Record<string, string | null> | undefined => {
+    const values = earlyValue(desk.early.state, subject) as Changes['values'] | undefined;
+    return values && Object.assign({}, ...values);
+  };
   const choice = <T extends { value: string | null }>(
     step: string,
     field: RunField,
@@ -106,12 +150,12 @@ export function createPlanView(
     });
   }
 
-  // The version this view wrote: its arrival is no news.
-  let written: number | null = null;
-
   const load = coalesced(read);
+  // A view reads again after a change only if it ever read.
+  let reading = false;
 
   async function read(): Promise<void> {
+    reading = true;
     try {
       const plan = await show();
       const run = coveredRun(plan.versions);
@@ -130,7 +174,7 @@ export function createPlanView(
         edited = { author: plan.author, lines: lineDiff(base.content, plan.content) };
       }
       const { questions } = await desk.request('questions.list', { session, agent, all: true });
-      const news = plan.version !== written && plan.version !== state.plan?.version;
+      const news = plan.version !== shared.written && plan.version !== state.plan?.version;
       if (state.plan && news && !edit()) {
         state.updated = `Version ${plan.version}, by ${plan.author}, replaced what you read.`;
       }
@@ -181,26 +225,43 @@ export function createPlanView(
     } while (last !== choosing);
   }
 
-  // Step changes on their way, the version the last one made, and how often the plan moved under one.
-  let changes = 0;
-  let made: number | null = null;
-  let moved = 0;
-  let changing: Promise<void> | null = null;
+  async function reread(): Promise<void> {
+    if (!reading) return;
+    await load();
+    await chosen();
+  }
+  shared.readers.add(reread);
+  if (getCurrentScope()) onScopeDispose(() => shared.readers.delete(reread));
 
   async function setStep(step: string, field: RunField, value: string | null): Promise<void> {
     const { plan } = state;
     if (!plan || edit() || state.saving) return;
     const seen = plan.version;
-    const since = moved;
+    const since = shared.moved;
     state.saveError = null;
     state.updated = null;
-    changes += 1;
+    const change = { [`${step}\n${field}`]: value };
+    // The server drops the model and effort of a step that changes harness.
+    if (field === 'harness') {
+      const read = state.choices?.step === step ? state.choices.fields : [];
+      const at = `${step}\nharness`;
+      const now = pending();
+      const current = now && at in now ? now[at] : read.find((one) => one.field === field)?.value;
+      if (current !== value) {
+        change[`${step}\nmodel`] = null;
+        change[`${step}\neffort`] = null;
+      }
+    }
+    shared.sending += 1;
+    const at = shared.values.push(change) - 1;
+    // As the list holds it, to find it again.
+    const entry = shared.values[at]!;
 
     async function request(): Promise<void> {
-      const base = made ?? seen;
+      const base = Math.max(shared.made ?? 0, seen);
       try {
         // Made on a version the user was since shown to be stale.
-        if (since !== moved) throw new Error('Not sent');
+        if (since !== shared.moved) throw new Error('Not sent');
         const { version } = await desk.request('plan.setStep', {
           session,
           agent,
@@ -209,39 +270,52 @@ export function createPlanView(
           field,
           value,
         });
-        written = made = version;
+        shared.written = shared.made = version;
         if (version !== base) modal.state.saved = { session, agent, version, base };
       } catch (error) {
-        if (since === moved) refuse(error);
+        shared.values.splice(shared.values.indexOf(entry), 1);
+        shared.refusals += 1;
+        if (since === shared.moved) refuse(error);
         throw error;
       } finally {
-        changes -= 1;
+        shared.sending -= 1;
         // Only the last one reads, before what it shows is given up.
-        if (changes === 0) {
-          await load();
-          await chosen();
-          if (changes === 0) made = null;
+        if (shared.sending === 0) {
+          await Promise.all([...shared.readers].map((one) => one()));
+          if (shared.sending === 0) {
+            shared.made = null;
+            shared.values.length = 0;
+          }
         }
       }
     }
 
-    const sending = desk.early.send(
-      subject,
-      { type: 'value', value: { ...pending(), [`${step}\n${field}`]: value } },
-      request,
-    );
-    const done = sending.then(
-      () => undefined,
+    const done = desk.early.send(subject, { type: 'value', value: shared.values }, request).then(
+      (sent) => (sent.lost ? undefined : sent.confirmed),
       () => desk.early.clear(subject),
     );
-    changing = done;
+    shared.settled = done;
+    void done.then(() => {
+      if (shared.settled === done) shared.settled = null;
+    });
     await done;
-    if (changing === done) changing = null;
+  }
+
+  // Null when no step change is on its way; else whether all of them were taken.
+  function settled(): Promise<boolean> | null {
+    if (!shared.settled) return null;
+    const since = shared.refusals;
+    return (async () => {
+      while (shared.settled) await shared.settled;
+      if (shared.refusals === since) return true;
+      state.saveError = shared.refusal;
+      return false;
+    })();
   }
 
   function refuse(error: unknown): void {
     const data = (error as { data?: ErrorData }).data;
-    if (data?.code === 'PLAN_CHANGED') moved += 1;
+    if (data?.code === 'PLAN_CHANGED') shared.moved += 1;
     // Both texts side by side, as for an edit of the text.
     if (data?.code === 'PLAN_CHANGED' && data.yours !== undefined && !edit()) {
       const current = { version: data.version!, content: data.content! };
@@ -254,17 +328,18 @@ export function createPlanView(
         refused: current,
       };
     }
-    state.saveError = (error as Error).message;
+    state.saveError = shared.refusal = (error as Error).message;
   }
 
   async function answer(item: string, option: string): Promise<void> {
     if (state.saving || choiceEarly(desk, session, item)?.effect) return;
     // It must not start on what a change still on its way replaces.
-    if (changing) {
+    const changes = settled();
+    if (changes) {
       state.saving = true;
-      await changing;
+      const taken = await changes;
       state.saving = false;
-      if (state.saveError) return;
+      if (!taken) return;
     }
     state.saveError = null;
     const { shown, sent } = sendChoice(desk, session, item, option);
@@ -325,6 +400,7 @@ export function createPlanView(
     discard,
     choose,
     setStep,
+    settled,
     answer,
     // True when this layer took the Esc.
     escape(): boolean {
@@ -349,7 +425,7 @@ export function createPlanView(
           content: sent,
           base,
         });
-        written = version;
+        shared.written = version;
         const now = edit();
         // Typed during the save: the edit stays open over what was just saved.
         if (now && now.text !== sent) {

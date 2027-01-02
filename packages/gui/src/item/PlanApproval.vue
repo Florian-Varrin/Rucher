@@ -103,7 +103,7 @@ async function setStep(step: string, field: RunField, value: string | null): Pro
   await view.setStep(step, field, value);
 }
 
-defineExpose({ focus, drawn: shown });
+defineExpose({ focus, drawn: shown, settled: view.settled });
 </script>
 
 <template>

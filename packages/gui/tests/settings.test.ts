@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Client, MethodResult } from '@rucher/protocol';
+import { type Client, ERROR_CODES, type MethodResult, ProtocolError } from '@rucher/protocol';
 import settingsListGlobal from '@rucher/protocol/fixtures/settings.list.global.json' with { type: 'json' };
 import { createApp, effectScope, nextTick, reactive } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -1440,4 +1440,108 @@ test('Ctrl+Z undoes from the slider', () => {
   const slider = document.createElement('input');
   slider.type = 'range';
   expect(isTextField(slider)).toBe(false);
+});
+
+// The Settings window on a client whose writes are refused with `refusal`.
+async function applyCheck(refusal: () => Error, change: (page: Page) => void = () => {}) {
+  const page = pageOf();
+  change(page);
+  const base = fakeClient(page);
+  const file = { value: null as string | null };
+  const settings = createSettings(device());
+  settings.attach({
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set' || method === 'settings.reset') throw refusal();
+      const answer = await base.request(method as never, params as never);
+      if (method === 'settings.list' && file.value !== null) {
+        const row = (answer as Page).settings.find((item) => item.key === 'apply.check')!;
+        row.value = row.typed = file.value;
+      }
+      return answer;
+    },
+  } as unknown as Client);
+  await settings.show();
+  await settings.setCategory('general');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Settings, { settings, pages: [] });
+  app.mount(host);
+  await flush();
+  const field = () => host.querySelector<HTMLInputElement>('[data-testid="text-apply.check"]')!;
+  const type = (value: string) => {
+    field().value = value;
+    field().dispatchEvent(new Event('input'));
+    field().dispatchEvent(new Event('change'));
+  };
+  const refused = () =>
+    vi.waitFor(() => {
+      expect(settings.state.loading).toBe(false);
+      expect(host.querySelector('[data-testid="setting-refused"]')).not.toBeNull();
+    }, LONG);
+  return { app, host, settings, file, field, type, refused };
+}
+
+test('a refused reset puts the value in force back in its field', async () => {
+  const window = await applyCheck(
+    () => new Error('The server refused.'),
+    (page) => {
+      const row = page.settings.find((item) => item.key === 'apply.check')!;
+      Object.assign(row, { value: 'mine', typed: 'mine', inherited: '', reset: 'Back' });
+    },
+  );
+  window.host.querySelector<HTMLButtonElement>('[data-testid="reset-apply.check"]')!.click();
+  await window.refused();
+  await flush();
+  expect(window.field().value).toBe('mine');
+  window.app.unmount();
+});
+
+test('a value typed as the connection drops stays in its field', async () => {
+  const window = await applyCheck(() => new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'gone'));
+  window.type('typed');
+  await window.refused();
+  await flush();
+  expect(window.field().value).toBe('typed');
+  window.app.unmount();
+});
+
+test('a refused text stays over what the file now says', async () => {
+  const window = await applyCheck(() => new Error('bad'));
+  window.type('nope');
+  await window.refused();
+  window.file.value = 'byhand';
+  await window.settings.load();
+  await flush();
+  expect(window.settings.rows().find((item) => item.key === 'apply.check')!.value).toBe('byhand');
+  expect(window.field().value).toBe('nope');
+  window.app.unmount();
+});
+
+test('Custom shows the custom share while it is on its way', async () => {
+  const page = roomPage();
+  const row = page.settings.find((item) => item.key === 'machine.points')!;
+  Object.assign(row, { value: row.inherited });
+  row.room = { ...row.room!, custom: false };
+  const base = fakeClient(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const settings = createSettings(device());
+  settings.attach({
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') await held;
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client);
+  await settings.show();
+  const sent = settings.change('machine.points', '100%');
+  const full = row.room.choices.find((choice) => choice.percent === 100)!;
+  expect(settings.rows().find((item) => item.key === 'machine.points')!.room).toMatchObject({
+    custom: true,
+    position: 100,
+    current: { percent: 100, text: full.text, note: null },
+  });
+  release();
+  await sent;
 });

@@ -23,6 +23,8 @@ const room = useRoom(props);
 const roomShown = room.shown;
 const draft = ref(textOf(props.row));
 const triple = ref(partsOf(props.row));
+// Whether the field holds what the user typed.
+const typed = { draft: false, triple: false };
 const records = ref(savedRecords(props.row));
 const keyDraft = ref('');
 // A fixed list saves one cell at a time, so that a refused one takes no other with it.
@@ -43,9 +45,18 @@ watch(
     }
     // A refused value stays in its field, and what is typed past a value on its way too.
     const early = row.pending === true || previous?.pending === true;
-    if (!(previous?.pending && refusal.value !== undefined)) {
-      if (!early || draft.value === textOf(previous!)) draft.value = textOf(row);
-      if (!early || same(triple.value, partsOf(previous!))) triple.value = partsOf(row);
+    const refused = refusal.value !== undefined;
+    if (!(typed.draft && refused)) {
+      if (!early || !typed.draft || draft.value === textOf(previous!)) {
+        draft.value = textOf(row);
+        typed.draft = false;
+      }
+    }
+    if (!(typed.triple && refused)) {
+      if (!early || !typed.triple || same(triple.value, partsOf(previous!))) {
+        triple.value = partsOf(row);
+        typed.triple = false;
+      }
     }
     if (row.fixed !== true || !previous) {
       records.value = [...savedRecords(row), ...records.value.filter((record) => record.added)];
@@ -205,6 +216,12 @@ function saveText(): void {
   void write(sent).then(() => {
     if (sending === sent) sending = null;
   });
+}
+
+// What was typed gives way to the inherited value.
+function reset(): void {
+  typed.draft = typed.triple = false;
+  emit('reset');
 }
 
 function saveTriple(): void {
@@ -382,7 +399,7 @@ function removeKey(): void {
           type="button"
           class="link"
           :data-testid="`reset-${row.key}`"
-          @click="emit('reset')"
+          @click="reset"
         >
           {{ row.reset }}
         </button>
@@ -474,6 +491,7 @@ function removeKey(): void {
           :disabled="blocked"
           :aria-labelledby="`label-${row.key}`"
           :data-testid="`text-${row.key}`"
+          @input="typed.draft = true"
           @change="saveText"
           @keydown.enter.prevent="saveText"
         />
@@ -529,6 +547,7 @@ function removeKey(): void {
             class="field"
             :disabled="blocked"
             :aria-label="part.label"
+            @input="typed.triple = true"
             @change="saveTriple"
             @keydown.enter.prevent="saveTriple"
           />

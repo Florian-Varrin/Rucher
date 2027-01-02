@@ -36,11 +36,18 @@ function open(refusal?: Record<string, unknown>) {
   const gate = { held: Promise.resolve() };
   // Step changes wait on it.
   const writes = { held: Promise.resolve() };
+  // Reads of the step's choices wait on it.
+  const choices = { held: Promise.resolve() };
+  // The values refused, and the version the server is at.
+  const server = { refused: [] as unknown[], at: (next: number) => void (version = next) };
   const desk = {
     early: fakeEarly(),
     request: (async (method: string, params: Record<string, unknown>) => {
       if (method === 'questions.list') return { questions: [] };
-      if (method === 'plan.stepChoices') return { fields: FIELDS };
+      if (method === 'plan.stepChoices') {
+        await choices.held;
+        return { fields: FIELDS };
+      }
       if (method === 'plan.show') {
         await gate.held;
         return {
@@ -58,12 +65,15 @@ function open(refusal?: Record<string, unknown>) {
         version = 2;
         throw Object.assign(new Error('The plan changed'), { data: refusal });
       }
+      if (server.refused.includes(params.value)) throw new Error('Refused');
       version += 1;
       return { version };
     }) as never,
   };
   const modal = createModal(storage);
-  return { view: createPlanView(desk, modal, 's1', 'cart'), modal, sent, gate, writes };
+  const view = createPlanView(desk, modal, 's1', 'cart');
+  const another = () => createPlanView(desk, modal, 's1', 'cart');
+  return { view, another, modal, sent, gate, writes, choices, server };
 }
 
 test('each choice is a button, the one the step writes pressed', async () => {
@@ -209,4 +219,73 @@ test('a choice of the graph is given the time a commit takes', async () => {
     { session: 's1', item: 'step:1:s1', option: 'start' },
     { timeoutMs: 10 * 60_000 },
   );
+});
+
+const RUN: StepFields = [
+  { field: 'harness', label: 'Harness', value: 'claude', choices: [] },
+  ...FIELDS,
+];
+
+test('another harness drops the model and effort at once', async () => {
+  const { view, writes } = open();
+  await view.load();
+  await view.choose('s1');
+  view.state.read.choices!.fields = RUN;
+  const release = hold(writes);
+  const same = view.setStep('s1', 'harness', 'claude');
+  expect(values(view)).toEqual(['claude', 'opus', 'max']);
+  const model = view.setStep('s1', 'model', 'sonnet');
+  const harness = view.setStep('s1', 'harness', 'grok');
+  expect(values(view)).toEqual(['grok', null, null]);
+  release();
+  await Promise.all([same, model, harness]);
+});
+
+test('a refused choice is not kept shown by the one behind it', async () => {
+  const { view, writes, choices, server } = open();
+  await view.load();
+  await view.choose('s1');
+  server.refused.push('bad');
+  const release = hold(writes);
+  const first = view.setStep('s1', 'model', 'bad');
+  const second = view.setStep('s1', 'effort', 'low');
+  const read = hold(choices);
+  release();
+  await vi.waitFor(() => expect(view.state.saveError).toBe('Refused'), LONG);
+  await vi.waitFor(() => expect(values(view)).toEqual(['opus', 'low']), LONG);
+  read();
+  await Promise.all([first, second]);
+});
+
+test('a choice made on a newer version than the one written goes on the newer', async () => {
+  const { view, sent, choices, server } = open();
+  await view.load();
+  await view.choose('s1');
+  const release = hold(choices);
+  const first = view.setStep('s1', 'model', null);
+  await vi.waitFor(() => expect(sent).toHaveLength(1), LONG);
+  await vi.waitFor(() => expect(view.state.plan?.version).toBe(2), LONG);
+  server.at(3);
+  await view.load();
+  const second = view.setStep('s1', 'effort', 'low');
+  release();
+  await Promise.all([first, second]);
+  expect(sent).toMatchObject([{ base: 1 }, { base: 3 }]);
+});
+
+test('two views of a plan send their changes one on the other', async () => {
+  const { view, another, sent, writes } = open();
+  const other = another();
+  await view.load();
+  await other.load();
+  await other.choose('s1');
+  const release = hold(writes);
+  const first = view.setStep('s1', 'model', null);
+  const second = other.setStep('s1', 'effort', 'low');
+  expect(values(other)).toEqual([null, 'low']);
+  release();
+  await Promise.all([first, second]);
+  expect(sent).toMatchObject([{ base: 1 }, { base: 2 }]);
+  expect(view.state).toMatchObject({ saveError: null, updated: null, plan: { version: 3 } });
+  expect(other.state).toMatchObject({ saveError: null, updated: null, plan: { version: 3 } });
 });

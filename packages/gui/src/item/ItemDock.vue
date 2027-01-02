@@ -100,8 +100,10 @@ const early = computed(() => props.desk.state.early?.[`${props.session}/${props.
 const doing = computed(() =>
   early.value?.checking || early.value?.effect?.type === 'works' ? earlyWords(early.value) : null,
 );
+// An answer held until the plan's step changes are over.
+const holding = ref(false);
 const locked = computed(
-  () => state.busy || state.frozen !== null || early.value?.effect !== undefined,
+  () => holding.value || state.busy || state.frozen !== null || early.value?.effect !== undefined,
 );
 const describedBy = computed(() =>
   ['item-text', props.item.note && 'item-note', props.item.destination && 'item-destination']
@@ -263,21 +265,37 @@ function pick(index: number): void {
       const first = root.value?.querySelector<HTMLElement>('[data-ask]');
       (first?.querySelector<HTMLElement>('.cm-content') ?? first)?.focus();
     });
-  } else void props.series.reply({ option: row.id });
+  } else void answerOption(row.id);
+}
+
+async function answerOption(option: string, fields?: Record<string, string>): Promise<void> {
+  const send = (id: string): void =>
+    void props.series.reply({ option: id, ...(fields ? { fields } : {}) });
+  const changes = planApproval.value?.settled();
+  if (!changes) return send(option);
+  const item = props.item.id;
+  const at = props.item.options.findIndex((each) => each.id === option);
+  holding.value = true;
+  const taken = await changes;
+  // The list may name the plan's new version in the option.
+  await nextTick();
+  holding.value = false;
+  const now = props.item.id === item ? props.item.options[at] : undefined;
+  if (taken && root.value && now) send(now.id);
 }
 
 const asked = computed(() => asking.value?.ask.every((ask) => fieldValue(ask).trim()) ?? false);
 
 function sendAsked(): void {
   const option = asking.value;
-  if (!option || !asked.value || waits(option)) return;
+  if (!option || !asked.value || holding.value || waits(option)) return;
   const fields = Object.fromEntries(option.ask.map((ask) => [ask.field, fieldValue(ask).trim()]));
-  void props.series.reply({ option: option.id, fields });
+  void answerOption(option.id, fields);
 }
 
 function sendText(): void {
   const text = written.value.trim();
-  if (!text) return;
+  if (!text || holding.value) return;
   if (walking.value) {
     props.series.writeFree(props.item.id, questionIndex.value, text);
     props.series.pickAnswer(props.item.id, questionIndex.value, []);

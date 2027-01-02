@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import type { Client, MethodResult, SettingCategory, SettingRow } from '@rucher/protocol';
-import { createEarly, earlyValue, type EarlyState } from '../desk/early.ts';
+import { createEarly, earlyValue, type EarlyState, unanswered } from '../desk/early.ts';
 import {
   interfaceRows,
   interfaceValue,
@@ -602,6 +602,13 @@ export function createSettings(
     }
   }
 
+  // The slider follows a share on its way.
+  function roomShown(room: NonNullable<SettingRow['room']>, value: unknown) {
+    const choice = room.choices.find((one) => `${one.percent}%` === value);
+    if (!choice) return room;
+    return { ...room, position: choice.percent, current: { ...choice, note: null } };
+  }
+
   function shown(row: SettingRow): ShownRow {
     const value = earlyValue(state.early, subject(row.key));
     // A fixed or growing list shows its own cells, and is sent only what changed.
@@ -610,7 +617,9 @@ export function createSettings(
       ...row,
       value,
       typed: typeof value === 'string' ? value : null,
-      ...(row.room ? { room: { ...row.room, custom: value !== row.inherited } } : {}),
+      ...(row.room
+        ? { room: { ...roomShown(row.room, value), custom: value !== row.inherited } }
+        : {}),
       pending: true,
     };
   }
@@ -813,7 +822,6 @@ export function createSettings(
   ): Promise<boolean> {
     const pageSent = state.page;
     const at = subject(key);
-    let failure: unknown;
     state.message = 'Saving…';
     const saving = early.send(at, { type: 'value', value }, async () => {
       try {
@@ -821,19 +829,15 @@ export function createSettings(
         if (state.page === pageSent) apply(result.setting);
         return result;
       } catch (error) {
-        failure = error;
-        throw error;
+        // Refused like any other, so the reason is there as the value goes back.
+        throw unanswered(error) ? new Error((error as Error).message) : error;
       }
     });
     const settled = saving.catch(() => undefined);
     sending.add(settled);
     try {
       const sent = await saving;
-      if (sent.lost) {
-        early.refuse(at, (failure as Error).message);
-        await refused(failure, pageSent);
-        return false;
-      }
+      if (sent.lost) return false;
       const { result } = sent;
       epoch += 1;
       state.undo = result.undo;

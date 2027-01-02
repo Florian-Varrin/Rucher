@@ -81,6 +81,7 @@ async function show(
     item?: Partial<PendingItem>;
     modal?: ReturnType<typeof createModal>;
     versions?: Record<number, Record<string, unknown>>;
+    write?: () => Promise<unknown>;
   } = {},
 ) {
   const sent: { method: string; params: Record<string, unknown> }[] = [];
@@ -106,7 +107,10 @@ async function show(
           ],
         };
       }
-      if (method === 'plan.setStep') return { version: 2 };
+      if (method === 'plan.setStep') {
+        await extra.write?.();
+        return { version: 2 };
+      }
       if (method === 'plan.show') {
         const version = params.version as number | undefined;
         if (version !== undefined && extra.versions?.[version]) return extra.versions[version];
@@ -123,6 +127,7 @@ async function show(
       throw new Error(method);
     }) as never,
   };
+  const replies: unknown[] = [];
   const host = document.body.appendChild(document.createElement('div'));
   const app = createApp(ItemDock, {
     desk,
@@ -132,7 +137,7 @@ async function show(
       textOf: () => '',
       position: () => ({ at: 1, of: 1 }),
       leave: () => {},
-      reply: async () => {},
+      reply: async (input: unknown) => void replies.push(input),
     },
     session: 's1',
     item: item(extra.item),
@@ -145,7 +150,7 @@ async function show(
   });
   await viWait();
   const find = (testid: string) => host.querySelector(`[data-testid="${testid}"]`);
-  return { host, find, sent, modal };
+  return { host, find, sent, modal, replies };
 }
 
 function key(target: EventTarget, name: string): void {
@@ -314,4 +319,35 @@ test('the destination shows above the options, its note in view, and only when g
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(find('item-dock')!.getAttribute('aria-describedby')).toContain('item-destination');
+});
+
+async function approveOverChange(write: () => Promise<unknown>) {
+  const shown = await show({ steps: [step('s1', 'Cart store')] }, { write });
+  shown.host.querySelector<HTMLElement>('[data-step="s1"]')?.click();
+  await viWait();
+  [...shown.host.querySelectorAll('button')].find((one) => one.textContent === 'Opus')?.click();
+  await viWait();
+  shown.find('option-approve:1')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await viWait();
+  return shown;
+}
+
+test('approving waits for the step change on its way', async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { replies } = await approveOverChange(() => held);
+  expect(replies).toEqual([]);
+  release();
+  await viWait();
+  expect(replies).toEqual([{ option: 'approve:1' }]);
+});
+
+test('a refused step change is not approved over', async () => {
+  let refuse = () => {};
+  const held = new Promise<void>((_, reject) => (refuse = () => reject(new Error('Refused'))));
+  const { replies, find } = await approveOverChange(() => held);
+  refuse();
+  await viWait();
+  expect(replies).toEqual([]);
+  expect(find('plan-approval-error')?.textContent).toContain('Refused');
 });
