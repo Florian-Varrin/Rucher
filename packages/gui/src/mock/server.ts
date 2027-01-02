@@ -1443,9 +1443,9 @@ export function serveMock(
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
       case 'apply.status':
-        if (!destinations || params.session !== DESTINATION_APPLIES.repos[0]!.stack[0]!.session)
-          break;
-        return DESTINATION_APPLIES;
+        return destinations && params.session === DESTINATION_APPLIES.repos[0]!.stack[0]!.session
+          ? DESTINATION_APPLIES
+          : { repos: [] };
       case 'spec.list':
       case 'spec.summary':
       case 'spec.reattach':

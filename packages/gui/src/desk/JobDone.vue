@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { JobView } from '@rucher/protocol';
 import { computed, ref, watch } from 'vue';
-import { jobKey } from './job-done.ts';
+import { worksWords } from './early.ts';
+import { jobKey, jobSubject } from './job-done.ts';
 import type { Desk } from './store.ts';
 
 const props = defineProps<{ desk: Desk; session: string; job: JobView }>();
@@ -13,7 +14,7 @@ const offered = computed(() => props.job.can?.done);
 // An end asked from here, or one the server says is under way.
 const busy = computed(
   () =>
-    props.desk.state.jobDone.busy[key.value] ??
+    worksWords(props.desk.state.early[jobSubject(target.value)]) ??
     (offered.value?.underWay ? offered.value.busy : undefined),
 );
 const missing = computed(() => {

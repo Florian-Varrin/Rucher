@@ -19,7 +19,7 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
-import { createEarly, type EarlyEffects, type EarlyState } from './early.ts';
+import { createEarly, type EarlyEffects, type EarlyState, NOT_CONNECTED } from './early.ts';
 import { type Applies, type AppliesState, createApplies } from './applies.ts';
 import { createJobDone, emptyJobDone, type JobDone, type JobDoneState } from './job-done.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
@@ -193,7 +193,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     selected: null,
     opening: null,
     compact: false,
-    applies: { session: null, repos: [], running: [], reports: {} },
+    applies: { session: null, repos: [], reports: {}, held: {}, pending: {} },
     warning: null,
     testData: null,
     gate: null,
@@ -230,7 +230,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   function connected(): Client {
-    if (!client) throw new Error('Not connected to a Rucher server');
+    if (!client) throw new Error(NOT_CONNECTED);
     return client;
   }
 
@@ -240,15 +240,25 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     () => state.snapshot,
   );
 
+  const early = createEarly({
+    state: state.early,
+    online: () => state.connection === 'open',
+    read: () => {
+      // A lost connection reads again once it is back.
+      void refresh().catch(() => undefined);
+      void refreshSessions().catch(() => undefined);
+    },
+  });
+
   const applies: Applies = createApplies(
     state.applies,
     (method, params, options) => connected().request(method, params, options),
-    () => refresh(),
+    early,
   );
   const jobDone = createJobDone(
     state.jobDone,
     (method, params, options) => connected().request(method, params, options),
-    () => refresh(),
+    early,
   );
   const readApplies = () => applies.read(state.selected?.session ?? null);
 
@@ -273,23 +283,18 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
-  const early = createEarly({
-    state: state.early,
-    online: () => state.connection === 'open',
-    read: () => {
-      // A lost connection reads again once it is back.
-      void refresh().catch(() => undefined);
-      void refreshSessions().catch(() => undefined);
-    },
-  });
-
   const refresh = coalesced(async () => {
     const read = early.reading('state');
-    const snapshot = await connected().request('state.snapshot', {});
-    state.snapshot = snapshot;
-    read();
-    announcePermissions(snapshot);
-    await Promise.all([stops.read(), readApplies()]);
+    // The applies are part of the state: what waits for a read waits for them too.
+    let whole = false;
+    try {
+      const snapshot = await connected().request('state.snapshot', {});
+      state.snapshot = snapshot;
+      announcePermissions(snapshot);
+      [, whole] = await Promise.all([stops.read(), readApplies()]);
+    } finally {
+      read(whole);
+    }
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
     const viewed = new Set(
@@ -308,14 +313,18 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
 
   const refreshSessions = coalesced(async () => {
     const read = early.reading('sessions');
-    const { sessions } = await connected().request('session.list', {});
-    const whole = await readUnviewed(sessions).then(
-      () => true,
-      (error: unknown) => (fail(error), false),
-    );
-    state.sessions = sessions;
-    state.sessionsRead = true;
-    if (whole) read();
+    let whole = false;
+    try {
+      const { sessions } = await connected().request('session.list', {});
+      whole = await readUnviewed(sessions).then(
+        () => true,
+        (error: unknown) => (fail(error), false),
+      );
+      state.sessions = sessions;
+      state.sessionsRead = true;
+    } finally {
+      read(whole);
+    }
     if (!state.selected) selectFirst();
   });
 
@@ -611,6 +620,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   function lost(which: Client): void {
     if (which !== client) return;
     client = undefined;
+    early.lost();
     clearInterval(heartbeat);
     heartbeat = undefined;
     if (stopped) state.connection = 'closed';

@@ -1,5 +1,5 @@
 import { ERROR_CODES, type PendingItem, ProtocolError } from '@rucher/protocol';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { createEarly, type EarlyState, earlyWords, hasLeft } from '../src/desk/early.ts';
 import { createSeries, LOST_ERROR, OFFLINE_ERROR } from '../src/item/store.ts';
 import { rowState, treeOf } from '../src/tree/tree.ts';
@@ -48,6 +48,22 @@ test('an effect stays until both reads started after the answer are in', async (
   await flush();
   // The read that follows says what is true, the item still waiting included.
   expect(state).toEqual({});
+});
+
+test('a read that did not count is asked again, once the app is connected', async () => {
+  vi.useFakeTimers();
+  let connected = true;
+  let reads = 0;
+  const early = createEarly({ state: {}, online: () => connected, read: () => void reads++ });
+  await early.send('s/a', LEAVES, async () => 'ok');
+  early.reading('state')(false);
+  connected = false;
+  vi.advanceTimersByTime(10_000);
+  expect(reads).toBe(1);
+  connected = true;
+  vi.advanceTimersByTime(10_000);
+  expect(reads).toBe(2);
+  vi.useRealTimers();
 });
 
 test('a refusal takes the effect off and keeps the reason', async () => {

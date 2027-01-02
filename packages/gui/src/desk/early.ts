@@ -28,32 +28,65 @@ export interface EarlyOptions {
   read: () => void;
 }
 
-const unanswered = (error: unknown): boolean =>
+export const CHECKING = 'Checking…';
+export const NOT_CONNECTED = 'Not connected to a Rucher server';
+const RETRY_MS = 2_000;
+
+export const unanswered = (error: unknown): boolean =>
   isTimeout(error) ||
   (error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE);
+
+export type Answer<T> = { result: T; refusal?: never } | { refusal: Error; result?: never };
+
+// For a mark that stays until the read whatever the answer, a refusal included.
+export async function answered<T>(request: () => Promise<T>): Promise<Answer<T>> {
+  try {
+    return { result: await request() };
+  } catch (error) {
+    if (unanswered(error)) throw error;
+    return { refusal: error as Error };
+  }
+}
 
 export function createEarly({ state, online, read }: EarlyOptions) {
   let clock = 0;
   // When the last finished read of each source started.
   const done: Record<Source, number> = { state: 0, sessions: 0 };
-  const waiting = new Set<{ mark: number; resolve: () => void }>();
+  const waiting = new Set<{ mark: number; resolve: () => void; check: () => void }>();
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const latest = new Map<string, number>();
   const queues = new Map<string, Promise<unknown>>();
 
-  function readAgain(): Promise<void> {
+  function readAgain(check: () => void = () => {}): Promise<void> {
     const mark = ++clock;
-    const after = new Promise<void>((resolve) => waiting.add({ mark, resolve }));
+    const after = new Promise<void>((resolve) => waiting.add({ mark, resolve, check }));
     read();
     return after;
+  }
+
+  function readLater(): void {
+    retry ??= setTimeout(() => {
+      retry = undefined;
+      if (waiting.size === 0) return;
+      if (online()) read();
+      else readLater();
+    }, RETRY_MS);
+  }
+
+  // Nothing else may ask for another read.
+  function failed(started: number): void {
+    for (const one of waiting) if (one.mark < started) one.check();
+    if (waiting.size > 0) readLater();
   }
 
   return {
     state,
     online,
-    // Called as a read starts; the returned function once what it read is in place.
-    reading(source: Source): () => void {
+    // Called as a read starts; the returned function once it ends, `whole` when all it reads is in place.
+    reading(source: Source): (whole?: boolean) => void {
       const started = ++clock;
-      return () => {
+      return (whole = true) => {
+        if (!whole) return failed(started);
         done[source] = Math.max(done[source], started);
         for (const one of waiting) {
           if (Math.min(done.state, done.sessions) < one.mark) continue;
@@ -61,6 +94,10 @@ export function createEarly({ state, online, read }: EarlyOptions) {
           one.resolve();
         }
       };
+    },
+    // The connection dropped: what was answered and not read again is unsure.
+    lost(): void {
+      for (const one of waiting) one.check();
     },
     // Shows the effect at once; the requests of one subject go one after the other. It throws when
     // the server refuses.
@@ -80,7 +117,12 @@ export function createEarly({ state, online, read }: EarlyOptions) {
       };
       try {
         const result = await turn;
-        return { lost: false, result, confirmed: readAgain().then(drop) };
+        // An item that left stays gone: the server has answered for it.
+        const check = (): void => {
+          if (effect.type !== 'works' || latest.get(subject) !== token) return;
+          state[subject] = { effect, checking: true };
+        };
+        return { lost: false, result, confirmed: readAgain(check).then(drop) };
       } catch (error) {
         if (!unanswered(error)) {
           if (latest.get(subject) === token) {
@@ -116,7 +158,12 @@ export function hasLeft(state: EarlyState | undefined, subject: string): boolean
 // The words a subject still drawn says, if any.
 export function earlyWords(early: Early | undefined): string | null {
   if (!early) return null;
-  if (early.checking) return 'Checking…';
+  if (early.checking) return CHECKING;
   if (early.effect?.type === 'works') return early.effect.text;
   return early.refused ?? null;
+}
+
+// What is said of a gesture on its way; a refusal is told elsewhere.
+export function worksWords(early: Early | undefined): string | null {
+  return early?.effect ? earlyWords(early) : null;
 }
