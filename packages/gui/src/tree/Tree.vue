@@ -162,6 +162,7 @@ async function createSession(): Promise<void> {
 }
 
 async function act(run: () => Promise<void>): Promise<void> {
+  state.error = null;
   try {
     await run();
   } catch (error) {
@@ -174,7 +175,6 @@ const detaching = ref<{ session: string; text: string } | null>(null);
 
 function detach(session: string, confirmed = false): void {
   detaching.value = null;
-  state.error = null;
   void act(async () => {
     const text = await props.desk.detachSession(session, confirmed);
     if (text) detaching.value = { session, text };

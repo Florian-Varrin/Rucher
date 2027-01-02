@@ -236,6 +236,19 @@ test('Pin brings a past session to the top of the list, and Unpin lets it go', a
   expect(element.querySelector('[data-testid="tree-pinned"]')).toBeNull();
 });
 
+test('the reason of a refused gesture leaves with the next one', async () => {
+  const { desk, session, row } = await app();
+  await unfold();
+  vi.spyOn(desk, 'pinSession').mockRejectedValueOnce(new Error('Refused'));
+  await rightClick(row('old-search'));
+  await pick('pin');
+  await until(() => desk.state.error === 'Refused');
+  await rightClick(row('old-search'));
+  await pick('pin');
+  await until(() => session('old-search').pinned);
+  expect(desk.state.error).toBeNull();
+});
+
 test('Hide shows the row above on screen, pinned sessions first', async () => {
   const { desk, session } = await app();
   await desk.pinSession(session('old-search').id);
