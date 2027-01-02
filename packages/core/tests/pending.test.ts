@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { computedLimit } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import type { AnswerEffect, PendingItem } from '@rucher/protocol';
-import { describe, expect, test } from 'vite-plus/test';
+import { describe, expect, test, vi } from 'vite-plus/test';
 import { Carnet } from '../src/index.ts';
 import { type AskedPermission, pendingItems, pendingList } from '../src/pending.ts';
 import { resolvePlan } from '../src/plan-check.ts';
@@ -663,7 +663,9 @@ describe('each answer says what it does to its item', () => {
     const raised = () => {
       const scenario = served();
       const waits = { waited: 60, cpu: 10, memory: 10, sessions: [SESSION] };
-      const from = computedLimit(scenario.carnet.machineSize());
+      const size = { processors: 16, memory: 64 * 1024 ** 3 };
+      vi.spyOn(scenario.carnet, 'machineSize').mockReturnValue(size);
+      const from = computedLimit(size);
       scenario.carnet.raiseProposals.add({ from, to: from + 1, ...waits });
       return scenario;
     };
